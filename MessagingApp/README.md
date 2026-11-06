@@ -10,6 +10,9 @@ markers. The web half lives here; the game half is the server-authoritative
 - Direct and group rooms with a searchable room list, last-message preview and
   unread counts.
 - Create rooms, add/remove participants (players or whole groups), leave rooms.
+- Public rooms: a "Public rooms" section lists same-side group rooms whose
+  invite key is empty, with one-tap join; the create dialog offers a "Public
+  room" checkbox and the room header a creator-only public/private toggle.
 - Invites with Join cards and group membership system messages.
 - Message forwarding, including forwarding into a new room.
 - Presence (`available`, `minimized`, `offline`) and side filtering.
@@ -75,6 +78,8 @@ Each mounted Messenger panel registers the `messenger` service (version `1`):
 | `sendMessage(roomId, content, objects?)` | Send text with optional chat objects. |
 | `shareObject(object, options?)` | Open the target selector and resolve on send/cancel; pass `roomId` to send directly. |
 | `joinRoom(roomId, inviteKey?)` | Join through an invite. |
+| `getPublicRooms()` | Public rooms the local player can join, most recently active first. |
+| `joinPublicRoom(roomId)` | Join a public room (empty invite key). |
 | `registerObjectRenderer(renderer)` | Render a chat object kind and own its click behavior (`activate`); returns the unregister function. |
 
 The app that provides an object kind registers its renderer and activation. For

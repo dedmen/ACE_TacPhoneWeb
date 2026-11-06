@@ -34,6 +34,7 @@ import * as aiGroups from './scenarios/ai-groups.test.mjs';
 import * as leave from './scenarios/leave.test.mjs';
 import * as presence from './scenarios/presence.test.mjs';
 import * as sideFiltering from './scenarios/side-filtering.test.mjs';
+import * as publicRooms from './scenarios/public-rooms.test.mjs';
 import * as reconnectSync from './scenarios/reconnect-sync.test.mjs';
 import * as persistenceScaffold from './scenarios/persistence-scaffold.test.mjs';
 import * as mapMarker from './scenarios/map-marker.test.mjs';
@@ -50,6 +51,7 @@ const ALL_SCENARIOS = [
     leave,
     presence,
     sideFiltering,
+    publicRooms,
     reconnectSync,
     persistenceScaffold,
     mapMarker,

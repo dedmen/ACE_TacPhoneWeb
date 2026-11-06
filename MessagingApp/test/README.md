@@ -79,7 +79,8 @@ test/
 ├── lib/
 │   └── fake-players.mjs           # Messaging.Debug.* helpers and fake fixtures
 ├── unit/
-│   └── object-codec.unit.mjs      # gzip envelope, size helper, cache (node:zlib stub)
+│   ├── object-codec.unit.mjs      # gzip envelope, size helper, cache (node:zlib stub)
+│   └── public-room-utils.unit.mjs # parse/sort/prune/search of the public room list
 ├── scenarios/
 │   ├── connection.test.mjs        # Hello identity, RequestChatState -> Done
 │   ├── rooms.test.mjs             # roster, group room, direct room
@@ -90,10 +91,11 @@ test/
 │   ├── leave.test.mjs             # self-leave, direct leave, group-invite lock
 │   ├── presence.test.mjs          # local modes, external page, fake presence
 │   ├── side-filtering.test.mjs    # players follow enemy chat, groups do not
+│   ├── public-rooms.test.mjs      # public create/toggle/list, empty-key join, mixed sides
 │   ├── reconnect-sync.test.mjs    # close/reopen + full history resync
 │   ├── persistence-scaffold.test.mjs # explicit save/load only, no auto-save
 │   ├── map-marker.test.mjs        # map.marker object round-trip (protocol only)
-│   ├── browser-ui.test.mjs        # Playwright: rooms, messages, marker share + focus
+│   ├── browser-ui.test.mjs        # Playwright: rooms, messages, public rooms, marker share + focus
 │   ├── layout-scrollbars.test.mjs # Playwright: visible short-panel scrollbars
 │   └── audio-notifications.test.mjs # Playwright: synthesised notification presets
 └── browser/
@@ -120,6 +122,13 @@ The module stubs `globalThis.window.TacPhone.utils.compressAndToBase64` /
 - `checkEncodedObjects()` / `MAX_ENCODED_MESSAGE_CHARS`: an oversized object is
   rejected, a normal route is accepted. That is the helper
   `ChatStore.sendMessage()` uses instead of its old inline comparison.
+
+`run-unit-tests.mjs` loads `unit/public-room-utils.unit.mjs` the same way: it
+bundles the real `src/state/publicRoomUtils.ts` in memory and pins the pure
+public-room list helpers — tolerant parsing of a raw `PublicRooms.State`
+payload (missing optionals, unknown extras, unusable entries skipped),
+newest-activity sort with `id` breaking ties, pruning rooms the local player
+already has, and the case-insensitive search over room and participant names.
 
 ## How the helpers work
 
@@ -218,6 +227,10 @@ protocol concern.
   object shape and `data.position` round-trip only. Live `focusMarker`, deleted
   markers, `flyTo` and the host target chooser are in
   `browser/ui-checklist.md`.
+- **Different-side join denial is not automatable.** Fake players have no
+  unit, so no request can be issued as one; the side-rule denial (a player on
+  the other side tapping Join) is a manual two-client check — the same
+  conclusion `PLAN_LOGISTICS.md` reached for its empty-key join.
 
 ## Live UI checks
 
@@ -233,6 +246,16 @@ a room, sends a message, shares a marker through the Map context menu, then
 clicks the marker card and verifies that the Map focuses the marker, fits the
 800 m focus box and shows the temporary highlight. It needs a debug game and the
 host dev page; see `browser-ui.test.mjs`.
+
+The same suite covers the public rooms section: a stubbed `PublicRooms.State`
+renders rows (newest activity first) with Join buttons and the "no public
+rooms yet" empty state; a Join tap shows "Joining…", moves the room into the
+chats section and opens it (the in-page `TacPhone.networking.Request` wrapper
+stub returns the pending join and the join sync is stubbed); a denied join
+(stubbed `Error` push for `JoinRoom`) shows the localized alert and reverts the
+button; the chat header shows the "Make room public" action only to the room
+creator; and the create dialog enables the "Public room" checkbox only for a
+group selection.
 
 `layout-scrollbars.test.mjs` is independent of the Map and terrain. It creates a
 fake room, injects enough messages to overflow a 480x300 panel and asserts that

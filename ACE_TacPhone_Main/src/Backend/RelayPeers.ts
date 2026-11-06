@@ -108,6 +108,11 @@ export class RelayPeers {
         }
     }
 
+    /** Whether the client currently holds the interest. */
+    hasInterest(clientId: string, interest: string): boolean {
+        return this.interestClients.get(interest)?.has(clientId) ?? false;
+    }
+
     clearClientInterests(clientId: string): void {
         for (const [interest, clients] of [...this.interestClients]) {
             if (!clients.delete(clientId)) continue;

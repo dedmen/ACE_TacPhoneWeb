@@ -1,8 +1,9 @@
 import type { JSX } from 'react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { ChatPresence, ChatRoomSummary } from '../api';
+import type { ChatPresence, ChatRoomSummary, PublicRoomInfo } from '../api';
 import { formatRelativeTime, matchesSearch, ownPreviewPrefix, presenceText, safeColor } from '../format';
+import { publicRoomMatchesSearch } from '../state/publicRoomUtils';
 import { messagePreview, roomDisplayName } from '../state/roomUtils';
 import { ChatIcon, PlusIcon } from './icons';
 import { Avatar, EmptyState, PresenceDot, SearchInput } from './Ui';
@@ -11,16 +12,28 @@ import styles from './RoomList.module.css';
 
 interface RoomListProps {
     rooms: readonly ChatRoomSummary[];
+    /** Public rooms the local player can join, most recently active first. */
+    publicRooms: readonly PublicRoomInfo[];
     activeRoomId: string | undefined;
     selfUid: string | undefined;
     selfPresence: ChatPresence;
     connected: boolean;
     syncing: boolean;
+    /** Last store error; a failed public join shows it (or the generic denial). */
+    lastError: string | undefined;
     /** Extrapolated server time. */
     now: number;
     onSelect(roomId: string): void;
+    /** Joins a public room; resolves true when the room opened in the panel. */
+    onJoinPublic(roomId: string): Promise<boolean>;
     onCreate(): void;
 }
+
+/**
+ * The server's generic side-rule denial for `JoinRoom`; any other failure keeps
+ * the server's own message.
+ */
+const JOIN_DENIED_MESSAGE = 'Joining this room is not allowed';
 
 /** Accent colour of a room, taken from the other participants' groups. */
 function roomAccent(room: ChatRoomSummary, selfUid: string | undefined): string | undefined {
@@ -29,19 +42,45 @@ function roomAccent(room: ChatRoomSummary, selfUid: string | undefined): string 
     return safeColor(other?.groupColor);
 }
 
+/** Title of a public room, with the generic label for unnamed rooms. */
+function publicRoomName(room: PublicRoomInfo): string {
+    const name = room.name.trim();
+
+    return name !== '' ? name : t('STR_ACE_Tacphone_Messenger_Room_Group');
+}
+
+/** "%1 participant" / "%1 participants". */
+function participantCountText(count: number): string {
+    return count === 1
+        ? t('STR_ACE_Tacphone_Messenger_PublicRooms_Participant_One', count)
+        : t('STR_ACE_Tacphone_Messenger_PublicRooms_Participant_Other', count);
+}
+
 /** Sidebar: header, search, room rows with unread counts and presence. */
 export function RoomList({
     rooms,
+    publicRooms,
     activeRoomId,
     selfUid,
     selfPresence,
     connected,
     syncing,
+    lastError,
     now,
     onSelect,
+    onJoinPublic,
     onCreate,
 }: RoomListProps): JSX.Element {
     const [query, setQuery] = useState('');
+    /** Room whose join request is in flight; one join at a time. */
+    const [joiningRoomId, setJoiningRoomId] = useState<string | undefined>(undefined);
+    /** Room the join just succeeded for; its row is pruned by the next push. */
+    const [joinedRoomId, setJoinedRoomId] = useState<string | undefined>(undefined);
+    /** A join failed; the section shows the denial until the next list push. */
+    const [joinDenied, setJoinDenied] = useState(false);
+    // The state guard above only becomes visible after a re-render; the ref
+    // keeps a double tap from starting two joins within the same frame.
+    const joinInFlightRef = useRef(false);
 
     const visibleRooms = useMemo(() => rooms.filter(room => {
         const name = roomDisplayName(room, selfUid);
@@ -49,6 +88,43 @@ export function RoomList({
 
         return matchesSearch(query, name, ...participantNames);
     }), [rooms, selfUid, query]);
+
+    const visiblePublicRooms = useMemo(
+        () => publicRooms.filter(room => publicRoomMatchesSearch(query, room)),
+        [publicRooms, query],
+    );
+
+    // A fresh list push supersedes the row-local join feedback.
+    useEffect(() => {
+        setJoinDenied(false);
+        setJoinedRoomId(undefined);
+    }, [publicRooms]);
+
+    const joinPublic = async (roomId: string): Promise<void> => {
+        if (joinInFlightRef.current) return;
+
+        joinInFlightRef.current = true;
+        setJoiningRoomId(roomId);
+        setJoinDenied(false);
+
+        try {
+            const joined = await onJoinPublic(roomId);
+
+            setJoinedRoomId(joined ? roomId : undefined);
+            setJoinDenied(!joined);
+        } finally {
+            joinInFlightRef.current = false;
+            setJoiningRoomId(undefined);
+        }
+    };
+
+    const deniedMessage = lastError !== undefined && lastError !== JOIN_DENIED_MESSAGE
+        ? lastError
+        : t('STR_ACE_Tacphone_Messenger_PublicRooms_JoinDenied');
+
+    // The empty state only once the list is known; while the handshake runs the
+    // section simply has not arrived yet.
+    const showPublicEmpty = publicRooms.length === 0 && connected && !syncing;
 
     const totalUnread = rooms.reduce((sum, room) => sum + room.unreadCount, 0);
 
@@ -153,6 +229,64 @@ export function RoomList({
                                 <span />
                             )}
                         </EmptyState>
+                    </div>
+                )}
+
+                {visiblePublicRooms.length > 0 && (
+                    <section className={styles.publicSection} aria-label={t('STR_ACE_Tacphone_Messenger_PublicRooms_Title')}>
+                        <div className={styles.publicHeader}>
+                            <span className={styles.publicTitle}>{t('STR_ACE_Tacphone_Messenger_PublicRooms_Title')}</span>
+                            <span className={styles.publicCount}>{visiblePublicRooms.length}</span>
+                        </div>
+
+                        {joinDenied && (
+                            <div className={styles.joinDenied} role="alert">{deniedMessage}</div>
+                        )}
+
+                        {visiblePublicRooms.map(room => {
+                            const name = publicRoomName(room);
+                            const accent = safeColor(room.participants[0]?.groupColor);
+                            const joining = joiningRoomId === room.id;
+                            const joined = joinedRoomId === room.id;
+
+                            return (
+                                <div key={room.id} className={`${styles.row} ${styles.publicRow}`}>
+                                    <Avatar name={name} color={accent} size={34} />
+                                    <span className={styles.rowBody}>
+                                        <span className={styles.rowTop}>
+                                            <span className={styles.rowName}>{name}</span>
+                                            <span className={styles.rowTime}>
+                                                {formatRelativeTime(room.lastActivity ?? room.createdAt, now)}
+                                            </span>
+                                        </span>
+                                        <span className={styles.rowBottom}>
+                                            <span className={styles.rowPreview}>{participantCountText(room.participants.length)}</span>
+                                        </span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        className={styles.joinButton}
+                                        disabled={joiningRoomId !== undefined || joined}
+                                        onClick={() => {
+                                            void joinPublic(room.id);
+                                        }}
+                                    >
+                                        {joining
+                                            ? t('STR_ACE_Tacphone_Messenger_PublicRooms_Joining')
+                                            : joined
+                                                ? t('STR_ACE_Tacphone_Messenger_PublicRooms_Joined')
+                                                : t('STR_ACE_Tacphone_Messenger_PublicRooms_Join')}
+                                    </button>
+                                </div>
+                            );
+                        })}
+                    </section>
+                )}
+
+                {showPublicEmpty && (
+                    <div className={styles.publicEmpty}>
+                        <div>{t('STR_ACE_Tacphone_Messenger_PublicRooms_Empty')}</div>
+                        <div className={styles.publicEmptyHint}>{t('STR_ACE_Tacphone_Messenger_PublicRooms_EmptyHint')}</div>
                     </div>
                 )}
             </div>

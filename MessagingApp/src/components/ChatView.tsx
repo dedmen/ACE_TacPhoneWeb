@@ -8,11 +8,13 @@ import { chatStore } from '../state/ChatStore';
 import { roomDisplayName } from '../state/roomUtils';
 import { useMessengerUi } from '../ui';
 import { Composer } from './Composer';
+import { DialogActions, FloatingDialog } from './FloatingDialog';
 import { BackIcon, InviteIcon, UserPlusIcon, UsersIcon } from './icons';
 import { MessageItem } from './MessageItem';
 import { EmptyState, PresenceDot, StatusStrip } from './Ui';
 import { t } from '../i18n';
 import styles from './ChatView.module.css';
+import dialogStyles from './Dialogs.module.css';
 
 interface ChatViewProps {
     room: ChatRoomSummary;
@@ -32,10 +34,25 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
     const ui = useMessengerUi();
     const listRef = useRef<HTMLDivElement>(null);
     const [dismissedError, setDismissedError] = useState<string | undefined>(undefined);
+    /** "Make private" confirmation dialog, waiting for the user. */
+    const [confirmingPrivate, setConfirmingPrivate] = useState(false);
+    /** True while a `SetRoomPublic` request is in flight. */
+    const [togglingPublic, setTogglingPublic] = useState(false);
+    // The state guard above only becomes visible after a re-render; the ref
+    // keeps a double tap from sending two `SetRoomPublic` requests.
+    const toggleInFlightRef = useRef(false);
+    /** Requested public state of a successful toggle; the upsert announces it. */
+    const [expectedPublic, setExpectedPublic] = useState<boolean | undefined>(undefined);
+    /** Public state to announce in a brief status strip. */
+    const [publicNotice, setPublicNotice] = useState<boolean | undefined>(undefined);
 
     const messages = state.messages[room.id] ?? [];
     const selfUid = state.self?.uid;
     const displayName = roomDisplayName(room, selfUid);
+    const isPublic = room.kind === 'group' && room.isPublic === true;
+    const isCreator = room.kind === 'group'
+        && selfUid !== undefined
+        && selfUid === room.createdBy;
     const isParticipant = selfUid !== undefined
         && room.participants.some(participant => participant.uid === selfUid);
     const showGroupNames = showsSenderGroups(room.participants);
@@ -68,6 +85,49 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
         if (distance < 140) element.scrollTop = element.scrollHeight;
     }, [messages.length]);
 
+    // A new room means stale toggle state from another conversation.
+    useEffect(() => {
+        setConfirmingPrivate(false);
+        setTogglingPublic(false);
+        setExpectedPublic(undefined);
+        setPublicNotice(undefined);
+    }, [room.id]);
+
+    // Announce the flip once the room upsert carries the requested state.
+    useEffect(() => {
+        if (expectedPublic === undefined || room.isPublic !== expectedPublic) return;
+
+        const requested = expectedPublic;
+        setExpectedPublic(undefined);
+        setPublicNotice(requested);
+
+        const timer = window.setTimeout(() => {
+            setPublicNotice(undefined);
+        }, 4000);
+
+        return () => {
+            window.clearTimeout(timer);
+        };
+    }, [expectedPublic, room.isPublic]);
+
+    const togglePublic = async (isPublic: boolean): Promise<void> => {
+        if (toggleInFlightRef.current) return;
+
+        toggleInFlightRef.current = true;
+        setTogglingPublic(true);
+        setConfirmingPrivate(false);
+
+        try {
+            const result = await chatStore.setRoomPublic(room.id, isPublic);
+            // A rejection surfaces through `lastError`; the success flip is
+            // observed on the room upsert by the effect above.
+            if (result.ok) setExpectedPublic(isPublic);
+        } finally {
+            toggleInFlightRef.current = false;
+            setTogglingPublic(false);
+        }
+    };
+
     const send = async (text: string): Promise<{ ok: boolean; error?: string }> => {
         const result: SendResult = await chatStore.sendMessage(room.id, text);
 
@@ -95,8 +155,15 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
                 )}
 
                 <div className={styles.heading}>
-                    <div className={styles.title} title={displayName}>
-                        {displayName}
+                    <div className={styles.titleRow}>
+                        <div className={styles.title} title={displayName}>
+                            {displayName}
+                        </div>
+                        {isPublic && (
+                            <span className={styles.publicBadge}>
+                                {t('STR_ACE_Tacphone_Messenger_RoomPublic_Badge')}
+                            </span>
+                        )}
                     </div>
                     <div className={styles.meta}>
                         {presence && <PresenceDot presence={presence} />}
@@ -150,6 +217,30 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
                             <UserPlusIcon className={styles.icon} />
                         </button>
                     )}
+                    {isCreator && (
+                        <button
+                            type="button"
+                            className={styles.publicToggle}
+                            title={isPublic
+                                ? t('STR_ACE_Tacphone_Messenger_RoomPublic_MakePrivate')
+                                : t('STR_ACE_Tacphone_Messenger_RoomPublic_MakePublic')}
+                            aria-label={isPublic
+                                ? t('STR_ACE_Tacphone_Messenger_RoomPublic_MakePrivate')
+                                : t('STR_ACE_Tacphone_Messenger_RoomPublic_MakePublic')}
+                            disabled={togglingPublic}
+                            onClick={() => {
+                                if (isPublic) {
+                                    setConfirmingPrivate(true);
+                                } else {
+                                    void togglePublic(true);
+                                }
+                            }}
+                        >
+                            {isPublic
+                                ? t('STR_ACE_Tacphone_Messenger_RoomPublic_MakePrivate')
+                                : t('STR_ACE_Tacphone_Messenger_RoomPublic_MakePublic')}
+                        </button>
+                    )}
                 </div>
             </header>
 
@@ -176,6 +267,13 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
                     )}
                 >
                     {error}
+                </StatusStrip>
+            )}
+            {publicNotice !== undefined && (
+                <StatusStrip>
+                    {publicNotice
+                        ? t('STR_ACE_Tacphone_Messenger_RoomPublic_MadePublic')
+                        : t('STR_ACE_Tacphone_Messenger_RoomPublic_MadePrivate')}
                 </StatusStrip>
             )}
 
@@ -217,6 +315,43 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
                 }
                 onSend={send}
             />
+
+            {confirmingPrivate && (
+                <FloatingDialog
+                    title={t('STR_ACE_Tacphone_Messenger_RoomPublic_MakePrivate')}
+                    onClose={() => {
+                        setConfirmingPrivate(false);
+                    }}
+                    footer={(
+                        <DialogActions>
+                            <button
+                                type="button"
+                                className={dialogStyles.button}
+                                disabled={togglingPublic}
+                                onClick={() => {
+                                    setConfirmingPrivate(false);
+                                }}
+                            >
+                                {t('STR_3DEN_Display3DEN_ControlsHint_Cancel')}
+                            </button>
+                            <button
+                                type="button"
+                                className={`${dialogStyles.button} ${dialogStyles.buttonPrimary}`}
+                                disabled={togglingPublic}
+                                onClick={() => {
+                                    void togglePublic(false);
+                                }}
+                            >
+                                {t('str_a3_cfgvehicles_modulecuratoraddeditableobjects_arguments_addcrew_values_yes')}
+                            </button>
+                        </DialogActions>
+                    )}
+                >
+                    <div className={dialogStyles.note}>
+                        {t('STR_ACE_Tacphone_Messenger_RoomPublic_ConfirmPrivate')}
+                    </div>
+                </FloatingDialog>
+            )}
         </section>
     );
 }

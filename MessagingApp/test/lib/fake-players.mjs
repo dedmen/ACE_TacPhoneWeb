@@ -359,6 +359,33 @@ export class FakePlayers {
         return push;
     }
 
+    /** Requests the debug room snapshot and returns the `Debug.RoomInfo` push. */
+    async roomInfo(roomId) {
+        await this.status();
+
+        const command = 'Messaging.Debug.RoomInfo';
+        this.client.clearPushes([command, 'Error']);
+        await this.client.request(command, { roomId }, { timeout: this.timeout });
+
+        const push = await this.client.waitForPush(
+            null,
+            data => {
+                if (data?.c === 'Error' && data.request === command) {
+                    return true;
+                }
+
+                return data?.c === 'Debug.RoomInfo' && data.roomId === roomId;
+            },
+            this.timeout,
+        );
+
+        if (push.c === 'Error') {
+            throw new Error(`${command} failed: ${push.message}`);
+        }
+
+        return push;
+    }
+
     /** Creates a group room with a unique name and returns its room payload. */
     async createGroupRoom(name, playerUids = [], groupIds = []) {
         const push = await this._debugRequest(

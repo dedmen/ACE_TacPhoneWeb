@@ -14,7 +14,7 @@ the add-on stringtable; see [`localization.md`](localization.md).
 | Web entry, registration, `OnMessageFromGame` | `MessagingApp/src/main.tsx` |
 | Panel UI | `MessagingApp/src/MessengerApp.tsx` |
 | Chat store | `MessagingApp/src/state/ChatStore.ts` |
-| Room/message helpers | `MessagingApp/src/state/roomUtils.ts` |
+| Room/message helpers | `MessagingApp/src/state/roomUtils.ts`, `publicRoomUtils.ts` |
 | Request/push names and wire types | `MessagingApp/src/protocol.ts` |
 | Public inter-app contract | `MessagingApp/src/api.ts` (generated `dist/ace_tacphone_messaging.d.ts`) |
 | Inter-app service | `MessagingApp/src/service.ts`, `dialogBus.ts` |
@@ -35,12 +35,25 @@ the add-on stringtable; see [`localization.md`](localization.md).
   room, panel/page visibility and reconnect `Hello` + re-sync.
 - Commands the page sends: `Hello`, `RequestChatState`, `GetPlayerList`,
   `SetClientPresence`, `CreateRoom`, `AddParticipants`, `RemoveParticipants`,
-  `SendMessage`, `ForwardMessage`, `InviteToRoom`, `JoinRoom`.
+  `SendMessage`, `ForwardMessage`, `InviteToRoom`, `JoinRoom`,
+  `GetPublicRooms`, `SetRoomPublic`.
 - Pushes the game sends: `ChatState.Room`, `ChatState.Done`, `Room.Upsert`,
-  `Message.New`, `Presence.Changed`, `PlayerList.State`, `Error`, and the
-  debug-only `Debug.RoomInfo`.
+  `Message.New`, `Presence.Changed`, `PlayerList.State`, `PublicRooms.State`,
+  `Error`, and the debug-only `Debug.RoomInfo`.
 - Room invites use the chat object kind `messaging.room_invite` with
   `{ roomId, roomName, inviteKey?, kind?, inviterName? }`.
+- Public rooms: a `group` room with an empty `inviteKey` is public; the game
+  derives `isPublic` in its room payloads and `ChatStore` keeps a separate
+  `publicRooms` slice (never merged into `rooms`). `GetPublicRooms` is sent in
+  the mount/reconnect handshake and every `PublicRooms.State` push replaces
+  the slice wholesale; a room leaves the section as soon as it enters `rooms`
+  (and is never re-added locally). `joinRoom()` settles from the
+  `ChatState.Room` sync of the joined room, an `Error` push for `JoinRoom`, or
+  a 5 s timeout. The room list renders a "Public rooms" section with one-tap
+  join, the chat header has a creator-only "Make room public" / "Make room
+  private" toggle (`SetRoomPublic`), and the create dialog offers a "Public
+  room" checkbox (group specs only). The `messenger` service exposes
+  `getPublicRooms()` and `joinPublicRoom(roomId)`.
 - Chat objects are stored compressed (`MessagingApp/src/objectCodec.ts`): the
   `SendMessage` payload carries `kind`/`version`/`preview` plus a
   gzip+base64 envelope `__tacphoneObject { v: 1, codec: 'gzip', enc: 'base64', d }`
@@ -100,13 +113,18 @@ protocol, state model, persistence status and debug commands are documented in
   payload keeps the preview, forwarding is idempotent, and the decode cache is
   bounded. It also pins `checkEncodedObjects()` /
   `MAX_ENCODED_MESSAGE_CHARS` (the size helper `ChatStore.sendMessage()` uses to
-  reject oversized objects). No game, no browser, no Arma.
+  reject oversized objects). It also bundles
+  `test/unit/public-room-utils.unit.mjs`, which pins the pure public-room list
+  helpers in `src/state/publicRoomUtils.ts`: tolerant parsing of a raw
+  `PublicRooms.State` payload, newest-activity sort with `id` breaking ties,
+  pruning rooms the local player already has, and the case-insensitive
+  name/participant search. No game, no browser, no Arma.
 - **Live, game needed:** the Node WebSocket suite needs a running
   `__A3_DEBUG__` game with the TacPhone host on port 8001. The shared test
   runner exports and trusts the local HTTPS certificate automatically and prints
   its PEM path; `NODE_EXTRA_CA_CERTS` is only for manual Node runs. It exercises rooms, messages,
   forwarding, invites, groups, group events, AI groups, leave, presence, side
-  filtering, reconnect sync and map-marker sharing through fake players; see
+  filtering, public rooms, reconnect sync and map-marker sharing through fake players; see
   [`../MessagingApp/test/README.md`](../MessagingApp/test/README.md). It is not part
   of `npm run check`.
 
@@ -131,7 +149,9 @@ interface MessengerObjectRenderer {
   `false` result as "no longer available".
 - Messenger source must not contain map-specific (or any other app-specific)
   routing. The provider app handles it: for `map.marker` this lives in
-  `ACE_TacPhone_Map/src/MessagingBridge.ts`.
+  `ACE_TacPhone_Map/src/MessagingBridge.ts`. The `radio.frequency` object is
+  produced and rendered the same way by the Radio app
+  (`ACE_TacPhone_Radio/src/MessagingBridge.ts`); Messenger stays generic.
 
 ## Known limitations
 

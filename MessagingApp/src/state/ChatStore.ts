@@ -28,6 +28,7 @@ import type {
     ChatRoomSummary,
     JoinResult,
     MessengerObjectRenderer,
+    PublicRoomInfo,
     SendResult,
 } from '../api';
 import { MESSAGING_APP_NAME } from '../api';
@@ -45,6 +46,7 @@ import type {
     PlayerListEntry,
     PlayerListStatePush,
     PresenceChangedPush,
+    PublicRoomsStatePush,
     RoomCommandResult,
     RoomUpsertPush,
     SendMessageResult,
@@ -57,20 +59,24 @@ import {
     CMD_ERROR,
     CMD_FORWARD_MESSAGE,
     CMD_GET_PLAYER_LIST,
+    CMD_GET_PUBLIC_ROOMS,
     CMD_HELLO,
     CMD_INVITE_TO_ROOM,
     CMD_JOIN_ROOM,
     CMD_MESSAGE_NEW,
     CMD_PLAYER_LIST_STATE,
     CMD_PRESENCE_CHANGED,
+    CMD_PUBLIC_ROOMS_STATE,
     CMD_REMOVE_PARTICIPANTS,
     CMD_REQUEST_CHAT_STATE,
     CMD_ROOM_UPSERT,
     CMD_SEND_MESSAGE,
     CMD_SET_CLIENT_PRESENCE,
+    CMD_SET_ROOM_PUBLIC,
 } from '../protocol';
 import type { ChatMessagesByRoom } from './roomUtils';
 import { sortRoomSummaries } from './roomUtils';
+import { parsePublicRooms, prunePublicRooms, sortPublicRooms } from './publicRoomUtils';
 import {
     applyPresenceToRooms,
     applyPlayerListToRooms,
@@ -109,6 +115,8 @@ export interface ChatPanelState {
 export interface ChatStoreState {
     /** Room summaries, most recently active first. */
     rooms: ChatRoomSummary[];
+    /** Public rooms the local player can join, most recently active first. */
+    publicRooms: PublicRoomInfo[];
     /** Messages per room id, oldest first. */
     messages: ChatMessagesByRoom;
     /** Room selected in the panel, if any. */
@@ -179,6 +187,14 @@ interface PendingRoomCreate {
     resolve(result: RoomCommandResult): void;
 }
 
+/** A join request waiting for the joiner's `ChatState.Room` sync. */
+interface PendingJoin {
+    roomId: string;
+    timer: number;
+    settled: boolean;
+    resolve(result: JoinResult): void;
+}
+
 /** Participants of `inviteToRoom` plus the destination room or new room spec. */
 export interface InviteOptions {
     roomId?: string;
@@ -208,6 +224,8 @@ export interface ChatStoreApi {
 
     getRooms(): ChatRoomSummary[];
     getRoom(roomId: string): ChatRoomSummary | undefined;
+    /** Public rooms the local player can join, most recently active first. */
+    getPublicRooms(): PublicRoomInfo[];
     getMessages(roomId: string): ChatMessage[];
     getSelf(): ChatParticipant | undefined;
     /** Current server mission time in seconds, extrapolated between pushes. */
@@ -221,6 +239,8 @@ export interface ChatStoreApi {
     forwardMessage(sourceRoomId: string, messageId: string, target?: ForwardTarget): Promise<RoomCommandResult>;
     inviteToRoom(options: InviteOptions): Promise<RoomCommandResult>;
     joinRoom(roomId: string, inviteKey?: string): Promise<JoinResult>;
+    /** Makes a group room public (or private again); creator only on the server. */
+    setRoomPublic(roomId: string, isPublic: boolean): Promise<CommandResult>;
 
     handleGameMessage(message: GameMessage): void;
 
@@ -238,6 +258,7 @@ export interface ChatStoreApi {
 
 const INITIAL_STATE: ChatStoreState = {
     rooms: [],
+    publicRooms: [],
     messages: {},
     activeRoomId: undefined,
     players: [],
@@ -283,6 +304,8 @@ class ChatStoreImpl implements ChatStoreApi {
     private readonly syncBuffers = new Map<string, ChatMessage[]>();
     /** Create requests waiting for their new room to be pushed. */
     private readonly pendingRoomCreates: PendingRoomCreate[] = [];
+    /** Join requests waiting for the joiner's `ChatState.Room` sync. */
+    private readonly pendingJoins: PendingJoin[] = [];
 
     private ready: Promise<void> | undefined;
     private disposed = false;
@@ -350,6 +373,7 @@ class ChatStoreImpl implements ChatStoreApi {
         this.connectionKnown = false;
         this.connected = false;
         this.cancelPendingRoomCreates();
+        this.cancelPendingJoins();
     }
 
     private async start(): Promise<void> {
@@ -440,6 +464,9 @@ class ChatStoreImpl implements ChatStoreApi {
         this.presenceAnnounced = true;
         await this.request({ c: CMD_SET_CLIENT_PRESENCE, visible: this.clientVisible });
         await this.request({ c: CMD_REQUEST_CHAT_STATE });
+
+        // Fire and forget: the public list arrives as a `PublicRooms.State` push.
+        void this.request({ c: CMD_GET_PUBLIC_ROOMS });
 
         // `syncing` stays true until `ChatState.Done`; a game that never answers
         // keeps the panel in its loading state instead of showing half state.
@@ -549,6 +576,10 @@ class ChatStoreImpl implements ChatStoreApi {
         return this.state.rooms.find(room => room.id === roomId);
     }
 
+    getPublicRooms(): PublicRoomInfo[] {
+        return this.state.publicRooms;
+    }
+
     getMessages(roomId: string): ChatMessage[] {
         return this.state.messages[roomId] ?? [];
     }
@@ -615,6 +646,9 @@ class ChatStoreImpl implements ChatStoreApi {
             case CMD_PLAYER_LIST_STATE:
                 this.applyPlayerList(decoded as unknown as PlayerListStatePush);
                 break;
+            case CMD_PUBLIC_ROOMS_STATE:
+                this.applyPublicRoomsState(decoded as unknown as PublicRoomsStatePush);
+                break;
             case CMD_ERROR:
                 this.applyError(decoded as unknown as ErrorPush);
                 break;
@@ -667,19 +701,24 @@ class ChatStoreImpl implements ChatStoreApi {
         const merged = mergePendingOptimistic(buffered, this.state.messages[roomId]);
         const existing = this.getRoom(roomId);
         const summary = buildRoomSummary(push.room, merged, existing?.unreadCount ?? 0, this.state.self?.uid);
+        const rooms = upsertRoomSummary(this.state.rooms, summary);
 
         this.setState({
             syncing: true,
             messages: { ...this.state.messages, [roomId]: merged },
-            rooms: upsertRoomSummary(this.state.rooms, summary),
+            rooms,
+            publicRooms: prunePublicRooms(this.state.publicRooms, rooms),
         });
+
+        // The joiner's sync is the success signal of a pending join for this room.
+        this.resolvePendingJoins(roomId);
     }
 
     private applyChatStateDone(push: ChatStateDonePush): void {
         this.touchServerTime(push.now);
 
         // The server is authoritative: rooms missing from the sync are gone.
-        const rooms = this.state.rooms.filter(room => this.syncedRoomIds.has(room.id));
+        const rooms = sortRoomSummaries(this.state.rooms.filter(room => this.syncedRoomIds.has(room.id)));
         const messages = keepMessagesForRooms(this.state.messages, rooms);
 
         const activeRoomId = this.state.activeRoomId !== undefined && rooms.some(room => room.id === this.state.activeRoomId)
@@ -692,7 +731,8 @@ class ChatStoreImpl implements ChatStoreApi {
         this.setState({
             syncing: false,
             connected: true,
-            rooms: sortRoomSummaries(rooms),
+            rooms,
+            publicRooms: prunePublicRooms(this.state.publicRooms, rooms),
             messages,
             activeRoomId,
             // A successful full sync supersedes any error from an earlier action.
@@ -725,7 +765,12 @@ class ChatStoreImpl implements ChatStoreApi {
         const messages = this.state.messages[push.room.id] ?? [];
         const summary = buildRoomSummary(push.room, messages, existing?.unreadCount ?? 0, this.state.self?.uid);
 
-        this.setState({ rooms: upsertRoomSummary(this.state.rooms, summary) });
+        // A room the local player now has is no longer joinable from the list.
+        const publicRooms = this.state.publicRooms.some(room => room.id === push.room.id)
+            ? this.state.publicRooms.filter(room => room.id !== push.room.id)
+            : this.state.publicRooms;
+
+        this.setState({ rooms: upsertRoomSummary(this.state.rooms, summary), publicRooms });
     }
 
     private applyMessageNew(push: MessageNewPush): void {
@@ -805,11 +850,22 @@ class ChatStoreImpl implements ChatStoreApi {
         });
     }
 
+    /** Replaces the public list wholesale; the server always sends the full side-filtered list. */
+    private applyPublicRoomsState(push: PublicRoomsStatePush): void {
+        this.touchServerTime(push.now);
+
+        this.setState({
+            publicRooms: prunePublicRooms(sortPublicRooms(parsePublicRooms(push.rooms)), this.state.rooms),
+        });
+    }
+
     private applyError(push: ErrorPush): void {
         this.touchServerTime(push.now);
 
         if (push.clientMessageId !== undefined) this.markMessageFailed(push.clientMessageId);
         if (push.request === CMD_CREATE_ROOM) this.failPendingRoomCreates(push.message);
+        // The push carries no roomId: every in-flight join fails with the message.
+        if (push.request === CMD_JOIN_ROOM) this.failPendingJoins(push.message);
 
         const patch: Partial<ChatStoreState> = { lastError: push.message };
         if (push.request === CMD_HELLO || push.request === CMD_REQUEST_CHAT_STATE) patch.syncing = false;
@@ -1050,7 +1106,19 @@ class ChatStoreImpl implements ChatStoreApi {
         );
     }
 
+    /**
+     * Joins a room and resolves when the game announces the join, not on the
+     * pending reply: a relayed command answers `{ ok: true, pending: true }`
+     * before the server has decided anything, and a denial only ever arrives
+     * as an `Error` push or a timeout.
+     */
     async joinRoom(roomId: string, inviteKey?: string): Promise<JoinResult> {
+        let settlePromise: (result: JoinResult) => void = () => undefined;
+        const promise = new Promise<JoinResult>(resolve => {
+            settlePromise = resolve;
+        });
+        const pending = this.beginPendingJoin(roomId, settlePromise);
+
         const result = await this.request<RoomCommandResult>({
             c: CMD_JOIN_ROOM,
             roomId,
@@ -1058,14 +1126,93 @@ class ChatStoreImpl implements ChatStoreApi {
         });
 
         if (!result) {
-            return { ok: false, roomId, error: this.state.lastError ?? t('STR_ACE_Tacphone_Messenger_Invite_JoinFailed') };
+            this.settlePendingJoin(pending, {
+                ok: false,
+                roomId,
+                error: this.state.lastError ?? t('STR_ACE_Tacphone_Messenger_Invite_JoinFailed'),
+            });
+
+            return promise;
         }
 
         if (result.ok === false) {
-            return { ok: false, roomId, error: result.error ?? t('STR_ACE_Tacphone_Messenger_Invite_JoinFailed') };
+            this.settlePendingJoin(pending, {
+                ok: false,
+                roomId,
+                error: result.error ?? t('STR_ACE_Tacphone_Messenger_Invite_JoinFailed'),
+            });
+
+            return promise;
         }
 
-        return { ok: true, roomId: result.roomId ?? roomId };
+        // Success settles from the joiner's `ChatState.Room` sync in
+        // `applyChatStateRoom`, or from an `Error` push / the 5 s timeout.
+        return promise;
+    }
+
+    setRoomPublic(roomId: string, isPublic: boolean): Promise<CommandResult> {
+        return this.command(
+            { c: CMD_SET_ROOM_PUBLIC, roomId, public: isPublic },
+            t('STR_ACE_Tacphone_Messenger_RoomPublic_Failed'),
+        );
+    }
+
+    /** Registers a join before it is sent, so the sync that answers it can settle it. */
+    private beginPendingJoin(roomId: string, resolvePromise: (result: JoinResult) => void): PendingJoin {
+        const pending: PendingJoin = {
+            roomId,
+            settled: false,
+            timer: window.setTimeout(() => {
+                this.settlePendingJoin(pending, {
+                    ok: false,
+                    roomId,
+                    error: t('STR_ACE_Tacphone_Messenger_Error_JoinNotAnnounced'),
+                });
+            }, 5000),
+            resolve: resolvePromise,
+        };
+
+        this.pendingJoins.push(pending);
+
+        return pending;
+    }
+
+    /** Completes a pending join, exactly once. */
+    private settlePendingJoin(pending: PendingJoin, result: JoinResult): void {
+        if (pending.settled) return;
+
+        pending.settled = true;
+        window.clearTimeout(pending.timer);
+
+        const index = this.pendingJoins.indexOf(pending);
+        if (index !== -1) this.pendingJoins.splice(index, 1);
+
+        pending.resolve(result);
+    }
+
+    /** Completes every pending join that the join sync for `roomId` satisfies. */
+    private resolvePendingJoins(roomId: string): void {
+        for (const pending of [...this.pendingJoins]) {
+            if (pending.roomId === roomId) this.settlePendingJoin(pending, { ok: true, roomId });
+        }
+    }
+
+    /** Completes every pending join with a denial from an `Error` push. */
+    private failPendingJoins(error: string): void {
+        for (const pending of [...this.pendingJoins]) {
+            this.settlePendingJoin(pending, { ok: false, roomId: pending.roomId, error });
+        }
+    }
+
+    /** Completes outstanding joins when the store resets or the page disposes. */
+    private cancelPendingJoins(): void {
+        for (const pending of [...this.pendingJoins]) {
+            this.settlePendingJoin(pending, {
+                ok: false,
+                roomId: pending.roomId,
+                error: t('STR_ACE_Tacphone_Messenger_Error_RoomRequestCancelled'),
+            });
+        }
     }
 
     private async command(payload: object, fallback: string): Promise<CommandResult> {
@@ -1141,6 +1288,7 @@ class ChatStoreImpl implements ChatStoreApi {
 
     reset(): void {
         this.cancelPendingRoomCreates();
+        this.cancelPendingJoins();
         this.syncedRoomIds.clear();
         this.syncBuffers.clear();
         this.presenceAnnounced = false;

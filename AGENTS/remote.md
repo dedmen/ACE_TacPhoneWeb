@@ -74,6 +74,11 @@ All relay → game text is `RELAY:` + base64 of the text: control frames are
 unencoded; their application payload is the existing `{k, d}` protocol. The
 browser side is unchanged.
 
+When the hub forwards a peer's request to SQF it tags the request data with
+`__sourceClient` (the peer's page id). The SQF dispatch layer resolves that tag
+as the client id and deletes it, so app handlers see the real page identity
+(e.g. per-page presence) while the hub itself stays app-agnostic.
+
 SQF never base64-encodes or JSON-parses transport payloads. `RelayManager`
 strips the prefix and decodes once. The one SQF-originated path
 (`sendCommandToPhone`) still uses `toJSON` + `ToBase64`.
@@ -265,6 +270,21 @@ the state; `FileRequest.cs` recognizes the frames.
   currently unpinned.
 - Tests: `RemoteServer/tests/TacPhone.RemoteServer.Tests/Realtime/FileCacheTests.cs`
   and `FileRequestTests.cs`.
+
+## Radio transmit from a relay client
+
+A connected phone or relay client can key the player's TFAR radio: it holds
+the `ACE_TacPhone_Radio.radios` interest and sends `Transmit` frames with its
+token through the normal request path (see [`radio.md`](radio.md)).
+
+- The page's `allowRemoteTransmit` option (default on) must allow it; SQF
+  reads the option from the page's `GetState`, because it cannot read host
+  options.
+- A remote start raises `Radio.ExternalTransmit` in the in-game page when
+  `notifyRemoteTransmit` is on.
+- A transmission never outlives the socket: the page ends it on connection
+  loss, and the game-side 6 s keepalive watchdog force-ends it when the client
+  stops holding the interest (the host clears interests on disconnect).
 
 ## Known follow-ups
 

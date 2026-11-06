@@ -337,6 +337,270 @@ export async function run({ pageUrl, options, log }) {
         near(polylineHighlight.highlight.bbox[3], polylineView.y + halfY, 1, 'Polyline highlight maxY is wrong');
         log?.('Shared polyline fitted its bounding box and highlighted it');
 
+        // ---- public rooms: section, join, denial, toggle, create --------
+        // The store is the app's debug hook; injecting a push here exercises
+        // the same code path as a real game push. The stub syncs run last,
+        // because ChatState.Done is authoritative and would wipe the rooms
+        // created earlier.
+        const injectPush = (payload) => page.evaluate((push) => window.__messengerStore.handleGameMessage(push), payload);
+        const selfInfo = await page.evaluate(() => {
+            const self = window.__messengerStore?.getSnapshot().self;
+            return { uid: self?.uid ?? '', name: self?.name ?? '' };
+        });
+
+        // (a) Empty list: the section shows its empty state.
+        await injectPush({ c: 'PublicRooms.State', rooms: [], now: Date.now() / 1000 });
+        await page.getByText('No public rooms yet', { exact: true }).first()
+            .waitFor({ state: 'visible', timeout: 5000 });
+        await page.getByText('Ask a room creator to make their room public', { exact: true }).first()
+            .waitFor({ state: 'visible', timeout: 5000 });
+        log?.('Public rooms section shows its empty state');
+
+        // (b) Two stub rooms render as rows with counts and Join buttons.
+        const publicSection = page.getByRole('region', { name: 'Public rooms' });
+        await publicSection.waitFor({ state: 'hidden', timeout: 5000 }).catch(() => undefined);
+        await injectPush({
+            c: 'PublicRooms.State',
+            rooms: [
+                {
+                    id: 'pub-stub-1',
+                    name: 'Stub Ops',
+                    kind: 'group',
+                    participants: [{ uid: 'fake_1', name: 'Fake Alpha 1', presence: 'available' }],
+                    createdAt: Date.now() / 1000 - 600,
+                    createdBy: 'fake_1',
+                    lastActivity: Date.now() / 1000 - 600,
+                },
+                {
+                    id: 'pub-stub-2',
+                    name: 'Stub Intel',
+                    kind: 'group',
+                    participants: [
+                        { uid: 'fake_2', name: 'Fake Bravo 2', presence: 'available' },
+                        { uid: 'fake_4', name: 'Fake Delta 4', presence: 'available' },
+                    ],
+                    createdAt: Date.now() / 1000 - 300,
+                    createdBy: 'fake_2',
+                    lastActivity: Date.now() / 1000 - 300,
+                },
+            ],
+            now: Date.now() / 1000,
+        });
+        await publicSection.waitFor({ state: 'visible', timeout: 5000 });
+        await publicSection.getByText('Stub Ops', { exact: true }).waitFor({ state: 'visible' });
+        await publicSection.getByText('Stub Intel', { exact: true }).waitFor({ state: 'visible' });
+        await publicSection.getByText('1 participant', { exact: true }).waitFor({ state: 'visible' });
+        await publicSection.getByText('2 participants', { exact: true }).waitFor({ state: 'visible' });
+        equal(
+            await publicSection.getByRole('button', { name: 'Join' }).count(),
+            2,
+            'Each public room row should offer a Join button',
+        );
+        log?.('Public rooms section lists the stub rooms');
+
+        // (c)+(d) A Join tap goes through the store's pending join; the join
+        // itself is stubbed in-page so no real JoinRoom reaches the game.
+        await page.evaluate(() => {
+            const networking = window.TacPhone.networking;
+            if (networking.__tacphoneTestRequest) return;
+
+            networking.__tacphoneTestRequest = networking.Request;
+            networking.Request = async (payload) => {
+                if (
+                    payload?.a === 'Messaging'
+                    && payload?.c === 'JoinRoom'
+                    && typeof payload.roomId === 'string'
+                    && payload.roomId.startsWith('pub-stub-')
+                ) {
+                    return { ok: true, pending: true };
+                }
+
+                return networking.__tacphoneTestRequest(payload);
+            };
+        });
+
+        try {
+            // Rows render newest activity first, so the first Join button is
+            // Stub Intel (pub-stub-2); the stubbed sync answers for it.
+            await publicSection.getByRole('button', { name: 'Join' }).first().click();
+            await publicSection.getByRole('button', { name: 'Joining…' })
+                .waitFor({ state: 'visible', timeout: 5000 });
+
+            // The join sync (stubbed) opens the room and prunes its row.
+            await page.evaluate(({ uid, name }) => {
+                const store = window.__messengerStore;
+                store.handleGameMessage({
+                    c: 'ChatState.Room',
+                    room: {
+                        id: 'pub-stub-2',
+                        kind: 'group',
+                        name: 'Stub Intel',
+                        participants: [
+                            { uid, name, presence: 'available' },
+                            { uid: 'fake_2', name: 'Fake Bravo 2', presence: 'available' },
+                        ],
+                        createdAt: Date.now() / 1000 - 300,
+                        createdBy: 'fake_2',
+                        isPublic: true,
+                    },
+                    messages: [],
+                    chunk: 0,
+                    chunks: 1,
+                    now: Date.now() / 1000,
+                });
+                store.handleGameMessage({ c: 'ChatState.Done', rooms: 1, now: Date.now() / 1000 });
+            }, selfInfo);
+
+            await page.waitForFunction(
+                () => window.__messengerStore.getSnapshot().activeRoomId === 'pub-stub-2',
+                null,
+                { timeout: 5000 },
+            );
+            await page.getByRole('region', { name: 'Conversation' }).waitFor({ state: 'visible', timeout: 5000 });
+            equal(
+                await publicSection.getByText('Stub Intel', { exact: true }).count(),
+                0,
+                'A joined public room should be pruned from the section',
+            );
+            // The chat header shows the Public badge for a joined public room.
+            await page.getByRole('region', { name: 'Conversation' })
+                .getByText('Public', { exact: true })
+                .waitFor({ state: 'visible', timeout: 5000 });
+            log?.('Joining a public room opened it, pruned its row, and shows the Public badge');
+
+            // A denied join shows the localized banner and reverts the button.
+            // Only the Stub Ops row is left in the section, so its Join button
+            // is the only one.
+            await publicSection.getByRole('button', { name: 'Join' }).first().click();
+            await publicSection.getByRole('button', { name: 'Joining…' })
+                .waitFor({ state: 'visible', timeout: 5000 });
+            await injectPush({
+                c: 'Error',
+                request: 'JoinRoom',
+                message: 'Joining this room is not allowed',
+                now: Date.now() / 1000,
+            });
+            const deniedAlert = publicSection.getByRole('alert');
+            await deniedAlert.waitFor({ state: 'visible', timeout: 5000 });
+            await deniedAlert.getByText('You cannot join this room', { exact: true })
+                .waitFor({ state: 'visible', timeout: 5000 });
+            await publicSection.getByRole('button', { name: 'Join' }).first()
+                .waitFor({ state: 'visible', timeout: 5000 });
+            log?.('A denied public join shows the banner and reverts the button');
+        } finally {
+            await page.evaluate(() => {
+                const networking = window.TacPhone.networking;
+                if (networking.__tacphoneTestRequest) {
+                    networking.Request = networking.__tacphoneTestRequest;
+                    delete networking.__tacphoneTestRequest;
+                }
+            }).catch(() => undefined);
+        }
+
+        // (e) The creator toggle only exists for the room's creator.
+        const upsertRoom = (room) => injectPush({ c: 'Room.Upsert', room, now: Date.now() / 1000 });
+        await upsertRoom({
+            id: 'pub-tgl-1',
+            kind: 'group',
+            name: 'Tgl Ops',
+            participants: [
+                { uid: selfInfo.uid, name: selfInfo.name, presence: 'available' },
+                { uid: 'fake_1', name: 'Fake Alpha 1', presence: 'available' },
+            ],
+            createdAt: Date.now() / 1000,
+            createdBy: 'fake_1',
+        });
+        await page.evaluate(() => window.__messengerStore.setActiveRoom('pub-tgl-1'));
+        equal(
+            await page.getByRole('button', { name: 'Make room public' }).count(),
+            0,
+            'A non-creator should not see the public toggle',
+        );
+
+        await upsertRoom({
+            id: 'pub-tgl-2',
+            kind: 'group',
+            name: 'Tgl Intel',
+            participants: [
+                { uid: selfInfo.uid, name: selfInfo.name, presence: 'available' },
+                { uid: 'fake_2', name: 'Fake Bravo 2', presence: 'available' },
+            ],
+            createdAt: Date.now() / 1000,
+            createdBy: selfInfo.uid,
+        });
+        await page.evaluate(() => window.__messengerStore.setActiveRoom('pub-tgl-2'));
+        await page.getByRole('button', { name: 'Make room public' })
+            .waitFor({ state: 'visible', timeout: 5000 });
+        log?.('The public toggle is creator-only');
+
+        // (f) Create dialog: the checkbox is disabled for a direct selection.
+        await page.getByRole('button', { name: 'New chat' }).first().click();
+        const publicCreateDialog = page.getByRole('dialog', { name: 'New chat' });
+        await publicCreateDialog.waitFor({ state: 'visible', timeout: 10000 });
+        const publicCheckbox = publicCreateDialog.getByRole('checkbox', { name: 'Public room' });
+        await publicCheckbox.waitFor({ state: 'visible', timeout: 5000 });
+
+        // One player and no name is a direct room: the checkbox is disabled.
+        await publicCreateDialog.getByRole('option', { name: /^Fake Alpha 1\b/ }).first().click();
+        assert(
+            await publicCheckbox.isDisabled(),
+            'A one-player no-name selection creates a direct room; the checkbox must be disabled',
+        );
+
+        // A second participant makes it a group room: the checkbox enables.
+        await publicCreateDialog.getByRole('option', { name: /^Fake Bravo 2\b/ }).first().click();
+        assert(
+            !(await publicCheckbox.isDisabled()),
+            'A group selection should enable the public checkbox',
+        );
+
+        // (g) Checking it creates a real public room through the game.
+        const publicRoomName = `TacPhone UI public ${Date.now()}`;
+        await publicCreateDialog.locator('#messenger-room-name').fill(publicRoomName);
+        await publicCheckbox.click();
+        await publicCreateDialog.getByRole('button', { name: 'Create room' }).click();
+        await publicCreateDialog.waitFor({ state: 'detached', timeout: 15000 });
+        await page.waitForFunction(
+            (name) => window.__messengerStore.getSnapshot().rooms.some(room => room.name === name),
+            publicRoomName,
+            { timeout: 15000 },
+        );
+        log?.(`Created the public room ${publicRoomName}`);
+
+        // Leaving it through the real game re-lists it in the public section.
+        const publicRoomId = await page.evaluate(
+            (name) => window.__messengerStore.getSnapshot().rooms.find(room => room.name === name)?.id,
+            publicRoomName,
+        );
+        await requestApp(page, 'Messaging', 'RemoveParticipants', {
+            roomId: publicRoomId,
+            playerUids: [selfInfo.uid],
+        });
+        await page.waitForFunction(
+            (id) => !window.__messengerStore.getSnapshot().rooms.some(room => room.id === id),
+            publicRoomId,
+            { timeout: 15000 },
+        );
+        await publicSection.waitFor({ state: 'visible', timeout: 15000 });
+        await publicSection.getByText(publicRoomName, { exact: true })
+            .waitFor({ state: 'visible', timeout: 15000 });
+        log?.('The real public room is listed after leaving it');
+
+        // (h) A real Join tap re-joins, opens the room and prunes the row.
+        await publicSection.getByRole('button', { name: 'Join' }).first().click();
+        await page.waitForFunction(
+            (id) => window.__messengerStore.getSnapshot().activeRoomId === id,
+            publicRoomId,
+            { timeout: 15000 },
+        );
+        await page.getByRole('region', { name: 'Conversation' }).waitFor({ state: 'visible', timeout: 5000 });
+        equal(
+            await publicSection.getByText(publicRoomName, { exact: true }).count(),
+            0,
+            'The re-joined room should be pruned from the public section',
+        );
+        log?.('The real join re-opened the public room');
+
         if (consoleErrors.length > 0) {
             throw new Error(`The page raised uncaught errors: ${consoleErrors.join(' | ')}`);
         }

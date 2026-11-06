@@ -32,7 +32,7 @@ consumed through the workspace's TypeScript build, not prebuilt `.d.ts` files.
 | `PanelDirectoryApi`, `PanelInfo`, `PanelInstance`, `OpenPanelOptions`, `OpenPanelResult`, `PanelRect`, `PanelPlacement` | Panel enumeration and control. |
 | `InterAppRegistry`, `AppServiceInfo`, `InterAppRegistration`, `TargetOptions`, `TargetPolicy`, `TargetChooser` | Inter-app services and routing. |
 | `InterestRegistryApi` | Reference-counted data interests. |
-| `NotificationCenterApi`, `NotificationOptions`, `TacPhoneNotification`, `NotificationTapHandler`, `NotificationAction` | Toast banners. |
+| `NotificationCenterApi`, `NotificationOptions`, `InGameNotificationOptions`, `TacPhoneNotification`, `NotificationTapHandler`, `NotificationAction` | Toast banners; `inGame` additionally renders the notification outside the phone (`style`, `chat`). |
 | `TacPhoneUtils`, `CommandRegistry`, `CommandRegistryConstructor`, `CommandHandler` | `CommandRegistry`, `PanelContext`, `usePanel()`, and the gzip/base64 helpers `compressAndToBase64` and `decompressFromBase64`. |
 
 ## App module contract

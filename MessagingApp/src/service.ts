@@ -81,6 +81,14 @@ export const messengerApi: MessengerApi = {
         return chatStore.joinRoom(roomId, inviteKey);
     },
 
+    getPublicRooms() {
+        return chatStore.getPublicRooms();
+    },
+
+    joinPublicRoom(roomId) {
+        return chatStore.joinRoom(roomId);
+    },
+
     registerObjectRenderer(renderer) {
         return chatStore.registerObjectRenderer(renderer);
     },

@@ -14,7 +14,10 @@ Arma's in-game browser.
 - **App settings**: a built-in Options panel, opened from the app chooser. Apps
   register their own options and presets; values persist with the layout.
 - **Notifications and sounds**: toast banners with optional tap actions and
-  built-in synthesised notification sounds. The phone must be clicked once
+  built-in synthesised notification sounds. With the additive `inGame` option,
+  `notifications.show()` also renders an in-game toast (game-side
+  `BIS_fnc_showNotification`) while the phone is closed. The phone must be
+  clicked once
   before autonomous sounds can play: browsers only unlock audio on a user
   gesture, and later sounds (including app-driven ones) reuse that unlocked
   context.

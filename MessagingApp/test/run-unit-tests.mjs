@@ -28,6 +28,11 @@ const MODULES = [
         description: 'Chat object codec: envelope, decode, cache, size limit',
         file: path.join(APP_ROOT, 'test/unit/object-codec.unit.mjs'),
     },
+    {
+        name: 'public-room-utils',
+        description: 'Public room list: parse, sort, prune, section search',
+        file: path.join(APP_ROOT, 'test/unit/public-room-utils.unit.mjs'),
+    },
 ];
 
 process.exitCode = await runUnitSuite({

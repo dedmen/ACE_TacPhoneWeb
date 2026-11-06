@@ -29,6 +29,7 @@ export function buildRoomSummary(
         id: room.id,
         kind: room.kind,
         name: room.name ?? '',
+        isPublic: room.isPublic,
         participants,
         createdAt: room.createdAt,
         createdBy: room.createdBy,

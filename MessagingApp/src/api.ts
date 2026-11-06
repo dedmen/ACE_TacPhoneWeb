@@ -144,6 +144,8 @@ export interface ChatRoom {
     createdAt: number;
     createdBy: string;
     messages: ChatMessage[];
+    /** Derived by the game: a group room whose invite key is empty. */
+    isPublic?: boolean;
 }
 
 /** Lightweight room view used by the room list and by other apps. */
@@ -159,6 +161,21 @@ export interface ChatRoomSummary {
     unreadCount: number;
     /** Effective presence of the other participants, if meaningful. */
     presence?: ChatPresence;
+    /** Derived by the game: a group room whose invite key is empty. */
+    isPublic?: boolean;
+}
+
+/** One public (joinable) room as listed for the local player's side. */
+export interface PublicRoomInfo {
+    id: string;
+    /** May be empty for unnamed rooms; the UI falls back to a generic label. */
+    name: string;
+    kind: 'group';
+    participants: ChatParticipant[];
+    createdAt: number;
+    createdBy: string;
+    /** Timestamp of the last message, or `createdAt` when the room has none. */
+    lastActivity?: number;
 }
 
 /** Result of {@link MessengerApi.sendMessage}. */
@@ -240,6 +257,10 @@ export interface MessengerApi {
     shareObject(object: ChatObject, options?: ShareOptions): Promise<ShareResult>;
     /** Join a room through an invite message. */
     joinRoom(roomId: string, inviteKey?: string): Promise<JoinResult>;
+    /** Public rooms the local player can join, most recently active first. */
+    getPublicRooms(): PublicRoomInfo[];
+    /** Join a public room (empty invite key); resolves when the join sync arrives. */
+    joinPublicRoom(roomId: string): Promise<JoinResult>;
     /** Register a renderer for one object kind; returns its unregister function. */
     registerObjectRenderer(renderer: MessengerObjectRenderer): () => void;
 }

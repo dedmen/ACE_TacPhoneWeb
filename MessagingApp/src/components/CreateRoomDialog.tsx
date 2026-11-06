@@ -37,6 +37,7 @@ export function CreateRoomDialog({
 }: CreateRoomDialogProps): JSX.Element {
     const [name, setName] = useState('');
     const [selection, setSelection] = useState<ParticipantSelection>(EMPTY_SELECTION);
+    const [isPublic, setIsPublic] = useState(false);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | undefined>(undefined);
 
@@ -60,6 +61,8 @@ export function CreateRoomDialog({
             name: name.trim() === '' ? undefined : name.trim(),
             playerUids: selection.playerUids,
             groupIds: selection.groupIds,
+            // The game ignores `public` for direct rooms; the field is omitted there.
+            ...(isPublic && !isDirect ? { public: true } : {}),
         };
 
         try {
@@ -121,6 +124,26 @@ export function CreateRoomDialog({
                     }}
                 />
             </div>
+
+            <button
+                type="button"
+                role="checkbox"
+                aria-checked={isPublic}
+                className={styles.option}
+                data-selected={isPublic}
+                disabled={isDirect || busy}
+                onClick={() => {
+                    setIsPublic(!isPublic);
+                }}
+            >
+                <span className={styles.checkbox} data-checked={isPublic} aria-hidden="true" />
+                <span className={styles.optionText}>
+                    <span className={styles.optionName}>{t('STR_ACE_Tacphone_Messenger_CreateRoom_Public')}</span>
+                    {!isDirect && (
+                        <span className={styles.optionMeta}>{t('STR_ACE_Tacphone_Messenger_CreateRoom_PublicHint')}</span>
+                    )}
+                </span>
+            </button>
 
             <div className={styles.sectionTitle}>{t('STR_ACE_Tacphone_Messenger_CreateRoom_Participants')}</div>
             <ParticipantPicker

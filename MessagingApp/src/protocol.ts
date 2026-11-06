@@ -14,6 +14,7 @@ import type {
     ChatPresence,
     ChatRoom,
     ChatRoomKind,
+    PublicRoomInfo,
 } from './api';
 
 // ---------------------------------------------------------------------------
@@ -31,6 +32,8 @@ export const CMD_SEND_MESSAGE = 'SendMessage';
 export const CMD_FORWARD_MESSAGE = 'ForwardMessage';
 export const CMD_INVITE_TO_ROOM = 'InviteToRoom';
 export const CMD_JOIN_ROOM = 'JoinRoom';
+export const CMD_GET_PUBLIC_ROOMS = 'GetPublicRooms';
+export const CMD_SET_ROOM_PUBLIC = 'SetRoomPublic';
 
 /** Every command the page may send to the game. */
 export const CLIENT_COMMANDS = {
@@ -45,6 +48,8 @@ export const CLIENT_COMMANDS = {
     forwardMessage: CMD_FORWARD_MESSAGE,
     inviteToRoom: CMD_INVITE_TO_ROOM,
     joinRoom: CMD_JOIN_ROOM,
+    getPublicRooms: CMD_GET_PUBLIC_ROOMS,
+    setRoomPublic: CMD_SET_ROOM_PUBLIC,
 } as const;
 
 export type ClientCommand = (typeof CLIENT_COMMANDS)[keyof typeof CLIENT_COMMANDS];
@@ -59,6 +64,7 @@ export const CMD_ROOM_UPSERT = 'Room.Upsert';
 export const CMD_MESSAGE_NEW = 'Message.New';
 export const CMD_PRESENCE_CHANGED = 'Presence.Changed';
 export const CMD_PLAYER_LIST_STATE = 'PlayerList.State';
+export const CMD_PUBLIC_ROOMS_STATE = 'PublicRooms.State';
 export const CMD_ERROR = 'Error';
 /** Debug-only room snapshot used by the stored test suite. */
 export const CMD_DEBUG_ROOM_INFO = 'Debug.RoomInfo';
@@ -71,6 +77,7 @@ export const PUSH_COMMANDS = {
     messageNew: CMD_MESSAGE_NEW,
     presenceChanged: CMD_PRESENCE_CHANGED,
     playerListState: CMD_PLAYER_LIST_STATE,
+    publicRoomsState: CMD_PUBLIC_ROOMS_STATE,
     error: CMD_ERROR,
     debugRoomInfo: CMD_DEBUG_ROOM_INFO,
 } as const;
@@ -118,6 +125,8 @@ export interface NewRoomSpec {
     name?: string;
     playerUids: string[];
     groupIds: string[];
+    /** Create as a public room (group kind only; ignored for direct rooms). */
+    public?: boolean;
 }
 
 export interface HelloRequest {
@@ -225,6 +234,16 @@ export interface JoinRoomRequest {
     inviteKey?: string;
 }
 
+export interface GetPublicRoomsRequest {
+    c: typeof CMD_GET_PUBLIC_ROOMS;
+}
+
+export interface SetRoomPublicRequest {
+    c: typeof CMD_SET_ROOM_PUBLIC;
+    roomId: string;
+    public: boolean;
+}
+
 /** Generic result of a command that has no extra payload. */
 export interface CommandResult {
     ok: boolean;
@@ -260,7 +279,9 @@ export type MessengerRequest =
     | SendMessageRequest
     | ForwardMessageRequest
     | InviteToRoomRequest
-    | JoinRoomRequest;
+    | JoinRoomRequest
+    | GetPublicRoomsRequest
+    | SetRoomPublicRequest;
 
 // ---------------------------------------------------------------------------
 // Game -> web payloads
@@ -322,6 +343,13 @@ export interface PlayerListStatePush {
     now: number;
 }
 
+/** Public rooms joinable by the local player's side; a full side-filtered list. */
+export interface PublicRoomsStatePush {
+    c: typeof CMD_PUBLIC_ROOMS_STATE;
+    rooms: PublicRoomInfo[];
+    now: number;
+}
+
 /** A request failed. */
 export interface ErrorPush {
     c: typeof CMD_ERROR;
@@ -342,4 +370,5 @@ export type MessengerPush =
     | MessageNewPush
     | PresenceChangedPush
     | PlayerListStatePush
+    | PublicRoomsStatePush
     | ErrorPush;

@@ -30,7 +30,7 @@ user-facing overview and development setup are in
 | Inter-app registry and routing | `src/Backend/InterApp.ts`, `src/Panels/TargetChooserDialog.tsx` |
 | Data interests | `src/Backend/InterestRegistry.ts` |
 | Global game info (multiplayer, player id, mission/terrain, version, debug) | `src/Backend/GameInfo.ts` |
-| Notifications | `src/Backend/Notifications.ts`, `src/Panels/NotificationHost.tsx` |
+| Notifications | `src/Backend/Notifications.ts`, `src/Backend/notifyRequest.ts`, `src/Panels/NotificationHost.tsx` |
 | Audio (synthesised sounds, output device) | `src/Backend/Audio.ts` |
 | App options registry and Options panel | `src/Backend/AppOptions.ts`, `src/MainApps/OptionsPanel.tsx` |
 | Reusable host components | `src/Components/SelectMenu.tsx` (+ `.module.css`) |
@@ -230,20 +230,32 @@ transport. The hub is the single place that knows about remote clients:
 - **Request rewrite.** A remote request is forwarded with a fresh A3API key and
   recorded in `pendingRemoteRequests` (`transport`, `clientId`, `originalKey`).
   SQF receives a normal request without `__client`/`__requestKey`/`__silent`;
-  the hub correlates the reply by the local key and answers the originating
-  relay/LAN client with the original key. Timeouts and disconnects drop the
-  entry.
+  the hub tags it `__sourceClient` with the originating page, which the SQF
+  dispatch resolves as the client id (the hub overwrites any peer-supplied
+  value). The hub correlates the reply by the local key and answers the
+  originating relay/LAN client with the original key. Timeouts and disconnects
+  drop the entry.
 - **Terrain and texture.** `RequestTerrainSVG` is produced in the hub via
   `LoadGameTerrain` + `encodeTerrainChunks` and streamed as
   `ReplyRequestTerrainSVG` frames; `RequestTexture` uses `LoadGameFileTexture`.
   Client `Reply*` frames are ignored.
 - **Interests.** The hub aggregates per-client interests and only ever sends SQF
-  `"local"`. It uses `Interest.Set` with `active:false` (not `Interest.Clear`,
-  which would clear every interest of that client). Peer/client removal clears
-  the client from all sets.
+  `"local"` for the aggregation. It uses `Interest.Set` with `active:false`
+  (not `Interest.Clear`, which would clear every interest of that client). It
+  also mirrors every remote `Interest.Set` to SQF under the peer's own id
+  (`__sourceClient`), because the apps check per-client interest there (e.g.
+  radio transmit requires it); `Client.Disconnected` clears those in SQF. Peer/
+  client removal clears the client from all sets. The hub stays app-agnostic
+  and forwards remote requests without per-app policy, so any interest rule
+  must live in SQF.
 - **Fan-out.** Every `OnMessageFromGame` is displayed locally and broadcast to
   all relay clients (`{t:"send", targets:["*"], data}`) and LAN clients
-  (`WebHost.Send`, debug only). No target filtering.
+  (`WebHost.Send`, debug only). No target filtering — the hub aggregates
+  interests under `"local"` (see Interests), so while any remote client holds
+  an interest the hub page itself receives those pushes too. A push with no
+  local subscriber is warned about once per command by `CommandRegistry`
+  (re-armed when a subscriber registers), so a 10 Hz `GPS.Update` while a
+  remote client holds the GPS interest logs once, not per message.
 - **Panel commands.** `RemoteAccess.Start`/`Stop`/`CopyToClipboard` go to SQF;
   `Status`/`NewCode`/`ShareCreate`/`ShareRevoke`/`Kick` are answered by the hub;
   `GetAuthIdentity`/`SetAuthIdentity`/`Forward` are hub-internal SQF calls.
@@ -385,13 +397,27 @@ open/focus panels or call other services from it.
 
 Options: `title` (required), `body`, `app` (resolves a default icon), `icon`
 (overrides it), `duration`, `data` (payload for `action`), `sound`
-(`message`/`alert`/`success`) and `action`. The action may be async. There is no
-persistent notification history or center screen.
+(`message`/`alert`/`success`), `action` and `inGame` (also renders the
+notification in-game while the phone is closed, see below). The action may be
+async. There is no persistent notification history or center screen.
 
 `show()` plays `options.sound` once per notification through
 `Backend/Audio.ts`; the sound is optional and notification behaviour is otherwise
 unchanged. The audio engine throttles bursts, so several notifications shown in
 the same instant can share one sound.
+
+`options.inGame` (`InGameNotificationOptions`) additionally renders the
+notification outside the phone. `Backend/notifyRequest.ts` maps it to a
+fire-and-forget `{ a: "main", c: "Notify.Show", title, body?, app?, style,
+chat }` request sent through `networking.Request()` after the banner is stored:
+absent `inGame` sends nothing, an unknown/missing style normalises to `info`,
+`chat` defaults to false, and `title`/`body`/`app` go verbatim (the game
+enforces the rate limit, length caps and text stripping). The banner is never
+blocked or failed by the request, and the game renders the in-game toast only
+while the phone is closed. A `shown: false, reason: "rate limited"` reply logs
+one `console.warn` (kept in release), a `reason: "phone open"` reply is
+silent, and request failures only warn. No new host options entry is added
+in v1.
 
 `Host.Log` warnings (including "target not connected" delivery diagnostics) are
 logged and shown as banners only while `GameInfo.debug` is true; this is checked

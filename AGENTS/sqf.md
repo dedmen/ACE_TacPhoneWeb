@@ -16,8 +16,10 @@ authors.
 | `XEH_preStart.sqf`, `XEH_preInit.sqf`, `XEH_postInit.sqf`, `XEH_clientInit.sqf` | Lifecycle entry points (see below). |
 | `CfgEventHandlers.hpp` | Wires the XEH scripts. |
 | `CfgWeapons.hpp`, `CfgUIGrids.hpp`, `gui.hpp`, `initKeybinds.inc.sqf`, `initSettings.inc.sqf` | Phone item, UI, HUD/layout, keybinds, settings. |
+| `CfgNotifications.hpp` | TacPhone `CfgNotifications` templates (`GVAR(NotifyInfo)` / `GVAR(NotifySuccess)` / `GVAR(NotifyAlert)`) for the in-game notification toasts. |
 | `functions/fnc_dispatchRequest.sqf` | Resolves `a` and calls the app's request processor. |
 | `functions/fnc_processBrowserRequest.sqf` | Built-in `main` app: `GetFile`, layout, interests, transport helpers, etc. |
+| `functions/fnc_notifyShow.sqf` | `Notify.Show`: sanitize/truncate, machine-wide rate-limit bucket, icon from `GVAR(AppInfo)`, `BIS_fnc_showNotification`, optional `systemChat`, reply. |
 | `functions/fnc_forwardTransportMessage.sqf` | Forwards one pre-encoded relay/LAN transport string to the in-game Web UI. |
 | `functions/fnc_remoteAccess.sqf` | SQF relay pipe: open/close the native WebSocket, `Forward`, auth identity, clipboard. |
 | `functions/fnc_sendCommandToPhone.sqf` | Game → web push; the in-game hub broadcasts it to every web client. |
@@ -65,14 +67,20 @@ Relay and debug LAN clients:
 2. The hub rewrites the request with a fresh A3API `k` and sends it to SQF as a
    normal `main` request through `NetworkingA3.RequestTracked`.
 3. SQF sees `{k, d}` only; it never sees `__client`, `__requestKey`, `__silent`
-   or any other source metadata. It dispatches exactly as for the in-game page.
+   or any other source metadata. The one exception is the hub-owned
+   `__sourceClient` tag (the originating page), which `fnc_dispatchRequest`
+   resolves as the client id and deletes before the app processor runs.
 4. The hub correlates the reply by the local `k` and sends it back to the
    originating relay/LAN client with the browser's original key.
 
 `fnc_dispatchRequest` looks up `a` in `GVAR(AppInfo)`, calls the app's
 `requestprocessor` with `[request, clientId, callback, callbackArgs]`, and handles
-a promise return via `continueWith`. `clientId` is `"local"` for the in-game page
-and for every remote request; the hub owns the remote identity. Web code
+a promise return via `continueWith`. `clientId` is `"local"` for the in-game page;
+a forwarded remote/LAN request carries the hub's `__sourceClient` tag and is
+dispatched under that page's id (the tag is deleted first). That is why
+`Notify.Show` is local-client only by construction: every transport converges
+on the machine that hosts the in-game hub, so the in-game toast can never
+render on another player's client (there is no server routing). Web code
 validates data; do not repeat type checks in SQF. That means no
 `isEqualType`/`typeName`/`count` validation of web-supplied fields, no `params`
 type annotations for them, and no fallback branch for a wrong type. Use
@@ -118,9 +126,11 @@ transfer map, no `uid` counter, no `ReplyRequestTerrainSVG` /
 `ReplyRequestTexture` branches, no `fnc_terrainRequestCleanup`.
 
 Built-in `main` commands include `GetAvailableApps`, `GetGameInfo`, `GetFile`,
-`GetPlayerPos`, `GetTime`, `Interest.Set`, `Interest.Clear`, `GetLayout`,
-`SaveLayout`, `Client.Disconnected`, and (debug only) `WebHost.Send`.
-`Debug.Status` and `Debug.SetLocalDisplayMode` are test-only SQF bridges for the
+`GetPlayerPos`, `GetTime`, `Interest.Set`, `Interest.Clear`, `Notify.Show`,
+`GetLayout`, `SaveLayout`, `Client.Disconnected`, and (debug only)
+`WebHost.Send`.
+`Debug.Status`, `Debug.SetLocalDisplayMode` and `Debug.Notify.Reset` (clears
+the in-game notification rate-limit bucket) are test-only SQF bridges for the
 live host suite, compiled only in `__A3_DEBUG__` builds and requiring the
 `Allow debug mode` setting; they are not part of the app-facing contract.
 `Debug.RemoteAccess` is handled in the in-game hub (JS), gated by
@@ -137,6 +147,23 @@ the profile write when the layout is unchanged. It does not call
 `saveProfileNamespace`; the game writes the profile on its own. `GetFile` remaps `/` or `""` to
 `data\index.html`, normalises `/` to `\`, and returns `""` when the file does
 not exist.
+
+`Notify.Show` is the in-game (non-phone) notification channel: it renders a
+`BIS_fnc_showNotification` toast for the owning player while the phone is
+closed (design:
+[`plans/PLAN_IN_GAME_NOTIFICATIONS.md`](../plans/PLAN_IN_GAME_NOTIFICATIONS.md)).
+Payload: `title` (required), `body?`, `app?`, `style?` (`info`/`success`/
+`alert`, default `info`) and `chat?` (adds one `systemChat` line). The handler
+(`fnc_notifyShow.sqf`) strips CR/LF and `<`/`>`, truncates to 64/160
+characters, enforces a machine-wide rolling limit of 5 toasts per 10 s, and
+takes the icon from the named app's config `icon` in `GVAR(AppInfo)` (generic
+icon for unknown apps); the `CfgNotifications` templates use `priority = 0`,
+so TacPhone toasts never out-rank mission notifications. It replies
+`{ ok:true, shown:false, reason:"phone open" }` while the phone is open
+(HUD/DIALOG) and `{ ok:true, shown:false, reason:"rate limited" }` when the
+limit is hit; otherwise `{ ok:true, shown:true }`. It is local-client only by
+construction: no transport reaches another player's client, so the toast can
+never render there.
 
 ## Extension calls
 

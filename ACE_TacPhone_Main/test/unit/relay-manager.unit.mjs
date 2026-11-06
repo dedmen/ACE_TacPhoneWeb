@@ -212,13 +212,18 @@ export async function run() {
         manager.OnTransportMessage(relayMessage(
             'p_client\n' + JSON.stringify({
                 k: 'browser-key',
-                d: { a: 'main', c: 'GetGameInfo' },
+                d: { a: 'main', c: 'GetGameInfo', __sourceClient: 'spoofed' },
             }),
         ));
 
         await waitFor(() => tracked.length === 1, 'the forwarded request');
         const forwarded = tracked[0];
-        deepEqual(forwarded.data, { a: 'main', c: 'GetGameInfo' });
+        // The hub overwrites a peer-supplied __sourceClient with the real id.
+        deepEqual(forwarded.data, {
+            a: 'main',
+            c: 'GetGameInfo',
+            __sourceClient: 'p_client',
+        });
         assert(!('__client' in forwarded.data), 'the hub must not send __client');
         assert(!('__requestKey' in forwarded.data), 'the hub must not send __requestKey');
         assert(!('__silent' in forwarded.data), 'the hub must not send __silent');

@@ -494,6 +494,14 @@ export type NotificationAction = NotificationTapHandler;
 /** Built-in notification sound preset; the host synthesises all of them. */
 export type NotificationSound = 'message' | 'alert' | 'success';
 
+/** In-game (non-phone) rendering of one notification. */
+export interface InGameNotificationOptions {
+    /** Toast variant. Default 'info'. */
+    style?: 'info' | 'success' | 'alert';
+    /** Also write one systemChat line with the same title/body text. */
+    chat?: boolean;
+}
+
 /** Options accepted by NotificationCenterApi.show(). */
 export interface NotificationOptions {
     title: string;
@@ -510,6 +518,8 @@ export interface NotificationOptions {
     action?: NotificationAction;
     /** Built-in sound played once when the notification is shown. */
     sound?: NotificationSound;
+    /** Also render this notification in-game (outside the phone). */
+    inGame?: InGameNotificationOptions;
 }
 
 /** Stored notification; what subscribers render. */

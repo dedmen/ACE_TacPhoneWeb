@@ -814,6 +814,11 @@ export class RelayManager {
         delete forwarded.__requestKey;
         delete forwarded.__silent;
 
+        // The local pipe dispatches under "local"; tag the originating page so
+        // the SQF dispatch layer can pass the app its real client id. The hub
+        // is the only writer: a peer-supplied value is overwritten.
+        forwarded.__sourceClient = clientId;
+
         try {
             const result = await this.net.RequestTracked(
                 forwarded,
@@ -913,6 +918,20 @@ export class RelayManager {
         }
 
         this.peers.applyInterest(clientId, interest, request.active === true);
+
+        // Mirror the change into SQF under this peer's id: the apps check
+        // per-client interest there (e.g. radio transmit requires it). The
+        // aggregated "local" interest above only drives SQF-side activation.
+        void this.net.RequestDirect({
+            a: "main",
+            c: "Interest.Set",
+            interest,
+            active: request.active === true,
+            __sourceClient: clientId,
+        }).catch((error) => {
+            console.warn("[TacPhone] Could not mirror a remote interest to SQF:", error);
+        });
+
         this.reply(transport, clientId, originalKey, { ok: true });
     }
 

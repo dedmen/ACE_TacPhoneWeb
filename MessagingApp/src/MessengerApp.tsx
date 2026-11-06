@@ -195,6 +195,14 @@ export function MessengerApp(props: AppProps): JSX.Element {
         setMobileView('chat');
     };
 
+    // Joins a public room from the list and opens it once the join sync arrived.
+    const handleJoinPublic = async (roomId: string): Promise<boolean> => {
+        const result = await chatStore.joinRoom(roomId);
+        if (result.ok) openRoom(roomId);
+
+        return result.ok;
+    };
+
     const closeDialog = (): void => {
         setDialog(null);
     };
@@ -218,13 +226,16 @@ export function MessengerApp(props: AppProps): JSX.Element {
                     <div className={styles.listPane}>
                         <RoomList
                             rooms={state.rooms}
+                            publicRooms={state.publicRooms}
                             activeRoomId={state.activeRoomId}
                             selfUid={selfUid}
                             selfPresence={state.selfPresence}
                             connected={state.connected}
                             syncing={state.syncing}
+                            lastError={state.lastError}
                             now={now}
                             onSelect={openRoom}
+                            onJoinPublic={handleJoinPublic}
                             onCreate={() => {
                                 setDialog({ type: 'create' });
                             }}

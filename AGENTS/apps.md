@@ -23,6 +23,12 @@ export function OnMessageFromGame(message: object): void | Promise<void>; // opt
 `window.TacPhone`; it is not passed as a prop or argument. `init()` may also
 register app-level state, but keep it idempotent under StrictMode.
 
+Module-scope singletons (registries, caches) must live in a leaf module, never
+in `main.tsx`: in dev the Vite React-Refresh preamble imports the entry under a
+second URL, evaluating `main.tsx` twice and duplicating any state it creates
+(the Radio app's push registry once lived there, so the panel registered its
+handlers in one instance while the host routed in the other).
+
 A panel is:
 
 | Field | Required | Notes |
@@ -52,7 +58,7 @@ The single-host-global rule is in the root [`AGENTS.md`](../AGENTS.md)
 | `interApp` | Register and resolve app services. |
 | `interests` | Acquire/release demand-driven data interests. |
 | `localization` | `t(key, ...args)`, `has`, `load`, `whenReady`, `language`, `onDidChange`. See [`localization.md`](localization.md). |
-| `notifications` | Toast banners. |
+| `notifications` | Toast banners. `NotificationOptions.inGame` is an additive option (`style`/`chat`) that also renders the notification in-game while the phone is closed; it changes no service and no existing caller. The wiring is documented in [`host.md`](host.md#notifications-backendnotificationsts). |
 | `options` | Register per-app options shown in the host Options panel, and read/write their values. |
 | `components` | Reusable host UI. `components.SelectMenu` is the portaled listbox select; see [`host.md`](host.md#reusable-host-components-srccomponents). |
 | `utils` | `CommandRegistry`, `PanelContext`, `usePanel()`, `compressAndToBase64`, `decompressFromBase64`. |
