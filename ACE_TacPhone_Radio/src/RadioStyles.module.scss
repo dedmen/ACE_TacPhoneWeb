@@ -1,0 +1,663 @@
+/* Radio app: field radio rack inside the terminal.
+   Tokens only (see theme/tokens.css); no local palette.
+   PTT/latch colour is functional: danger = transmitting, warn = latched. */
+
+.panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--tp-space-5);
+  width: 100%;
+  height: 100%;
+  padding: var(--tp-space-5);
+  background: var(--tp-bg);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size);
+  overflow-y: auto;
+  user-select: none;
+}
+
+/* ---------------------------------------------------------------- empty */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tp-space-2);
+  padding: var(--tp-space-7) var(--tp-space-5);
+  text-align: center;
+  color: var(--tp-text-faint);
+}
+
+.emptyTitle {
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text);
+}
+
+/* ---------------------------------------------------------------- list */
+
+.groupTitle {
+  margin: 0 0 var(--tp-space-3);
+  padding-bottom: var(--tp-space-2);
+  border-bottom: 1px solid var(--tp-line);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
+}
+
+/* ---------------------------------------------------------------- card */
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tp-space-3);
+  padding: var(--tp-space-3);
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+}
+
+.cardSelected {
+  border-color: var(--tp-line-strong);
+  background: var(--tp-accent-soft);
+  box-shadow: inset 2px 0 0 var(--tp-accent);
+}
+
+.cardHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--tp-space-3);
+  width: 100%;
+  min-height: var(--tp-touch);
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cardHeader:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 2px;
+}
+
+.cardName {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.badge {
+  flex: 0 0 auto;
+  padding: 0 var(--tp-space-2);
+  min-height: 18px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-raised);
+  border: 1px solid var(--tp-line);
+  color: var(--tp-text-muted);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+}
+
+.badgeSr {
+  background: var(--tp-raised);
+  color: var(--tp-text-muted);
+}
+
+.badgeLr {
+  background: var(--tp-accent-soft);
+  border-color: var(--tp-accent);
+  color: var(--tp-accent-strong);
+}
+
+/* ----------------------------------------------------------- channels */
+
+.strip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tp-space-3);
+}
+
+.stripRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--tp-space-2);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tp-touch);
+  height: var(--tp-touch);
+  padding: 0;
+  background: var(--tp-inset);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-data);
+  font-size: var(--tp-font-size);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.chip:hover {
+  border-color: var(--tp-line-strong);
+  background: var(--tp-raised);
+}
+
+.chip:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 2px;
+}
+
+.chipMain {
+  background: var(--tp-accent);
+  border-color: var(--tp-accent-strong);
+  color: var(--tp-on-accent);
+}
+
+.chipAlt {
+  background: transparent;
+  border-color: var(--tp-accent);
+  color: var(--tp-accent-strong);
+}
+
+.chipTuning {
+  box-shadow: inset 0 0 0 2px var(--tp-focus);
+}
+
+.freqRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--tp-space-3);
+}
+
+.freqLabel {
+  flex: 0 0 auto;
+  color: var(--tp-text-muted);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+}
+
+.freqValue {
+  flex: 0 0 auto;
+  color: var(--tp-text);
+  font-family: var(--tp-font-data);
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.freqInput {
+  width: 96px;
+  min-height: var(--tp-control);
+  padding: 0 var(--tp-space-3);
+  background: var(--tp-inset);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-data);
+  font-size: var(--tp-font-size);
+  font-variant-numeric: tabular-nums;
+  outline: none;
+}
+
+.freqInput:focus-visible {
+  border-color: var(--tp-focus);
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
+}
+
+.freqInvalid {
+  border-color: var(--tp-danger);
+}
+
+.noAlt {
+  color: var(--tp-text-faint);
+  font-size: var(--tp-font-size-sm);
+  font-style: italic;
+}
+
+.shareButton {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 var(--tp-space-4);
+  background: transparent;
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.shareButton:hover {
+  background: var(--tp-raised);
+  border-color: var(--tp-line-strong);
+}
+
+.shareButton:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------- controls */
+
+.controlRow {
+  display: flex;
+  align-items: center;
+  gap: var(--tp-space-3);
+  min-height: 36px;
+}
+
+.controlLabel {
+  flex: 0 0 84px;
+  color: var(--tp-text-muted);
+  font-size: var(--tp-font-size-sm);
+}
+
+.volumeSlider {
+  flex: 1 1 auto;
+  accent-color: var(--tp-accent);
+}
+
+.stereoSelect {
+  flex: 0 1 auto;
+  min-height: var(--tp-control);
+  padding: 0 var(--tp-space-3);
+  background: var(--tp-inset);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-sm);
+}
+
+.speakersCheck {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--tp-accent);
+  cursor: pointer;
+}
+
+/* ------------------------------------------------------------------ PTT */
+
+.pttRow {
+  display: flex;
+  align-items: stretch;
+  gap: var(--tp-space-2);
+}
+
+.ptt {
+  flex: 1 1 auto;
+  min-width: 64px;
+  min-height: 64px;
+  padding: 0;
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+.ptt:hover:not(:disabled) {
+  background: var(--tp-raised);
+}
+
+.ptt:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 2px;
+}
+
+.ptt:disabled {
+  color: var(--tp-text-faint);
+  background: var(--tp-surface);
+  border-color: var(--tp-line);
+  cursor: not-allowed;
+}
+
+.pttActive {
+  background: var(--tp-danger);
+  border-color: var(--tp-danger);
+  color: var(--tp-on-danger);
+}
+
+.pttActive:hover:not(:disabled) {
+  background: var(--tp-danger);
+}
+
+.pttLatched {
+  background: var(--tp-warn);
+  border-color: var(--tp-warn);
+  color: var(--tp-on-accent);
+}
+
+.pttReleasing {
+  background: var(--tp-raised);
+  border-color: var(--tp-line-strong);
+  color: var(--tp-text-muted);
+}
+
+.pttSmall {
+  flex: 0 0 84px;
+  min-height: 64px;
+  padding: 0;
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text-muted);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-sm);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.pttSmall:hover:not(:disabled) {
+  background: var(--tp-raised);
+  border-color: var(--tp-line-strong);
+}
+
+.pttSmall:disabled {
+  color: var(--tp-text-faint);
+  cursor: not-allowed;
+}
+
+.pttSmallActive {
+  background: var(--tp-danger);
+  border-color: var(--tp-danger);
+  color: var(--tp-on-danger);
+}
+
+/* ------------------------------------------------------------ indicator */
+
+.indicator {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--tp-space-2);
+  min-height: 28px;
+  padding: 0 var(--tp-space-3);
+  border: 1px solid var(--tp-line);
+  border-bottom-width: 1px;
+  border-radius: var(--tp-radius-sm);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+}
+
+.indicatorTx {
+  background: var(--tp-danger-soft);
+  border-color: var(--tp-danger);
+  color: var(--tp-danger-text);
+}
+
+.indicatorLatched {
+  background: var(--tp-warn-soft);
+  border-color: var(--tp-warn);
+  color: var(--tp-warn);
+}
+
+.indicatorReleasing {
+  background: var(--tp-raised);
+  border-color: var(--tp-line-strong);
+  color: var(--tp-text-muted);
+}
+
+.indicatorRemote {
+  background: var(--tp-ok-soft);
+  border-color: var(--tp-ok);
+  color: var(--tp-ok);
+}
+
+.indicatorGame {
+  background: var(--tp-accent-soft);
+  border-color: var(--tp-accent);
+  color: var(--tp-accent-strong);
+}
+
+.indicatorDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* --------------------------------------------------------- tune dialog */
+
+.tuneOverlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--tp-z-app-overlay);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--tp-scrim-soft);
+}
+
+.tuneDialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tp-space-4);
+  width: 100%;
+  max-height: 88%;
+  overflow-y: auto;
+  padding: var(--tp-space-5);
+  background: var(--tp-panel);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm) var(--tp-radius-sm) 0 0;
+  color: var(--tp-text);
+}
+
+.tuneHeader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tp-space-1);
+}
+
+.tuneTitle {
+  margin: 0;
+  font-size: var(--tp-font-size-title);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.tuneTitle::before {
+  content: "// ";
+  color: var(--tp-accent);
+}
+
+.tuneFrequency {
+  font-family: var(--tp-font-data);
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--tp-accent-strong);
+}
+
+.tuneField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tp-space-2);
+}
+
+.tuneFieldLabel {
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
+}
+
+.tuneRadioSelect {
+  width: 100%;
+  min-height: var(--tp-control);
+  padding: 0 var(--tp-space-3);
+  background: var(--tp-inset);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-sm);
+}
+
+.tuneChips {
+  display: flex;
+  gap: var(--tp-space-2);
+}
+
+.tuneChip {
+  flex: 1 1 0;
+  height: var(--tp-touch);
+  padding: 0;
+  background: var(--tp-inset);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-data);
+  font-size: var(--tp-font-size);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.tuneChip:hover {
+  border-color: var(--tp-line-strong);
+  background: var(--tp-raised);
+}
+
+.tuneChip:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 2px;
+}
+
+.tuneChipSelected {
+  background: var(--tp-accent);
+  border-color: var(--tp-accent-strong);
+  color: var(--tp-on-accent);
+}
+
+/* The channel already carries the frequency; a no-op write. */
+.tuneChipMatch {
+  background: var(--tp-warn-soft);
+  border-color: var(--tp-warn);
+  color: var(--tp-warn);
+}
+
+.tuneChipSelected.tuneChipMatch {
+  background: var(--tp-accent);
+  border-color: var(--tp-accent-strong);
+  color: var(--tp-on-accent);
+}
+
+.tuneCurrent {
+  font-family: var(--tp-font-data);
+  font-size: var(--tp-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--tp-text-muted);
+}
+
+.tuneActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--tp-space-2);
+}
+
+.tuneButton {
+  min-height: var(--tp-touch);
+  padding: 0 var(--tp-space-5);
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-sm);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.tuneButton:hover {
+  background: var(--tp-raised);
+  border-color: var(--tp-line-strong);
+}
+
+.tuneButton:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 2px;
+}
+
+.tuneButtonPrimary {
+  background: var(--tp-accent);
+  border-color: var(--tp-accent-strong);
+  color: var(--tp-on-accent);
+}
+
+.tuneButtonPrimary:hover {
+  background: var(--tp-accent-strong);
+  border-color: var(--tp-accent-strong);
+}
+
+/* ------------------------------------------------------------- compact */
+
+.compact {
+  gap: var(--tp-space-4);
+  padding: var(--tp-space-4);
+  font-size: var(--tp-font-size-sm);
+}
+
+.compact .card {
+  gap: var(--tp-space-2);
+  padding: var(--tp-space-2);
+}
+
+.compact .chip {
+  width: 26px;
+  height: 26px;
+  font-size: var(--tp-font-size-sm);
+}
+
+.compact .ptt,
+.compact .pttSmall {
+  min-height: 56px;
+}
