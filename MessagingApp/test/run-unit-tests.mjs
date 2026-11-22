@@ -33,6 +33,11 @@ const MODULES = [
         description: 'Public room list: parse, sort, prune, section search',
         file: path.join(APP_ROOT, 'test/unit/public-room-utils.unit.mjs'),
     },
+    {
+        name: 'position-object',
+        description: 'map.position chat object: builder, formatter, composer pick flow',
+        file: path.join(APP_ROOT, 'test/unit/position-object.unit.mjs'),
+    },
 ];
 
 process.exitCode = await runUnitSuite({

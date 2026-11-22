@@ -40,6 +40,36 @@ export function mergePendingOptimistic(
     return pending.length > 0 ? [...synced, ...pending] : synced;
 }
 
+/**
+ * Non-pending live messages the synced chunk buffer does not contain.
+ *
+ * A `Message.New` for a room can land between two `ChatState.Room` chunks
+ * while the sync is in flight; without this carry-over the next chunk rebuild
+ * of the list would drop it until a full re-sync. Matching by server `id`
+ * keeps the result duplicate-free.
+ */
+export function carryOverLiveMessages(
+    buffered: ChatMessage[],
+    current: ChatMessage[] | undefined,
+): ChatMessage[] {
+    if (!current) return [];
+
+    const bufferedIds = new Set(buffered
+        .filter(message => message.id !== '')
+        .map(message => message.id));
+    const carried: ChatMessage[] = [];
+
+    for (const message of current) {
+        if (message.pending === true) continue;
+        if (message.id === '' || bufferedIds.has(message.id)) continue;
+
+        bufferedIds.add(message.id);
+        carried.push(message);
+    }
+
+    return carried;
+}
+
 /** Keeps the message lists of the rooms that survived the sync. */
 export function keepMessagesForRooms(
     messages: ChatMessagesByRoom,

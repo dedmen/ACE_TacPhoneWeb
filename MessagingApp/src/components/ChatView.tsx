@@ -1,7 +1,7 @@
 import type { JSX } from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-import type { ChatRoomSummary, SendResult } from '../api';
+import type { ChatObject, ChatRoomSummary, SendResult } from '../api';
 import { presenceText, showsSenderGroups } from '../format';
 import type { ChatStoreState } from '../state/ChatStore';
 import { chatStore } from '../state/ChatStore';
@@ -29,6 +29,11 @@ interface ChatViewProps {
 /** Time gap after which a new sender group starts even for the same author. */
 const GROUP_GAP_SECONDS = 5 * 60;
 
+/** Messages rendered by default; "Show older messages" grows the window. */
+const TAIL_WINDOW = 100;
+/** How many earlier messages one expansion adds. */
+const TAIL_STEP = 100;
+
 /** Selected room: header, message list and composer. */
 export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): JSX.Element {
     const ui = useMessengerUi();
@@ -47,6 +52,13 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
     const [publicNotice, setPublicNotice] = useState<boolean | undefined>(undefined);
 
     const messages = state.messages[room.id] ?? [];
+    /** Size of the rendered tail window; the full list always stays in state. */
+    const [visibleCount, setVisibleCount] = useState(TAIL_WINDOW);
+    /**
+     * Topmost visible row captured before a tail expansion and its position
+     * in the scroll content; the layout effect keeps the row in place.
+     */
+    const expandRef = useRef<{ anchor: HTMLElement; offset: number } | null>(null);
     const selfUid = state.self?.uid;
     const displayName = roomDisplayName(room, selfUid);
     const isPublic = room.kind === 'group' && room.isPublic === true;
@@ -85,12 +97,52 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
         if (distance < 140) element.scrollTop = element.scrollHeight;
     }, [messages.length]);
 
-    // A new room means stale toggle state from another conversation.
+    // A tail expansion prepends older messages; keep the anchored row in
+    // place. Measuring the row instead of the scroll height means a message
+    // that lands in the same commit as the expansion cannot shift the view.
+    useLayoutEffect(() => {
+        const pending = expandRef.current;
+        if (pending === null) return;
+        expandRef.current = null;
+
+        const element = listRef.current;
+        if (!element) return;
+
+        const offset = pending.anchor.getBoundingClientRect().top
+            - element.getBoundingClientRect().top
+            + element.scrollTop;
+        element.scrollTop += offset - pending.offset;
+    }, [visibleCount]);
+
+    const showOlder = (): void => {
+        const element = listRef.current;
+        if (element) {
+            // Anchor on the row the viewport top edge sits in (or the first
+            // row above the fold); message rows keep their DOM node across
+            // the expansion, so the layout effect can re-measure them.
+            for (const child of Array.from(element.children)) {
+                if (child instanceof HTMLButtonElement) continue;
+
+                const row = child as HTMLElement;
+                const top = row.getBoundingClientRect().top - element.getBoundingClientRect().top;
+                if (top + row.clientHeight > 0) {
+                    expandRef.current = { anchor: row, offset: top + element.scrollTop };
+                    break;
+                }
+            }
+        }
+
+        // The list bounds the window, so the counter cannot run past it.
+        setVisibleCount(count => Math.min(count + TAIL_STEP, messages.length));
+    };
+
+    // A new room means stale toggle state and a fresh tail window.
     useEffect(() => {
         setConfirmingPrivate(false);
         setTogglingPublic(false);
         setExpectedPublic(undefined);
         setPublicNotice(undefined);
+        setVisibleCount(TAIL_WINDOW);
     }, [room.id]);
 
     // Announce the flip once the room upsert carries the requested state.
@@ -128,17 +180,33 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
         }
     };
 
-    const send = async (text: string): Promise<{ ok: boolean; error?: string }> => {
-        const result: SendResult = await chatStore.sendMessage(room.id, text);
+    const send = async (
+        text: string,
+        objects?: ChatObject[],
+    ): Promise<{ ok: boolean; error?: string }> => {
+        const result: SendResult = await chatStore.sendMessage(room.id, text, objects);
 
         return { ok: result.ok, error: result.error };
     };
 
-    const error = state.lastError !== undefined && state.lastError !== dismissedError
+    // The dismissal is keyed by command and text: the same message raised by
+    // a different command (or after the request changed) shows again.
+    const lastErrorKey = state.lastError === undefined
+        ? undefined
+        : `${state.lastErrorRequest ?? ''}:${state.lastError}`;
+    const error = lastErrorKey !== undefined && lastErrorKey !== dismissedError
         ? state.lastError
         : undefined;
 
     const participantCount = room.participants.length;
+
+    // Bounded render: only the tail of the list is mounted; the "show older"
+    // button above it expands the window (the layout effect above keeps the
+    // viewport anchored while older messages are prepended).
+    const visibleMessages = messages.length > visibleCount
+        ? messages.slice(messages.length - visibleCount)
+        : messages;
+    const hiddenCount = messages.length - visibleMessages.length;
 
     return (
         <section className={styles.view} aria-label={t('STR_ACE_Tacphone_Messenger_ChatView_Conversation')}>
@@ -161,7 +229,7 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
                         </div>
                         {isPublic && (
                             <span className={styles.publicBadge}>
-                                {t('STR_ACE_Tacphone_Messenger_RoomPublic_Badge')}
+                                {t('STR_MISSION_PUBLIC')}
                             </span>
                         )}
                     </div>
@@ -259,7 +327,7 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
                             className={styles.dismiss}
                             aria-label={t('str_disp_close')}
                             onClick={() => {
-                                setDismissedError(state.lastError);
+                                setDismissedError(lastErrorKey);
                             }}
                         >
                             x
@@ -284,25 +352,36 @@ export function ChatView({ room, state, now, narrow, onBack }: ChatViewProps): J
                         hint={t('STR_ACE_Tacphone_Messenger_ChatView_EmptyHint', displayName || t('STR_ACE_Tacphone_Messenger_ChatView_TheRoom'))}
                     />
                 ) : (
-                    messages.map((message, index) => {
-                        const previous = index > 0 ? messages[index - 1] : undefined;
-                        const showHeader = previous === undefined
-                            || previous.senderUid !== message.senderUid
-                            || message.timestamp - previous.timestamp > GROUP_GAP_SECONDS;
+                    <>
+                        {hiddenCount > 0 && (
+                            <button
+                                type="button"
+                                className={styles.showOlder}
+                                onClick={showOlder}
+                            >
+                                {t('STR_ACE_Tacphone_Messenger_ChatView_ShowOlder')}
+                            </button>
+                        )}
+                        {visibleMessages.map((message, index) => {
+                            const previous = index > 0 ? visibleMessages[index - 1] : undefined;
+                            const showHeader = previous === undefined
+                                || previous.senderUid !== message.senderUid
+                                || message.timestamp - previous.timestamp > GROUP_GAP_SECONDS;
 
-                        return (
-                            <MessageItem
-                                key={message.id !== '' ? message.id : message.clientMessageId ?? `local-${index}`}
-                                message={message}
-                                room={room}
-                                selfUid={selfUid}
-                                now={now}
-                                showGroupNames={showGroupNames}
-                                showHeader={showHeader}
-                                joinedRoomIds={joinedRoomIds}
-                            />
-                        );
-                    })
+                            return (
+                                <MessageItem
+                                    key={message.id !== '' ? message.id : message.clientMessageId ?? `local-${index}`}
+                                    message={message}
+                                    room={room}
+                                    selfUid={selfUid}
+                                    now={now}
+                                    showGroupNames={showGroupNames}
+                                    showHeader={showHeader}
+                                    joinedRoomIds={joinedRoomIds}
+                                />
+                            );
+                        })}
+                    </>
                 )}
             </div>
 

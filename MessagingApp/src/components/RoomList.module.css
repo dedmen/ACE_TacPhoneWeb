@@ -6,7 +6,7 @@
     height: 100%;
     min-height: 0;
     min-width: 0;
-    background: var(--mss-surface);
+    background: var(--tp-panel);
 }
 
 .header {
@@ -15,6 +15,7 @@
     align-items: center;
     gap: 8px;
     padding: 9px 10px 7px;
+    border-bottom: 1px solid var(--tp-line);
 }
 
 .heading {
@@ -29,18 +30,19 @@
 }
 
 .title {
-    font-size: 15px;
+    font-size: var(--tp-font-size-title);
     font-weight: 700;
-    letter-spacing: 0.2px;
-    color: var(--mss-text);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--tp-text);
 }
 
 .totalUnread {
     min-width: 17px;
     padding: 0 5px;
-    border-radius: 9px;
-    background: var(--mss-accent-strong);
-    color: #fff;
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-accent-strong);
+    color: var(--tp-on-accent);
     font-size: 10px;
     font-weight: 700;
     line-height: 16px;
@@ -53,7 +55,7 @@
     gap: 5px;
     margin-top: 2px;
     font-size: 10.5px;
-    color: var(--mss-text-faint);
+    color: var(--tp-text-faint);
 }
 
 .newButton {
@@ -64,16 +66,16 @@
     width: 28px;
     height: 28px;
     padding: 0;
-    border: 1px solid var(--mss-border);
-    border-radius: 8px;
-    background: var(--mss-surface-2);
-    color: var(--mss-text);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text);
     cursor: pointer;
 }
 
 .newButton:hover {
-    background: var(--mss-surface-3);
-    border-color: var(--mss-border-strong);
+    background: var(--tp-raised);
+    border-color: var(--tp-line-strong);
 }
 
 .newIcon {
@@ -89,9 +91,27 @@
 .rooms {
     flex: 1 1 auto;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 0 5px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+/* The player's own rooms scroll; the public section stays docked below. */
+.roomScroll {
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
-    padding: 0 5px calc(8px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Docked at the bottom so the section is always in the visible area; it
+   scrolls internally once more than half the list would be needed. */
+.publicArea {
+    flex: 0 0 auto;
+    min-height: 0;
+    max-height: 55%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .row {
@@ -100,22 +120,30 @@
     align-items: center;
     gap: 9px;
     width: 100%;
+    min-height: 48px;
     padding: 7px 7px;
-    border: none;
-    border-radius: 9px;
+    border: 1px solid transparent;
+    border-radius: var(--tp-radius-sm);
     background: transparent;
-    color: var(--mss-text);
+    color: var(--tp-text);
     font: inherit;
     text-align: left;
     cursor: pointer;
 }
 
 .row:hover {
-    background: var(--mss-surface-2);
+    background: var(--tp-surface);
+}
+
+.row:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: -2px;
 }
 
 .row[data-active='true'] {
-    background: var(--mss-accent-soft);
+    background: var(--tp-accent-soft);
+    border-color: var(--tp-line-strong);
+    box-shadow: inset 2px 0 0 var(--tp-accent);
 }
 
 .rowBody {
@@ -135,21 +163,25 @@
 .rowName {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 12.5px;
+    font-size: var(--tp-font-size);
     font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .row[data-unread='true'] .rowName {
-    color: #fff;
+    color: var(--tp-text);
 }
 
 .rowTime {
     flex: 0 0 auto;
-    font-size: 10px;
-    color: var(--mss-text-faint);
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    font-variant-numeric: tabular-nums;
+    color: var(--tp-text-faint);
 }
 
 .rowBottom {
@@ -163,8 +195,9 @@
 .rowPreview {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 11px;
-    color: var(--mss-text-muted);
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    color: var(--tp-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -174,9 +207,9 @@
     flex: 0 0 auto;
     min-width: 16px;
     padding: 0 4px;
-    border-radius: 8px;
-    background: var(--mss-accent-strong);
-    color: #fff;
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-accent-strong);
+    color: var(--tp-on-accent);
     font-size: 9.5px;
     font-weight: 700;
     line-height: 15px;
@@ -193,13 +226,13 @@
     padding: 20px 10px;
     text-align: center;
     font-size: 11.5px;
-    color: var(--mss-text-faint);
+    color: var(--tp-text-faint);
 }
 
 .publicSection {
     margin-top: 8px;
     padding-top: 6px;
-    border-top: 1px solid var(--mss-border);
+    border-top: 1px solid var(--tp-line);
 }
 
 .publicHeader {
@@ -214,14 +247,14 @@
     font-weight: 700;
     letter-spacing: 0.6px;
     text-transform: uppercase;
-    color: var(--mss-text-faint);
+    color: var(--tp-text-faint);
 }
 
 .publicCount {
     padding: 0 5px;
-    border-radius: 8px;
-    background: var(--mss-surface-3);
-    color: var(--mss-text-muted);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text-muted);
     font-size: 10px;
     font-weight: 600;
     line-height: 15px;
@@ -236,10 +269,10 @@
     flex: 0 0 auto;
     min-width: 52px;
     padding: 4px 10px;
-    border: 1px solid var(--mss-border);
-    border-radius: 7px;
-    background: var(--mss-surface-2);
-    color: var(--mss-text);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text);
     font: inherit;
     font-size: 11px;
     font-weight: 600;
@@ -247,9 +280,9 @@
 }
 
 .joinButton:hover:not(:disabled) {
-    background: var(--mss-accent-soft);
-    border-color: var(--mss-accent);
-    color: var(--mss-accent);
+    background: var(--tp-accent-soft);
+    border-color: var(--tp-accent);
+    color: var(--tp-accent);
 }
 
 .joinButton:disabled {
@@ -260,25 +293,25 @@
 .joinDenied {
     margin: 2px 4px 4px;
     padding: 5px 8px;
-    border-radius: 6px;
-    background: var(--mss-danger-soft);
-    color: var(--mss-danger);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-danger-soft);
+    color: var(--tp-danger-text);
     font-size: 11px;
 }
 
 .publicEmpty {
     margin-top: 8px;
     padding: 12px 10px 14px;
-    border-top: 1px solid var(--mss-border);
+    border-top: 1px solid var(--tp-line);
     text-align: center;
     font-size: 11.5px;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
 }
 
 .publicEmptyHint {
     margin-top: 2px;
     font-size: 10.5px;
-    color: var(--mss-text-faint);
+    color: var(--tp-text-faint);
 }
 
 .empty {
@@ -292,10 +325,10 @@
     gap: 6px;
     margin-top: 8px;
     padding: 6px 12px;
-    border: 1px solid var(--mss-border);
-    border-radius: 8px;
-    background: var(--mss-surface-2);
-    color: var(--mss-text);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text);
     font: inherit;
     font-size: 12px;
     font-weight: 600;
@@ -303,7 +336,7 @@
 }
 
 .emptyButton:hover {
-    background: var(--mss-surface-3);
+    background: var(--tp-raised);
 }
 
 .emptyButtonIcon {

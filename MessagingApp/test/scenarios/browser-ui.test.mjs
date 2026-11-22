@@ -37,6 +37,25 @@ const MARKER_FOCUS_SIZE = 800;
 const MARKER_HIGHLIGHT_PX = 48;
 const FLY_TO_MARGIN_PX = 48;
 
+/**
+ * The public rooms area is docked at the bottom of the sidebar. Its target
+ * must sit fully inside the visible room list pane. Regression: while the
+ * section was part of the scroll flow it sat below the fold on an empty
+ * list, which forced a permanent scrollbar.
+ */
+async function assertDockedInList(page, target) {
+    const box = await target.boundingBox();
+    const pane = await page.getByTestId('messenger-room-list').boundingBox();
+
+    assert(box && pane, 'The public area and the room list need bounding boxes');
+
+    assert(
+        box.y >= pane.y - 2 && box.y + box.height <= pane.y + pane.height + 2,
+        `The public area should be inside the visible sidebar: ` +
+            `area ${box.y}..${box.y + box.height}, pane ${pane.y}..${pane.y + pane.height}`,
+    );
+}
+
 function near(actual, expected, tolerance, message) {
     assert(
         Math.abs(actual - expected) <= tolerance,
@@ -354,6 +373,10 @@ export async function run({ pageUrl, options, log }) {
             .waitFor({ state: 'visible', timeout: 5000 });
         await page.getByText('Ask a room creator to make their room public', { exact: true }).first()
             .waitFor({ state: 'visible', timeout: 5000 });
+        await assertDockedInList(
+            page,
+            page.getByText('Ask a room creator to make their room public', { exact: true }).first(),
+        );
         log?.('Public rooms section shows its empty state');
 
         // (b) Two stub rooms render as rows with counts and Join buttons.
@@ -396,6 +419,7 @@ export async function run({ pageUrl, options, log }) {
             2,
             'Each public room row should offer a Join button',
         );
+        await assertDockedInList(page, publicSection);
         log?.('Public rooms section lists the stub rooms');
 
         // (c)+(d) A Join tap goes through the store's pending join; the join

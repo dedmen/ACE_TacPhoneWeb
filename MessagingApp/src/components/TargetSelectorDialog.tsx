@@ -91,14 +91,22 @@ export function TargetSelectorDialog({
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | undefined>(undefined);
 
+    // Invite placeholders (a room that reached the page through an invite
+    // message the local player has not joined) are not valid targets: the
+    // server would reject the request.
+    const ownRooms = rooms.filter(room =>
+        selfUid === undefined || room.participants.some(participant => participant.uid === selfUid),
+    );
     const visibleRooms = mode === 'forward'
-        ? rooms.filter(room => room.id !== sourceRoomId)
-        : rooms;
+        ? ownRooms.filter(room => room.id !== sourceRoomId)
+        : ownRooms;
 
     // The room list can arrive after the dialog opened (a share request may
     // land during the first sync), so the selection falls back to the default
-    // until the user picks something explicitly.
-    const fallbackRoomId = initialRoomId(mode, rooms, sourceRoomId);
+    // until the user picks something explicitly. The fallback is computed
+    // from `visibleRooms`, never the raw list: an id the list does not show
+    // must not become the effective target.
+    const fallbackRoomId = initialRoomId(mode, visibleRooms, sourceRoomId);
     const effectiveRoomId = selectedRoomId !== null
         && visibleRooms.some(room => room.id === selectedRoomId)
         ? selectedRoomId
@@ -258,7 +266,7 @@ export function TargetSelectorDialog({
                         }}
                         disabled={!canConfirm}
                     >
-                        {busy ? t('STR_ACE_Tacphone_Messenger_Target_Sending') : t(CONFIRM_LABELS[mode])}
+                        {busy ? t('str_network_sending') : t(CONFIRM_LABELS[mode])}
                     </button>
                 </DialogActions>
             )}
@@ -288,7 +296,7 @@ export function TargetSelectorDialog({
                                             {roomDisplayName(room, selfUid)}
                                         </span>
                                         <span className={styles.roomMeta}>
-                                            {room.kind === 'direct' ? t('STR_A3_TargetBootcampTable_direct') : t('STR_ACE_Tacphone_Messenger_Target_Group')}
+                                            {room.kind === 'direct' ? t('STR_A3_TargetBootcampTable_direct') : t('str_brief_group')}
                                             {' - '}
                                             {room.participants.length === 1
                                                 ? t('STR_ACE_Tacphone_Messenger_ChatView_Participant_One')

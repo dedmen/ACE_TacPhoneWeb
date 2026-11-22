@@ -149,6 +149,12 @@ export function roomMatchesCreate(
         return other === undefined || uids.has(other);
     }
 
+    // Concurrent creates must not cross-match: every explicitly requested
+    // player has to be a participant of the announced room.
+    for (const uid of spec.playerUids) {
+        if (uid !== '' && uid !== selfUid && !uids.has(uid)) return false;
+    }
+
     // A named room is a strong match; otherwise the baseline already excludes
     // every older room and the first new group room is the right one.
     if (spec.name !== undefined && spec.name !== '' && room.name !== spec.name) return false;

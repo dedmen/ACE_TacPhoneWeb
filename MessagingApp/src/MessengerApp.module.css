@@ -7,7 +7,7 @@
     min-height: 0;
     min-width: 0;
     overflow: hidden;
-    background: var(--mss-bg);
+    background: var(--tp-bg);
 }
 
 .listPane {
@@ -16,7 +16,7 @@
     min-height: 0;
     height: 100%;
     overflow: hidden;
-    border-right: 1px solid var(--mss-border);
+    border-right: 1px solid var(--tp-line);
 }
 
 .chatPane {

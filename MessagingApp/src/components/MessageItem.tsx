@@ -126,7 +126,7 @@ export function MessageItem({
                 </div>
 
                 <div className={styles.footer}>
-                    {message.pending === true && <span className={styles.pending}>{t('STR_ACE_Tacphone_Messenger_Message_Sending')}</span>}
+                    {message.pending === true && <span className={styles.pending}>{t('str_network_sending')}</span>}
                     {canForward && (
                         <button
                             type="button"

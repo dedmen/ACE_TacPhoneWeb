@@ -21,6 +21,20 @@ export const description = 'Messenger keeps a visible, working scrollbar in shor
 
 const MESSAGE_COUNT = 24;
 
+/**
+ * Alpha of the thumb (first) colour in a computed `scrollbar-color` value.
+ * The theme migrated from the Messenger's own palette to the host `--tp-*`
+ * tokens, so this asserts visibility instead of pinning a specific colour.
+ */
+function scrollbarThumbAlpha(scrollbarColor) {
+    const match = scrollbarColor.match(/^rgba?\(([^)]*)\)/);
+    if (!match) return 1;
+
+    const parts = match[1].split(',').map(part => Number(part.trim()));
+
+    return parts.length >= 4 ? parts[3] : 1;
+}
+
 export async function run({ pageUrl, options, log }) {
     const { browser, page, consoleErrors } = await launchHostPage({
         pageUrl,
@@ -130,7 +144,7 @@ export async function run({ pageUrl, options, log }) {
             `The message list does not overflow in a short panel (${scrollInfo.scrollHeight} / ${scrollInfo.clientHeight})`,
         );
         assert(
-            /rgba?\(\s*255\s*,\s*255\s*,\s*255/.test(scrollInfo.scrollbarColor),
+            scrollbarThumbAlpha(scrollInfo.scrollbarColor) > 0,
             `The message list must show a visible scrollbar, got ${scrollInfo.scrollbarColor}`,
         );
         if (options?.headed === true) {

@@ -75,8 +75,8 @@ import {
     CMD_SET_ROOM_PUBLIC,
 } from '../protocol';
 import type { ChatMessagesByRoom } from './roomUtils';
-import { sortRoomSummaries } from './roomUtils';
-import { parsePublicRooms, prunePublicRooms, sortPublicRooms } from './publicRoomUtils';
+import { findRoomInvite, sortRoomSummaries } from './roomUtils';
+import { isKnownPresence, normalizePresence, parsePublicRooms, prunePublicRooms, sortPublicRooms } from './publicRoomUtils';
 import {
     applyPresenceToRooms,
     applyPlayerListToRooms,
@@ -87,6 +87,7 @@ import {
 } from './ChatRooms';
 import {
     applyNewMessage,
+    carryOverLiveMessages,
     createOptimisticMessage,
     keepMessagesForRooms,
     markMessageFailedInRoom,
@@ -139,6 +140,12 @@ export interface ChatStoreState {
     connected: boolean;
     /** Last error reported by the game or a failed transport request. */
     lastError: string | undefined;
+    /**
+     * Command that produced {@link lastError}, when it came from a game
+     * `Error` push. The room list uses it to scope its banner to join
+     * denials, so any other failure does not read as one.
+     */
+    lastErrorRequest: string | undefined;
     /** Last server mission time received, in seconds. */
     serverTime: number;
     /** Wall-clock time (`Date.now()`) when {@link serverTime} was received. */
@@ -270,6 +277,7 @@ const INITIAL_STATE: ChatStoreState = {
     syncing: false,
     connected: false,
     lastError: undefined,
+    lastErrorRequest: undefined,
     serverTime: 0,
     serverTimeReceivedAt: 0,
 };
@@ -381,7 +389,11 @@ class ChatStoreImpl implements ChatStoreApi {
 
         const networking = this.getNetworking();
         if (!networking) {
-            this.setState({ connected: false, lastError: t('STR_ACE_Tacphone_Messenger_Error_NetworkingUnavailable') });
+            this.setState({
+                connected: false,
+                lastError: t('STR_ACE_Tacphone_Messenger_Error_NetworkingUnavailable'),
+                lastErrorRequest: undefined,
+            });
             return;
         }
 
@@ -424,23 +436,37 @@ class ChatStoreImpl implements ChatStoreApi {
         if (this.handshakeQueued) return this.handshakeChain;
 
         this.handshakeQueued = true;
-        this.handshakeChain = this.handshakeChain.then(async () => {
+
+        const step = this.handshakeChain.then(async () => {
             this.handshakeQueued = false;
             await this.performHandshake(reason);
-        }).catch(error => {
+        });
+        const settled = step.catch(error => {
             this.handshakeQueued = false;
             console.error('Messaging: handshake failed:', error);
             this.setState({ syncing: false });
         });
+        this.handshakeChain = settled;
 
-        return this.handshakeChain;
+        // The chain only exists to serialize handshakes: once this one has
+        // settled, drop the history so reconnects do not grow it forever.
+        // A queued handshake reassigns `handshakeChain` first, so only the
+        // still-current chain is re-anchored.
+        void settled.then(
+            () => {
+                if (this.handshakeChain === settled) this.handshakeChain = Promise.resolve();
+            },
+            () => undefined,
+        );
+
+        return settled;
     }
 
     private async performHandshake(reason: string): Promise<void> {
         if (this.disposed) return;
 
         console.debug(`Messaging: handshake (${reason}).`);
-        this.setState({ syncing: true, lastError: undefined });
+        this.setState({ syncing: true, lastError: undefined, lastErrorRequest: undefined });
 
         const hello = await this.request<HelloResponse>({
             c: CMD_HELLO,
@@ -455,7 +481,9 @@ class ChatStoreImpl implements ChatStoreApi {
 
         const self = hello.self;
         if (self && typeof self.uid === 'string') {
-            this.setState({ self, selfPresence: self.presence ?? 'offline' });
+            // An unvalidated presence would throw in the label lookup at render.
+            const presence = normalizePresence(self.presence);
+            this.setState({ self: { ...self, presence }, selfPresence: presence });
         }
 
         this.touchServerTime(hello.serverTime);
@@ -488,7 +516,9 @@ class ChatStoreImpl implements ChatStoreApi {
     setActiveRoom(roomId: string | undefined): void {
         // Errors are action-scoped, not room-scoped; a leftover join/send error
         // must not follow the user into another conversation.
-        const clearError = this.state.lastError !== undefined ? { lastError: undefined } : undefined;
+        const clearError = this.state.lastError !== undefined
+            ? { lastError: undefined, lastErrorRequest: undefined }
+            : undefined;
 
         if (roomId !== undefined && !this.state.rooms.some(room => room.id === roomId)) {
             // Still select it: the room may arrive with the next sync push.
@@ -693,19 +723,26 @@ class ChatStoreImpl implements ChatStoreApi {
 
         const roomId = push.room.id;
         const buffered = mergeSyncChunk(this.syncBuffers.get(roomId), push.chunk, push.messages);
+        const live = this.state.messages[roomId];
 
         this.syncBuffers.set(roomId, buffered);
         this.syncedRoomIds.add(roomId);
 
-        // Optimistic messages the server has not echoed yet survive the sync.
-        const merged = mergePendingOptimistic(buffered, this.state.messages[roomId]);
+        // Optimistic messages the server has not echoed yet survive the sync;
+        // non-pending live messages the chunk buffer does not contain (a
+        // `Message.New` that landed between chunks) are carried over, so a
+        // chunked rebuild never loses a message.
+        const merged = mergePendingOptimistic(buffered, live);
+        const carried = carryOverLiveMessages(buffered, live);
+        const next = carried.length > 0 ? [...merged, ...carried] : merged;
+
         const existing = this.getRoom(roomId);
-        const summary = buildRoomSummary(push.room, merged, existing?.unreadCount ?? 0, this.state.self?.uid);
+        const summary = buildRoomSummary(push.room, next, existing?.unreadCount ?? 0, this.state.self?.uid);
         const rooms = upsertRoomSummary(this.state.rooms, summary);
 
         this.setState({
             syncing: true,
-            messages: { ...this.state.messages, [roomId]: merged },
+            messages: { ...this.state.messages, [roomId]: next },
             rooms,
             publicRooms: prunePublicRooms(this.state.publicRooms, rooms),
         });
@@ -718,12 +755,38 @@ class ChatStoreImpl implements ChatStoreApi {
         this.touchServerTime(push.now);
 
         // The server is authoritative: rooms missing from the sync are gone.
-        const rooms = sortRoomSummaries(this.state.rooms.filter(room => this.syncedRoomIds.has(room.id)));
+        // Rooms that reached the page only through a room invite are an
+        // exception: the server never syncs a room the local player has not
+        // joined, so the invite placeholder is rebuilt from the invite
+        // message instead of being dropped with the sync.
+        let rooms = sortRoomSummaries(this.state.rooms.filter(room => this.syncedRoomIds.has(room.id)));
+
+        for (const dropped of this.state.rooms) {
+            if (this.syncedRoomIds.has(dropped.id)) continue;
+
+            const buffered = this.state.messages[dropped.id];
+            const invite = buffered?.find(message => findRoomInvite(message) !== undefined);
+            if (invite === undefined) continue;
+
+            const placeholder = placeholderRoomSummary(invite, undefined);
+            const data = findRoomInvite(invite);
+            if (data !== undefined) placeholder.name = data.roomName;
+            placeholder.unreadCount = dropped.unreadCount;
+
+            rooms = upsertRoomSummary(rooms, placeholder);
+        }
+
         const messages = keepMessagesForRooms(this.state.messages, rooms);
 
         const activeRoomId = this.state.activeRoomId !== undefined && rooms.some(room => room.id === this.state.activeRoomId)
             ? this.state.activeRoomId
             : undefined;
+
+        // Sanity check: the server reports how many rooms it synced; a
+        // mismatch means a ChatState.Room chunk never reached the page.
+        if (this.syncedRoomIds.size !== push.rooms) {
+            console.warn(`Messaging: ChatState.Done reported ${push.rooms} rooms, synced ${this.syncedRoomIds.size}`);
+        }
 
         this.syncedRoomIds.clear();
         this.syncBuffers.clear();
@@ -737,6 +800,7 @@ class ChatStoreImpl implements ChatStoreApi {
             activeRoomId,
             // A successful full sync supersedes any error from an earlier action.
             lastError: undefined,
+            lastErrorRequest: undefined,
         });
         this.emit({ type: 'sync-complete', rooms: rooms.length });
     }
@@ -780,30 +844,99 @@ class ChatStoreImpl implements ChatStoreApi {
         if (!message || typeof message.roomId !== 'string') return;
 
         const roomId = message.roomId;
+        const existingRoom = this.getRoom(roomId);
+
+        if (existingRoom === undefined) {
+            // The server pushes a message only to its participants, and a
+            // participant always receives the room's `Room.Upsert` /
+            // `ChatState.Room` state first (server events are FIFO per client).
+            // Outside a sync an unknown room is therefore a late duplicate for
+            // a removed room: dropping it keeps ghost rows from resurrecting.
+            // One exception: a room invite reaches the invitee before they ever
+            // have a row for that room (the server does not send them the room
+            // state), so build the placeholder the pre-sync code used.
+            // While a sync is in flight the room may still be a chunk that has
+            // not arrived: keep the message without a room row, so the chunk's
+            // carry-over picks it up; `ChatState.Done` drops it if the room
+            // never arrives.
+            if (!this.state.syncing) {
+                const invite = findRoomInvite(message);
+
+                if (invite !== undefined) {
+                    const applied = applyNewMessage(this.state.messages[roomId], message, this.state.self?.uid);
+                    if (!applied) return;
+
+                    // No self in the participants: the server does not count
+                    // the invitee as a member until they join. Including self
+                    // would light up the composer and the invite card's
+                    // disabled "Joined" state for a room they cannot message.
+                    const placeholder = placeholderRoomSummary(message, undefined);
+                    // The invite carries the room name; the real Room.Upsert
+                    // replaces the placeholder when the invitee joins.
+                    placeholder.name = invite.roomName;
+                    placeholder.unreadCount = applied.isNew && !applied.own ? 1 : 0;
+
+                    this.setState({
+                        messages: { ...this.state.messages, [roomId]: applied.messages },
+                        rooms: upsertRoomSummary(this.state.rooms, placeholder),
+                    });
+
+                    this.emit({
+                        type: 'message',
+                        message: applied.echoIndex !== -1 ? applied.messages[applied.echoIndex] : message,
+                        room: placeholder,
+                        own: applied.own,
+                        isNew: applied.isNew,
+                    });
+
+                    return;
+                }
+
+                console.debug(`Messaging: dropping Message.New for unknown room "${roomId}".`);
+                return;
+            }
+
+            const applied = applyNewMessage(this.state.messages[roomId], message, this.state.self?.uid);
+            if (!applied) return;
+
+            this.setState({
+                messages: { ...this.state.messages, [roomId]: applied.messages },
+            });
+
+            this.emit({
+                type: 'message',
+                message: applied.echoIndex !== -1 ? applied.messages[applied.echoIndex] : message,
+                room: undefined,
+                own: applied.own,
+                isNew: applied.isNew,
+            });
+
+            return;
+        }
+
         const applied = applyNewMessage(this.state.messages[roomId], message, this.state.self?.uid);
         if (!applied) return;
 
         const { messages: nextMessages, echoIndex, isNew, own } = applied;
 
-        const existingRoom = this.getRoom(roomId);
-        const previousUnread = existingRoom?.unreadCount ?? 0;
+        const previousUnread = existingRoom.unreadCount;
         const unreadCount = isNew && !own && roomId !== this.state.activeRoomId
             ? previousUnread + 1
             : previousUnread;
 
-        const summary = existingRoom
-            ? { ...existingRoom, lastMessage: nextMessages[nextMessages.length - 1], unreadCount }
-            : { ...placeholderRoomSummary(message, this.state.self), unreadCount };
-
         this.setState({
             messages: { ...this.state.messages, [roomId]: nextMessages },
-            rooms: upsertRoomSummary(this.state.rooms, summary),
+            rooms: upsertRoomSummary(this.state.rooms, {
+                ...existingRoom,
+                lastMessage: nextMessages[nextMessages.length - 1],
+                unreadCount,
+            }),
         });
 
         this.emit({
             type: 'message',
             message: echoIndex !== -1 ? nextMessages[echoIndex] : message,
-            room: this.getRoom(roomId),
+            room: existingRoom,
             own,
             isNew,
         });
@@ -811,6 +944,10 @@ class ChatStoreImpl implements ChatStoreApi {
 
     private applyPresenceChanged(push: PresenceChangedPush): void {
         this.touchServerTime(push.now);
+
+        // An unknown presence value would throw in the UI's label lookup; a
+        // malformed push keeps the previous state instead.
+        if (!isKnownPresence(push.presence)) return;
 
         const { presence } = push;
         const players = this.state.players.map(player =>
@@ -828,21 +965,29 @@ class ChatStoreImpl implements ChatStoreApi {
     private applyPlayerList(push: PlayerListStatePush): void {
         this.touchServerTime(push.now);
 
+        // Sanitize every presence before it reaches the roster, the rooms or
+        // the self merge: an unknown value would throw in the UI's label lookup.
+        const players: PlayerListEntry[] = push.players.map(entry =>
+            isKnownPresence(entry.presence) ? entry : { ...entry, presence: 'offline' },
+        );
         const presenceByUid = new Map<string, ChatPresence>(
-            push.players.map(player => [player.uid, player.presence]),
+            players.map(player => [player.uid, player.presence]),
         );
         const selfUid = this.state.self?.uid;
         const selfEntry = selfUid === undefined
             ? undefined
-            : push.players.find(player => player.uid === selfUid);
+            : players.find(player => player.uid === selfUid);
 
         const rooms = applyPlayerListToRooms(this.state.rooms, presenceByUid, selfUid);
 
         this.setState({
-            players: push.players,
+            players,
             groups: push.groups,
             allowEnemyChat: push.allowEnemyChat === true,
             rooms,
+            // The roster now includes the local player: the entry refreshes
+            // name/group/side and the sanitized presence; fields it does not
+            // carry (e.g. `creator`) survive from the `Hello` identity.
             self: selfEntry && this.state.self ? { ...this.state.self, ...selfEntry } : this.state.self,
             selfPresence: selfUid === undefined
                 ? this.state.selfPresence
@@ -864,10 +1009,14 @@ class ChatStoreImpl implements ChatStoreApi {
 
         if (push.clientMessageId !== undefined) this.markMessageFailed(push.clientMessageId);
         if (push.request === CMD_CREATE_ROOM) this.failPendingRoomCreates(push.message);
-        // The push carries no roomId: every in-flight join fails with the message.
-        if (push.request === CMD_JOIN_ROOM) this.failPendingJoins(push.message);
+        if (push.request === CMD_JOIN_ROOM) this.failPendingJoins(push.message, push.roomId);
 
-        const patch: Partial<ChatStoreState> = { lastError: push.message };
+        const patch: Partial<ChatStoreState> = {
+            lastError: push.message,
+            // Scopes the error to its command; the room list banner only shows
+            // a `JoinRoom` error as a join denial.
+            lastErrorRequest: push.request,
+        };
         if (push.request === CMD_HELLO || push.request === CMD_REQUEST_CHAT_STATE) patch.syncing = false;
 
         this.setState(patch);
@@ -1045,11 +1194,23 @@ class ChatStoreImpl implements ChatStoreApi {
         pending.resolve(result);
     }
 
+    /**
+     * Whether a room announced for a pending create counts as new. Group rooms
+     * must be absent from the baseline (a concurrent create must not
+     * cross-match); a direct room reuses its deterministic id, so re-creating
+     * an existing one announces a room the page already lists.
+     */
+    private isNewForPending(pending: PendingRoomCreate, room: { id: string; kind: string }): boolean {
+        if (!pending.baseline.has(room.id)) return true;
+
+        return pending.spec.kind === 'direct' && room.kind === 'direct';
+    }
+
     /** Resolves every pending create that a room push satisfies. */
     private matchPendingRoomCreates(): void {
         for (const pending of [...this.pendingRoomCreates]) {
             const room = this.state.rooms.find(candidate =>
-                !pending.baseline.has(candidate.id) && roomMatchesCreate(candidate, pending.spec, this.state.self?.uid),
+                this.isNewForPending(pending, candidate) && roomMatchesCreate(candidate, pending.spec, this.state.self?.uid),
             );
 
             if (room) this.settlePendingRoomCreate(pending, { ok: true, roomId: room.id });
@@ -1059,7 +1220,7 @@ class ChatStoreImpl implements ChatStoreApi {
     /** Called from `applyRoomUpsert` while the new room is not yet in the snapshot. */
     private resolvePendingRoomCreate(room: Omit<ChatRoom, 'messages'>): void {
         for (const pending of [...this.pendingRoomCreates]) {
-            if (pending.baseline.has(room.id)) continue;
+            if (!this.isNewForPending(pending, room)) continue;
             if (!roomMatchesCreate(room, pending.spec, this.state.self?.uid)) continue;
 
             this.settlePendingRoomCreate(pending, { ok: true, roomId: room.id });
@@ -1197,9 +1358,18 @@ class ChatStoreImpl implements ChatStoreApi {
         }
     }
 
-    /** Completes every pending join with a denial from an `Error` push. */
-    private failPendingJoins(error: string): void {
+    /**
+     * Completes pending joins with a denial from an `Error` push.
+     *
+     * When the push carries a room id, only that room's join fails. Without
+     * one, a single in-flight join is the errored one (a relayed command
+     * answers `pending` and settles only here); with several in flight none
+     * can be attributed, so every one fails as before.
+     */
+    private failPendingJoins(error: string, roomId?: string): void {
         for (const pending of [...this.pendingJoins]) {
+            if (roomId !== undefined && pending.roomId !== roomId) continue;
+
             this.settlePendingJoin(pending, { ok: false, roomId: pending.roomId, error });
         }
     }
@@ -1228,7 +1398,7 @@ class ChatStoreImpl implements ChatStoreApi {
         if (!result) return { ok: false, error: this.state.lastError ?? fallback };
         if (result.ok === false) return { ok: false, error: result.error ?? fallback };
 
-        return { ok: true, roomId: result.roomId, inviteKey: result.inviteKey };
+        return { ok: true, roomId: result.roomId };
     }
 
     // -- chat objects -------------------------------------------------------
@@ -1310,6 +1480,15 @@ class ChatStoreImpl implements ChatStoreApi {
         }
     }
 
+    /**
+     * Completes pending room creates with a failure from an `Error` push.
+     *
+     * A `CreateRoom` request carries no room id, so the server cannot echo a
+     * correlation id back and no create can be attributed to the error:
+     * fail-closed settles every in-flight create. The same constraint the
+     * join side documents in {@link failPendingJoins}; noted here so the
+     * parallel is not mistaken for an oversight.
+     */
     private failPendingRoomCreates(error: string): void {
         for (const pending of [...this.pendingRoomCreates]) {
             this.settlePendingRoomCreate(pending, { ok: false, error });
@@ -1377,7 +1556,9 @@ class ChatStoreImpl implements ChatStoreApi {
     }
 
     private reportError(error: string): void {
-        this.setState({ lastError: error });
+        // A transport failure is not a game `Error` push: it belongs to no
+        // command, so the join-denial scope is cleared with it.
+        this.setState({ lastError: error, lastErrorRequest: undefined });
         this.emit({ type: 'error', error });
     }
 

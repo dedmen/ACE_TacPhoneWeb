@@ -8,7 +8,7 @@
     align-items: center;
     justify-content: center;
     padding: 14px;
-    background: rgba(0, 0, 0, 0.62);
+    background: var(--tp-scrim);
     animation: backdrop_in 0.12s ease-out;
 }
 
@@ -19,10 +19,10 @@
     flex-direction: column;
     min-height: 0;
     overflow: hidden;
-    background: var(--mss-surface);
-    border: 1px solid var(--mss-border-strong);
-    border-radius: 12px;
-    box-shadow: var(--mss-shadow);
+    background: var(--tp-panel);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    box-shadow: var(--tp-shadow-float);
     animation: dialog_in 0.14s ease-out;
 }
 
@@ -35,8 +35,8 @@
     align-items: center;
     gap: 10px;
     padding: 11px 12px 10px;
-    border-bottom: 1px solid var(--mss-border);
-    background: var(--mss-surface-2);
+    border-bottom: 1px solid var(--tp-line);
+    background: var(--tp-raised);
 }
 
 .leading {
@@ -51,10 +51,12 @@
 
 .title {
     margin: 0;
-    font-size: 14px;
-    font-weight: 600;
+    font-size: var(--tp-font-size);
+    font-weight: 700;
+    letter-spacing: 0.04em;
     line-height: 1.3;
-    color: var(--mss-text);
+    text-transform: uppercase;
+    color: var(--tp-text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -63,7 +65,7 @@
 .subtitle {
     margin-top: 2px;
     font-size: 11.5px;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -78,15 +80,15 @@
     height: 26px;
     padding: 0;
     border: none;
-    border-radius: 6px;
+    border-radius: var(--tp-radius-sm);
     background: transparent;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
     cursor: pointer;
 }
 
 .close:hover {
-    background: var(--mss-surface-3);
-    color: var(--mss-text);
+    background: var(--tp-raised);
+    color: var(--tp-text);
 }
 
 .closeIcon {
@@ -107,8 +109,8 @@
 
 .footer {
     flex: 0 0 auto;
-    border-top: 1px solid var(--mss-border);
-    background: var(--mss-surface-2);
+    border-top: 1px solid var(--tp-line);
+    background: var(--tp-raised);
     padding: 10px 12px;
 }
 

@@ -6,7 +6,7 @@
     height: 100%;
     min-width: 0;
     min-height: 0;
-    background: var(--mss-bg);
+    background: var(--tp-bg);
 }
 
 .header {
@@ -15,8 +15,8 @@
     align-items: center;
     gap: 8px;
     padding: 8px 10px;
-    border-bottom: 1px solid var(--mss-border);
-    background: var(--mss-surface);
+    border-bottom: 1px solid var(--tp-line);
+    background: var(--tp-panel);
 }
 
 .back {
@@ -41,9 +41,11 @@
 .title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: 14px;
+    font-size: var(--tp-font-size);
     font-weight: 700;
-    color: var(--mss-text);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--tp-text);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -52,9 +54,9 @@
 .publicBadge {
     flex: 0 0 auto;
     padding: 0 5px;
-    border-radius: 8px;
-    background: var(--mss-accent-soft);
-    color: var(--mss-accent);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-accent-soft);
+    color: var(--tp-accent);
     font-size: 9.5px;
     font-weight: 700;
     letter-spacing: 0.4px;
@@ -67,7 +69,7 @@
     align-items: center;
     gap: 6px;
     font-size: 11px;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -89,9 +91,9 @@
     height: 28px;
     padding: 0;
     border: none;
-    border-radius: 7px;
+    border-radius: var(--tp-radius-sm);
     background: transparent;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
     cursor: pointer;
 }
 
@@ -103,10 +105,10 @@
     right: 0;
     z-index: 20;
     padding: 4px 7px;
-    border: 1px solid var(--mss-border);
-    border-radius: 6px;
-    background: var(--mss-surface-3);
-    color: var(--mss-text);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text);
     font-size: 11px;
     line-height: 1.25;
     white-space: nowrap;
@@ -123,8 +125,8 @@
 }
 
 .iconButton:hover {
-    background: var(--mss-surface-3);
-    color: var(--mss-text);
+    background: var(--tp-raised);
+    color: var(--tp-text);
 }
 
 .icon {
@@ -136,10 +138,10 @@
     flex: 0 0 auto;
     max-width: 132px;
     padding: 5px 8px;
-    border: 1px solid var(--mss-border);
-    border-radius: 7px;
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
     background: transparent;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
     font: inherit;
     font-size: 11px;
     font-weight: 600;
@@ -150,8 +152,8 @@
 }
 
 .publicToggle:hover:not(:disabled) {
-    background: var(--mss-surface-3);
-    color: var(--mss-text);
+    background: var(--tp-raised);
+    color: var(--tp-text);
 }
 
 .publicToggle:disabled {
@@ -166,6 +168,24 @@
     overscroll-behavior: contain;
     padding: 6px 0 10px;
     scrollbar-width: thin;
+}
+
+.showOlder {
+    display: block;
+    margin: 0 auto 10px;
+    padding: 4px 10px;
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: transparent;
+    color: var(--tp-text-muted);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.showOlder:hover {
+    background: var(--tp-raised);
+    color: var(--tp-text);
 }
 
 .dismiss {
@@ -183,5 +203,5 @@
 }
 
 .dismiss:hover {
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--tp-raised);
 }

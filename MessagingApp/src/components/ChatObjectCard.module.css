@@ -3,9 +3,9 @@
 .card {
     display: flex;
     flex-direction: column;
-    border: 1px solid var(--mss-border);
-    border-radius: 8px;
-    background: var(--mss-surface-2);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
     overflow: hidden;
 }
 
@@ -17,7 +17,7 @@
     padding: 7px 9px;
     border: none;
     background: transparent;
-    color: var(--mss-text);
+    color: var(--tp-text);
     font: inherit;
     text-align: left;
     cursor: pointer;
@@ -28,7 +28,7 @@
 }
 
 .card[data-interactive='true'] .cardButton:hover {
-    background: var(--mss-surface-3);
+    background: var(--tp-raised);
 }
 
 .iconWrap {
@@ -38,10 +38,10 @@
     justify-content: center;
     width: 30px;
     height: 30px;
-    border: 1px solid var(--mss-border-strong);
-    border-radius: 7px;
-    background: var(--mss-surface-3);
-    color: var(--mss-text-muted);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text-muted);
 }
 
 .icon {
@@ -79,7 +79,7 @@
 
 .subtitle {
     font-size: 11px;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -89,7 +89,28 @@
     flex: 0 0 auto;
     width: 14px;
     height: 14px;
-    color: var(--mss-text-faint);
+    color: var(--tp-text-faint);
+}
+
+/* Labelled action affordance (preview.actionLabel); the card button keeps
+   the whole row clickable. */
+.actionLabel {
+    flex: 0 0 auto;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 3px 8px;
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text-muted);
+    font-size: 11px;
+}
+
+.card[data-interactive='true'] .cardButton:hover .actionLabel {
+    border-color: var(--tp-accent);
+    color: var(--tp-accent);
 }
 
 .invite {
@@ -97,9 +118,9 @@
     align-items: center;
     gap: 9px;
     padding: 8px 9px;
-    border: 1px solid var(--mss-accent);
-    border-radius: 8px;
-    background: var(--mss-accent-soft);
+    border: 1px solid var(--tp-accent);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-accent-soft);
 }
 
 .inviteIcon {
@@ -109,9 +130,9 @@
     justify-content: center;
     width: 30px;
     height: 30px;
-    border-radius: 7px;
-    background: var(--mss-surface);
-    color: var(--mss-accent);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-surface);
+    color: var(--tp-accent);
 }
 
 .inviteText {
@@ -125,10 +146,10 @@
 .joinButton {
     flex: 0 0 auto;
     padding: 5px 11px;
-    border: 1px solid var(--mss-accent-strong);
-    border-radius: 7px;
-    background: var(--mss-accent-strong);
-    color: #fff;
+    border: 1px solid var(--tp-accent-strong);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-accent-strong);
+    color: var(--tp-on-accent);
     font: inherit;
     font-size: 11.5px;
     font-weight: 700;
@@ -136,19 +157,19 @@
 }
 
 .joinButton:hover:not(:disabled) {
-    background: var(--mss-accent);
+    background: var(--tp-accent);
 }
 
 .joinButton:disabled {
-    border-color: var(--mss-border);
-    background: var(--mss-surface-3);
-    color: var(--mss-text-muted);
+    border-color: var(--tp-line);
+    background: var(--tp-raised);
+    color: var(--tp-text-muted);
     cursor: default;
 }
 
 .error {
     padding: 5px 9px;
-    border-top: 1px solid var(--mss-border);
-    color: var(--mss-danger);
+    border-top: 1px solid var(--tp-line);
+    color: var(--tp-danger-text);
     font-size: 11px;
 }

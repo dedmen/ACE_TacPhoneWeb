@@ -57,7 +57,7 @@ export function GetTacPhoneApps(): Array<AppPanelInfo> {
             id: MESSAGING_PANEL_ID,
             appComponent: MessengerApp,
             GetDefaultTitle() {
-                return t('STR_ACE_Tacphone_Messenger_Title');
+                return t('str_a3_c_man_messenger_01_f0');
             },
             GetTacPhoneIcon() {
                 // Simple chat bubble, encoded as a data URL (ascii only).

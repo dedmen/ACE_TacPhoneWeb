@@ -11,17 +11,17 @@
     width: 24px;
     height: 24px;
     padding: 0;
-    border: 1px solid var(--mss-border-strong);
+    border: 1px solid var(--tp-line-strong);
     border-radius: 50%;
-    background: rgba(28, 28, 33, 0.9);
-    color: var(--mss-text-faint);
+    background: var(--tp-panel);
+    color: var(--tp-text-faint);
     opacity: 0.5;
     cursor: pointer;
 }
 
 .launcher:hover {
     opacity: 1;
-    color: var(--mss-text);
+    color: var(--tp-text);
 }
 
 .launcherIcon {
@@ -39,10 +39,10 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border: 1px solid var(--mss-border-strong);
-    border-radius: 9px;
-    background: rgba(20, 20, 24, 0.97);
-    box-shadow: var(--mss-shadow);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-bg);
+    box-shadow: var(--tp-shadow-float);
 }
 
 .header {
@@ -50,14 +50,14 @@
     align-items: center;
     gap: 6px;
     padding: 5px 7px;
-    border-bottom: 1px solid var(--mss-border);
-    background: var(--mss-surface-2);
+    border-bottom: 1px solid var(--tp-line);
+    background: var(--tp-raised);
 }
 
 .headerIcon {
     width: 12px;
     height: 12px;
-    color: var(--mss-minimized);
+    color: var(--tp-warn);
 }
 
 .headerTitle {
@@ -66,7 +66,7 @@
     font-weight: 700;
     letter-spacing: 0.4px;
     text-transform: uppercase;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
 }
 
 .collapse {
@@ -74,17 +74,17 @@
     height: 18px;
     padding: 0;
     border: none;
-    border-radius: 4px;
+    border-radius: var(--tp-radius-sm);
     background: transparent;
-    color: var(--mss-text-muted);
+    color: var(--tp-text-muted);
     font-size: 11px;
     line-height: 1;
     cursor: pointer;
 }
 
 .collapse:hover {
-    background: var(--mss-surface-3);
-    color: var(--mss-text);
+    background: var(--tp-raised);
+    color: var(--tp-text);
 }
 
 .body {
@@ -104,17 +104,17 @@
 
 .button {
     padding: 3px 7px;
-    border: 1px solid var(--mss-border);
-    border-radius: 5px;
-    background: var(--mss-surface-2);
-    color: var(--mss-text);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text);
     font: inherit;
     font-size: 10.5px;
     cursor: pointer;
 }
 
 .button:hover:not(:disabled) {
-    background: var(--mss-surface-3);
+    background: var(--tp-raised);
 }
 
 .button:disabled {
@@ -127,10 +127,10 @@
     min-width: 0;
     height: 22px;
     padding: 0 5px;
-    border: 1px solid var(--mss-border);
-    border-radius: 5px;
-    background: var(--mss-surface-2);
-    color: var(--mss-text);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text);
     font: inherit;
     font-size: 10.5px;
     outline: none;
@@ -146,9 +146,9 @@
 
 .status {
     padding: 4px 6px;
-    border-radius: 5px;
-    background: var(--mss-surface-2);
-    color: var(--mss-text-muted);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text-muted);
     font-family: ui-monospace, Consolas, monospace;
     font-size: 10px;
     line-height: 1.4;

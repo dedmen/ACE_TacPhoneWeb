@@ -15,6 +15,13 @@
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { DEFAULT_PAGE_URL } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import {
+    armScriptErrorGuard,
+    finishScriptErrorGuard,
+    openGuardClient,
+    reportScriptErrors,
+} from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
+import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
 import * as browserUi from './scenarios/browser-ui.test.mjs';
 import * as layoutScrollbars from './scenarios/layout-scrollbars.test.mjs';
 import * as audioNotifications from './scenarios/audio-notifications.test.mjs';
@@ -166,6 +173,21 @@ async function main() {
     }
 
     const log = options.verbose ? (message) => console.log(`  . ${message}`) : undefined;
+
+    const guardClient = await openGuardClient();
+    const scriptErrorGuard = guardClient
+        ? await armScriptErrorGuard(guardClient)
+        : null;
+    if (scriptErrorGuard && !scriptErrorGuard.armed) {
+        console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
+    }
+    const playerGuard = guardClient
+        ? await armPlayerGuard(guardClient)
+        : null;
+    if (playerGuard && !playerGuard.armed) {
+        console.log(`Player guard: not armed (${playerGuard.reason})`);
+    }
+
     let passed = 0;
     let failed = 0;
     let skipped = 0;
@@ -193,8 +215,17 @@ async function main() {
         }
     }
 
+    const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
+    await finishPlayerGuard(playerGuard, { timeout: 5000 });
+    await guardClient?.close().catch(() => {});
+
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped, ${scenarios.length} total`);
     process.exitCode = failed > 0 ? 1 : 0;
+
+    if (guardResult?.errors?.length) {
+        reportScriptErrors(guardResult.errors);
+        process.exitCode = 1;
+    }
 }
 
 await ensureLocalCertificate();

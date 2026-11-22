@@ -17,6 +17,20 @@ import type {
 /** Presence values the game reports for a participant. */
 const KNOWN_PRESENCE: readonly ChatPresence[] = ['available', 'minimized', 'offline'];
 
+/** Type guard for a game-supplied presence value. */
+export function isKnownPresence(value: unknown): value is ChatPresence {
+    return KNOWN_PRESENCE.includes(value as ChatPresence);
+}
+
+/**
+ * Validates a game-supplied presence value; anything unknown falls back to
+ * `offline`. An unvalidated value would reach the label lookup and throw at
+ * render, so every roster/presence input is normalized at the store boundary.
+ */
+export function normalizePresence(value: unknown): ChatPresence {
+    return isKnownPresence(value) ? value : 'offline';
+}
+
 /** One public room entry, or undefined when the entry is unusable. */
 function parsePublicRoom(raw: unknown): PublicRoomInfo | undefined {
     if (typeof raw !== 'object' || raw === null) return undefined;
@@ -32,13 +46,10 @@ function parsePublicRoom(raw: unknown): PublicRoomInfo | undefined {
             const participant = candidate as Record<string, unknown>;
             if (typeof participant.uid !== 'string' || participant.uid.length === 0) continue;
 
-            const presence = participant.presence;
             participants.push({
                 uid: participant.uid,
                 name: typeof participant.name === 'string' ? participant.name : '',
-                presence: KNOWN_PRESENCE.includes(presence as ChatPresence)
-                    ? (presence as ChatPresence)
-                    : 'offline',
+                presence: normalizePresence(participant.presence),
             });
         }
     }

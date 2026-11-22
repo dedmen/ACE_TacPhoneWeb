@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ChatPresence, ChatRoomSummary, PublicRoomInfo } from '../api';
 import { formatRelativeTime, matchesSearch, ownPreviewPrefix, presenceText, safeColor } from '../format';
+import { JOIN_DENIED_MESSAGE } from '../state/joinDenied';
 import { publicRoomMatchesSearch } from '../state/publicRoomUtils';
 import { messagePreview, roomDisplayName } from '../state/roomUtils';
 import { ChatIcon, PlusIcon } from './icons';
@@ -19,8 +20,11 @@ interface RoomListProps {
     selfPresence: ChatPresence;
     connected: boolean;
     syncing: boolean;
-    /** Last store error; a failed public join shows it (or the generic denial). */
-    lastError: string | undefined;
+    /**
+     * Last `JoinRoom` error, if any; a failed public join shows it (or the
+     * generic denial). Unrelated command failures must not surface here.
+     */
+    joinError: string | undefined;
     /** Extrapolated server time. */
     now: number;
     onSelect(roomId: string): void;
@@ -28,12 +32,6 @@ interface RoomListProps {
     onJoinPublic(roomId: string): Promise<boolean>;
     onCreate(): void;
 }
-
-/**
- * The server's generic side-rule denial for `JoinRoom`; any other failure keeps
- * the server's own message.
- */
-const JOIN_DENIED_MESSAGE = 'Joining this room is not allowed';
 
 /** Accent colour of a room, taken from the other participants' groups. */
 function roomAccent(room: ChatRoomSummary, selfUid: string | undefined): string | undefined {
@@ -46,7 +44,7 @@ function roomAccent(room: ChatRoomSummary, selfUid: string | undefined): string 
 function publicRoomName(room: PublicRoomInfo): string {
     const name = room.name.trim();
 
-    return name !== '' ? name : t('STR_ACE_Tacphone_Messenger_Room_Group');
+    return name !== '' ? name : t('str_brief_group');
 }
 
 /** "%1 participant" / "%1 participants". */
@@ -65,7 +63,7 @@ export function RoomList({
     selfPresence,
     connected,
     syncing,
-    lastError,
+    joinError,
     now,
     onSelect,
     onJoinPublic,
@@ -118,8 +116,10 @@ export function RoomList({
         }
     };
 
-    const deniedMessage = lastError !== undefined && lastError !== JOIN_DENIED_MESSAGE
-        ? lastError
+    // `JOIN_DENIED_MESSAGE` is the server's generic side-rule denial (see
+    // `state/joinDenied.ts`); the banner shows the localized text for it.
+    const deniedMessage = joinError !== undefined && joinError !== JOIN_DENIED_MESSAGE
+        ? joinError
         : t('STR_ACE_Tacphone_Messenger_PublicRooms_JoinDenied');
 
     // The empty state only once the list is known; while the handshake runs the
@@ -129,11 +129,11 @@ export function RoomList({
     const totalUnread = rooms.reduce((sum, room) => sum + room.unreadCount, 0);
 
     return (
-        <div className={styles.list}>
+        <div className={styles.list} data-testid="messenger-room-list">
             <header className={styles.header}>
                 <div className={styles.heading}>
                     <div className={styles.titleRow}>
-                        <span className={styles.title}>{t('STR_ACE_Tacphone_Messenger_Title')}</span>
+                        <span className={styles.title}>{t('STR_ACE_Tacphone_Messenger_RoomList_Title')}</span>
                         {totalUnread > 0 && <span className={styles.totalUnread}>{totalUnread}</span>}
                     </div>
                     <div className={styles.selfStatus}>
@@ -157,136 +157,141 @@ export function RoomList({
             </div>
 
             <div className={styles.rooms}>
-                {visibleRooms.map(room => {
-                    const displayName = roomDisplayName(room, selfUid);
-                    const accent = roomAccent(room, selfUid);
-                    const lastMessage = room.lastMessage;
-                    const preview = lastMessage === undefined
-                        ? t('STR_ACE_Tacphone_Messenger_RoomList_NoMessages')
-                        : ownPreviewPrefix(lastMessage, selfUid)
-                            ? t('STR_ACE_Tacphone_Messenger_RoomList_YouPreview', messagePreview(lastMessage))
-                            : messagePreview(lastMessage);
-                    const unread = room.unreadCount > 0;
+                <div className={styles.roomScroll}>
+                    {visibleRooms.map(room => {
+                        const displayName = roomDisplayName(room, selfUid);
+                        const accent = roomAccent(room, selfUid);
+                        const lastMessage = room.lastMessage;
+                        const preview = lastMessage === undefined
+                            ? t('STR_ACE_Tacphone_Messenger_RoomList_NoMessages')
+                            : ownPreviewPrefix(lastMessage, selfUid)
+                                ? t('STR_ACE_Tacphone_Messenger_RoomList_YouPreview', messagePreview(lastMessage))
+                                : messagePreview(lastMessage);
+                        const unread = room.unreadCount > 0;
 
-                    return (
-                        <button
-                            key={room.id}
-                            type="button"
-                            className={styles.row}
-                            data-active={room.id === activeRoomId}
-                            data-unread={unread}
-                            onClick={() => {
-                                onSelect(room.id);
-                            }}
-                        >
-                            <Avatar name={displayName || t('str_a3_rscdisplayremotemissions_buttonlog')} color={accent} size={34} />
-                            <span className={styles.rowBody}>
-                                <span className={styles.rowTop}>
-                                    <span className={styles.rowName}>{displayName || t('STR_ACE_Tacphone_Messenger_RoomList_ConversationFallback')}</span>
-                                    {lastMessage && (
-                                        <span className={styles.rowTime}>
-                                            {formatRelativeTime(lastMessage.timestamp, now)}
-                                        </span>
-                                    )}
+                        return (
+                            <button
+                                key={room.id}
+                                type="button"
+                                className={styles.row}
+                                data-active={room.id === activeRoomId}
+                                data-unread={unread}
+                                onClick={() => {
+                                    onSelect(room.id);
+                                }}
+                            >
+                                <Avatar name={displayName || t('str_a3_rscdisplayremotemissions_buttonlog')} color={accent} size={34} />
+                                <span className={styles.rowBody}>
+                                    <span className={styles.rowTop}>
+                                        <span className={styles.rowName}>{displayName || t('STR_ACE_Tacphone_Messenger_RoomList_ConversationFallback')}</span>
+                                        {lastMessage && (
+                                            <span className={styles.rowTime}>
+                                                {formatRelativeTime(lastMessage.timestamp, now)}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span className={styles.rowBottom}>
+                                        <span className={styles.rowPreview}>{preview}</span>
+                                        {unread && <span className={styles.unread}>{room.unreadCount}</span>}
+                                    </span>
                                 </span>
-                                <span className={styles.rowBottom}>
-                                    <span className={styles.rowPreview}>{preview}</span>
-                                    {unread && <span className={styles.unread}>{room.unreadCount}</span>}
-                                </span>
-                            </span>
-                            <PresenceDot presence={room.presence} className={styles.rowPresence} />
-                        </button>
-                    );
-                })}
+                                <PresenceDot presence={room.presence} className={styles.rowPresence} />
+                            </button>
+                        );
+                    })}
 
-                {visibleRooms.length === 0 && rooms.length > 0 && (
-                    <div className={styles.noResults}>{t('STR_ACE_Tacphone_Messenger_RoomList_NoResults')}</div>
-                )}
+                    {visibleRooms.length === 0 && rooms.length > 0 && (
+                        <div className={styles.noResults}>{t('STR_ACE_Tacphone_Messenger_RoomList_NoResults')}</div>
+                    )}
 
-                {rooms.length === 0 && (
-                    <div className={styles.empty}>
-                        <EmptyState
-                            title={connected
-                                ? t('STR_ACE_Tacphone_Messenger_RoomList_EmptyTitle')
-                                : syncing
-                                    ? t('STR_ACE_Tacphone_Messenger_RoomList_LoadingTitle')
-                                    : t('STR_ACE_Tacphone_Messenger_Title')}
-                            hint={
-                                connected
-                                    ? t('STR_ACE_Tacphone_Messenger_RoomList_EmptyHint')
+                    {rooms.length === 0 && (
+                        <div className={styles.empty}>
+                            <EmptyState
+                                title={connected
+                                    ? t('STR_ACE_Tacphone_Messenger_RoomList_EmptyTitle')
                                     : syncing
-                                        ? t('STR_ACE_Tacphone_Messenger_RoomList_LoadingHint')
-                                        : t('STR_ACE_Tacphone_Messenger_RoomList_OfflineHint')
-                            }
-                            icon={<ChatIcon />}
-                        >
-                            {connected ? (
-                                <button type="button" className={styles.emptyButton} onClick={onCreate}>
-                                    <PlusIcon className={styles.emptyButtonIcon} />
-                                    {t('STR_ACE_Tacphone_Messenger_RoomList_NewChat')}
-                                </button>
-                            ) : (
-                                <span />
-                            )}
-                        </EmptyState>
-                    </div>
-                )}
-
-                {visiblePublicRooms.length > 0 && (
-                    <section className={styles.publicSection} aria-label={t('STR_ACE_Tacphone_Messenger_PublicRooms_Title')}>
-                        <div className={styles.publicHeader}>
-                            <span className={styles.publicTitle}>{t('STR_ACE_Tacphone_Messenger_PublicRooms_Title')}</span>
-                            <span className={styles.publicCount}>{visiblePublicRooms.length}</span>
+                                        ? t('STR_ACE_Tacphone_Messenger_RoomList_LoadingTitle')
+                                        : t('str_a3_c_man_messenger_01_f0')}
+                                hint={
+                                    connected
+                                        ? t('STR_ACE_Tacphone_Messenger_RoomList_EmptyHint')
+                                        : syncing
+                                            ? t('STR_ACE_Tacphone_Messenger_RoomList_LoadingHint')
+                                            : t('STR_ACE_Tacphone_Messenger_RoomList_OfflineHint')
+                                }
+                                icon={<ChatIcon />}
+                            >
+                                {connected ? (
+                                    <button type="button" className={styles.emptyButton} onClick={onCreate}>
+                                        <PlusIcon className={styles.emptyButtonIcon} />
+                                        {t('STR_ACE_Tacphone_Messenger_RoomList_NewChat')}
+                                    </button>
+                                ) : (
+                                    <span />
+                                )}
+                            </EmptyState>
                         </div>
+                    )}
+                </div>
 
-                        {joinDenied && (
-                            <div className={styles.joinDenied} role="alert">{deniedMessage}</div>
+                {(visiblePublicRooms.length > 0 || showPublicEmpty) && (
+                    <div className={styles.publicArea}>
+                        {visiblePublicRooms.length > 0 && (
+                            <section className={styles.publicSection} aria-label={t('STR_ACE_Tacphone_Messenger_PublicRooms_Title')}>
+                                <div className={styles.publicHeader}>
+                                    <span className={styles.publicTitle}>{t('STR_ACE_Tacphone_Messenger_PublicRooms_Title')}</span>
+                                    <span className={styles.publicCount}>{visiblePublicRooms.length}</span>
+                                </div>
+
+                                {joinDenied && (
+                                    <div className={styles.joinDenied} role="alert">{deniedMessage}</div>
+                                )}
+
+                                {visiblePublicRooms.map(room => {
+                                    const name = publicRoomName(room);
+                                    const joining = joiningRoomId === room.id;
+                                    const joined = joinedRoomId === room.id;
+
+                                    return (
+                                        <div key={room.id} className={`${styles.row} ${styles.publicRow}`}>
+                                            <Avatar name={name} size={34} />
+                                            <span className={styles.rowBody}>
+                                                <span className={styles.rowTop}>
+                                                    <span className={styles.rowName}>{name}</span>
+                                                    <span className={styles.rowTime}>
+                                                        {formatRelativeTime(room.lastActivity ?? room.createdAt, now)}
+                                                    </span>
+                                                </span>
+                                                <span className={styles.rowBottom}>
+                                                    <span className={styles.rowPreview}>{participantCountText(room.participants.length)}</span>
+                                                </span>
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className={styles.joinButton}
+                                                disabled={joiningRoomId !== undefined || joined}
+                                                onClick={() => {
+                                                    void joinPublic(room.id);
+                                                }}
+                                            >
+                                                {joining
+                                                    ? t('STR_ACE_Tacphone_Messenger_PublicRooms_Joining')
+                                                    : joined
+                                                        ? t('STR_ACE_Tacphone_Messenger_PublicRooms_Joined')
+                                                        : t('str_disp_multi_join')}
+                                            </button>
+                                        </div>
+                                    );
+                                })}
+                            </section>
                         )}
 
-                        {visiblePublicRooms.map(room => {
-                            const name = publicRoomName(room);
-                            const accent = safeColor(room.participants[0]?.groupColor);
-                            const joining = joiningRoomId === room.id;
-                            const joined = joinedRoomId === room.id;
-
-                            return (
-                                <div key={room.id} className={`${styles.row} ${styles.publicRow}`}>
-                                    <Avatar name={name} color={accent} size={34} />
-                                    <span className={styles.rowBody}>
-                                        <span className={styles.rowTop}>
-                                            <span className={styles.rowName}>{name}</span>
-                                            <span className={styles.rowTime}>
-                                                {formatRelativeTime(room.lastActivity ?? room.createdAt, now)}
-                                            </span>
-                                        </span>
-                                        <span className={styles.rowBottom}>
-                                            <span className={styles.rowPreview}>{participantCountText(room.participants.length)}</span>
-                                        </span>
-                                    </span>
-                                    <button
-                                        type="button"
-                                        className={styles.joinButton}
-                                        disabled={joiningRoomId !== undefined || joined}
-                                        onClick={() => {
-                                            void joinPublic(room.id);
-                                        }}
-                                    >
-                                        {joining
-                                            ? t('STR_ACE_Tacphone_Messenger_PublicRooms_Joining')
-                                            : joined
-                                                ? t('STR_ACE_Tacphone_Messenger_PublicRooms_Joined')
-                                                : t('STR_ACE_Tacphone_Messenger_PublicRooms_Join')}
-                                    </button>
-                                </div>
-                            );
-                        })}
-                    </section>
-                )}
-
-                {showPublicEmpty && (
-                    <div className={styles.publicEmpty}>
-                        <div>{t('STR_ACE_Tacphone_Messenger_PublicRooms_Empty')}</div>
-                        <div className={styles.publicEmptyHint}>{t('STR_ACE_Tacphone_Messenger_PublicRooms_EmptyHint')}</div>
+                        {showPublicEmpty && (
+                            <div className={styles.publicEmpty}>
+                                <div>{t('STR_ACE_Tacphone_Messenger_PublicRooms_Empty')}</div>
+                                <div className={styles.publicEmptyHint}>{t('STR_ACE_Tacphone_Messenger_PublicRooms_EmptyHint')}</div>
+                            </div>
+                        )}
                     </div>
                 )}
             </div>

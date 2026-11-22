@@ -34,6 +34,15 @@ Room actions are in the room header and the compose area: add participants,
 members/leave, forward a message, and share an object (when another app offers
 one). The target selector can send to an existing room or create a new one.
 
+## Styling
+
+The Messenger has no palette of its own: `src/styles/theme.module.css` only
+scopes type, box-sizing and scrollbars, and every colour is a `--tp-*` token.
+The room list, message blocks and composer use the terminal geometry (2 px
+radii, 1 px rules, amber selection, mono timestamps). See
+[`../AGENTS/style.md`](../AGENTS/style.md) and
+[`../AGENTS/messaging.md`](../AGENTS/messaging.md) ("Styling").
+
 ## Development
 
 `websource` is an npm workspace: install once at its root.
@@ -85,6 +94,14 @@ Each mounted Messenger panel registers the `messenger` service (version `1`):
 The app that provides an object kind registers its renderer and activation. For
 example, the Map app owns `map.marker` previews and focusing the marker;
 Messenger contains no kind-specific routing.
+
+The composer can attach a map position (attach button, shown when the Map app
+is installed): it enters pick mode on a mounted Map panel (opening one if
+needed), shows the picked coordinates in a chip above the input, and sends
+them as a `map.position` object. The card renders from the stored preview;
+while a GPS panel is mounted the Map app additionally labels its action
+"Show me how to get there" and starts a GPS route to the position on click —
+without a GPS panel the card stays a plain position display.
 
 Resolve it with
 `window.TacPhone.interApp.resolveAsync({ service: 'messenger', panelId: 'Messaging', openIfMissing: true })`.

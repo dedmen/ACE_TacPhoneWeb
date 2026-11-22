@@ -52,8 +52,6 @@ export const CLIENT_COMMANDS = {
     setRoomPublic: CMD_SET_ROOM_PUBLIC,
 } as const;
 
-export type ClientCommand = (typeof CLIENT_COMMANDS)[keyof typeof CLIENT_COMMANDS];
-
 // ---------------------------------------------------------------------------
 // Game -> web push names
 // ---------------------------------------------------------------------------
@@ -66,10 +64,11 @@ export const CMD_PRESENCE_CHANGED = 'Presence.Changed';
 export const CMD_PLAYER_LIST_STATE = 'PlayerList.State';
 export const CMD_PUBLIC_ROOMS_STATE = 'PublicRooms.State';
 export const CMD_ERROR = 'Error';
-/** Debug-only room snapshot used by the stored test suite. */
-export const CMD_DEBUG_ROOM_INFO = 'Debug.RoomInfo';
 
-/** Every push the game may send to the page. */
+/**
+ * Every push the page may receive. The debug-only `Debug.RoomInfo` snapshot is
+ * not here: the game sends it to the requesting test client, never to a page.
+ */
 export const PUSH_COMMANDS = {
     chatStateRoom: CMD_CHAT_STATE_ROOM,
     chatStateDone: CMD_CHAT_STATE_DONE,
@@ -79,10 +78,7 @@ export const PUSH_COMMANDS = {
     playerListState: CMD_PLAYER_LIST_STATE,
     publicRoomsState: CMD_PUBLIC_ROOMS_STATE,
     error: CMD_ERROR,
-    debugRoomInfo: CMD_DEBUG_ROOM_INFO,
 } as const;
-
-export type PushCommand = (typeof PUSH_COMMANDS)[keyof typeof PUSH_COMMANDS];
 
 // ---------------------------------------------------------------------------
 // Chat object kinds owned by the messenger itself
@@ -255,8 +251,6 @@ export interface CommandResult {
 export interface RoomCommandResult extends CommandResult {
     /** Room the command acted on, or the newly created room. */
     roomId?: string;
-    /** Invite key of a room the command created, so it can be shared. */
-    inviteKey?: string;
 }
 
 /** Result of `SendMessage`; the server echo also arrives as `Message.New`. */
@@ -358,6 +352,14 @@ export interface ErrorPush {
     message: string;
     /** Echoed for `SendMessage`, so the optimistic message can be marked failed. */
     clientMessageId?: string;
+    /**
+     * Room the failed request acted on, when the game reports one. Every
+     * command that carries a `roomId` (JoinRoom, SendMessage,
+     * AddParticipants, RemoveParticipants, SetRoomPublic) echoes it back, so
+     * a denial can be attributed to one in-flight request instead of failing
+     * every pending one.
+     */
+    roomId?: string;
     /** Server mission time when the push was built, when the game reports one. */
     now?: number;
 }

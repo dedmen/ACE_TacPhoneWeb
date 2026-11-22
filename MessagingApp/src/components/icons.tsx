@@ -98,6 +98,15 @@ export function CloseIcon({ className }: IconProps): JSX.Element {
     );
 }
 
+export function PositionIcon({ className }: IconProps): JSX.Element {
+    return (
+        <Svg className={className}>
+            <circle cx="8" cy="8" r="3.4" />
+            <path d="M8 1.5v3M8 11.5v3M1.5 8h3M11.5 8h3" />
+        </Svg>
+    );
+}
+
 export function ChatIcon({ className }: IconProps): JSX.Element {
     return (
         <Svg className={className}>

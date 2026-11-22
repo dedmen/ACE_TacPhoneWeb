@@ -11,6 +11,20 @@ import { useEffect, useState } from 'react';
 const cache = new Map<string, string | undefined>();
 const pending = new Map<string, Promise<string | undefined>>();
 
+/** Same bound as the object decode cache, so a long chat cannot grow it forever. */
+const ICON_CACHE_LIMIT = 100;
+
+/** Inserts an icon result, moving refreshes to the newest and evicting the oldest. */
+function cacheIcon(icon: string, url: string | undefined): void {
+    if (cache.has(icon)) cache.delete(icon);
+    if (cache.size >= ICON_CACHE_LIMIT) {
+        const oldest = cache.keys().next();
+        if (!oldest.done) cache.delete(oldest.value);
+    }
+
+    cache.set(icon, url);
+}
+
 function isDirectUrl(icon: string): boolean {
     return icon.startsWith('data:') || /^https?:/i.test(icon);
 }
@@ -27,13 +41,13 @@ export function loadObjectIcon(icon: string | undefined): Promise<string | undef
     const request = window.TacPhone.networking
         .LoadGameFileTexture(icon, 64)
         .then(url => {
-            cache.set(icon, url);
+            cacheIcon(icon, url);
 
             return url;
         })
         .catch(error => {
             console.warn(`Messaging: could not load the icon "${icon}":`, error);
-            cache.set(icon, undefined);
+            cacheIcon(icon, undefined);
 
             return undefined;
         })

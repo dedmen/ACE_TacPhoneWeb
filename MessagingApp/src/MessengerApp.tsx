@@ -6,6 +6,7 @@ import { isDebugEnabled } from './debug';
 import { cancelShareRequest, getPendingShare, settleShare, subscribeShareRequests } from './dialogBus';
 import { useServerNow } from './format';
 import { registerMessengerService } from './service';
+import { CMD_JOIN_ROOM } from './protocol';
 import { chatStore } from './state/ChatStore';
 import { roomDisplayName } from './state/roomUtils';
 import type { MessengerUi } from './ui';
@@ -203,6 +204,12 @@ export function MessengerApp(props: AppProps): JSX.Element {
         return result.ok;
     };
 
+    // The room list banner only shows the last `JoinRoom` error; an unrelated
+    // command failure must not read as a join denial.
+    const joinError = state.lastError !== undefined && state.lastErrorRequest === CMD_JOIN_ROOM
+        ? state.lastError
+        : undefined;
+
     const closeDialog = (): void => {
         setDialog(null);
     };
@@ -232,7 +239,7 @@ export function MessengerApp(props: AppProps): JSX.Element {
                             selfPresence={state.selfPresence}
                             connected={state.connected}
                             syncing={state.syncing}
-                            lastError={state.lastError}
+                            joinError={joinError}
                             now={now}
                             onSelect={openRoom}
                             onJoinPublic={handleJoinPublic}
@@ -257,7 +264,7 @@ export function MessengerApp(props: AppProps): JSX.Element {
                             />
                         ) : (
                             <EmptyState
-                                title={narrow ? t('STR_ACE_Tacphone_Messenger_App_NoConversation') : t('STR_ACE_Tacphone_Messenger_Title')}
+                                title={narrow ? t('STR_ACE_Tacphone_Messenger_App_NoConversation') : t('str_a3_c_man_messenger_01_f0')}
                                 hint={t('STR_ACE_Tacphone_Messenger_App_PickRoom')}
                                 icon={<ChatIcon />}
                             />

@@ -22,6 +22,12 @@ import {
 import { FakePlayers } from './lib/fake-players.mjs';
 import { runSuite } from '../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import {
+    armScriptErrorGuard,
+    finishScriptErrorGuard,
+    reportScriptErrors,
+} from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
+import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
 
 import * as connection from './scenarios/connection.test.mjs';
 import * as rooms from './scenarios/rooms.test.mjs';
@@ -257,10 +263,22 @@ async function main() {
 
     let fake;
     let connected = false;
+    let scriptErrorGuard;
+    let playerGuard;
 
     try {
         await client.open();
         connected = true;
+
+        scriptErrorGuard = await armScriptErrorGuard(client, { timeout: options.timeout });
+        if (!scriptErrorGuard.armed) {
+            console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
+        }
+
+        playerGuard = await armPlayerGuard(client, { timeout: options.timeout });
+        if (!playerGuard.armed) {
+            console.log(`Player guard: not armed (${playerGuard.reason})`);
+        }
 
         const hello = await client.request('Hello', { visible: true }, { timeout: options.timeout });
 
@@ -312,6 +330,9 @@ async function main() {
 
         process.exitCode = 1;
     } finally {
+        const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
+        await finishPlayerGuard(playerGuard, { timeout: 5000 });
+
         if (fake) {
             try {
                 await fake.setAllowEnemyChat(false);
@@ -322,6 +343,11 @@ async function main() {
         }
 
         await client.close().catch(() => {});
+
+        if (guardResult?.errors?.length) {
+            reportScriptErrors(guardResult.errors);
+            process.exitCode = 1;
+        }
     }
 }
 

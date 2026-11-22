@@ -70,7 +70,7 @@ export function roomDisplayName(room: ChatRoomSummary | undefined, selfUid: stri
 
     return room.kind === 'direct'
         ? t('STR_ACE_Tacphone_Messenger_Room_Direct')
-        : t('STR_ACE_Tacphone_Messenger_Room_Group');
+        : t('str_brief_group');
 }
 
 /** Short body used by notifications and the room list. */

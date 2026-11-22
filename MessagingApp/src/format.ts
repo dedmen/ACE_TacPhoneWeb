@@ -71,9 +71,9 @@ export function formatMissionClock(timestamp: number): string {
 }
 
 export const PRESENCE_LABEL = {
-    available: 'str_a3_vr_available',
-    minimized: 'STR_ACE_Tacphone_Messenger_Presence_Minimized',
-    offline: 'str_disp_xbox_friends_offline',
+    available: 'STR_ACE_Tacphone_Messenger_Presence_Link',
+    minimized: 'STR_ACE_Tacphone_Messenger_Presence_Standby',
+    offline: 'STR_3DEN_Attributes_Radar_RadarOff_text',
 } as const satisfies Record<ChatPresence, string>;
 
 export const PRESENCE_HINT = {

@@ -195,7 +195,11 @@ export function ChatObjectCard({ object, joinedRoomIds }: ChatObjectCardProps): 
                     <span className={styles.title}>{preview?.title ?? object.kind}</span>
                     {preview?.subtitle && <span className={styles.subtitle}>{preview.subtitle}</span>}
                 </span>
-                {interactive && <ForwardIcon className={styles.openIcon} />}
+                {interactive && preview?.actionLabel ? (
+                    <span className={styles.actionLabel}>{preview.actionLabel}</span>
+                ) : (
+                    interactive && <ForwardIcon className={styles.openIcon} />
+                )}
             </button>
 
             {error && <div className={styles.error}>{error}</div>}

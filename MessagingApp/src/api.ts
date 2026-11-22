@@ -66,6 +66,14 @@ export interface ChatObjectPreview {
     /** Game texture path or data URL. */
     icon?: string;
     color?: string;
+    /**
+     * Optional label of the card's activation action. Rendered by the card as
+     * a labelled affordance instead of the generic open icon. Supplied by the
+     * object's renderer (for example "Show me how to get there" for a
+     * `map.position` while a GPS panel is mounted); the stored preview carries
+     * no label, so a card without a renderer stays non-interactive.
+     */
+    actionLabel?: string;
 }
 
 /** Generic click action of a chat object, routed through the host. */

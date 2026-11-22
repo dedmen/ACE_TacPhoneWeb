@@ -6,8 +6,8 @@
     flex-direction: column;
     gap: 5px;
     padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
-    border-top: 1px solid var(--mss-border);
-    background: var(--mss-surface);
+    border-top: 1px solid var(--tp-line);
+    background: var(--tp-panel);
 }
 
 .row {
@@ -16,18 +16,123 @@
     gap: 7px;
 }
 
+/* Attached map position, shown as a chip above the input. */
+
+.positionPreview {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 8px;
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-inset);
+}
+
+.positionIcon {
+    flex: 0 0 auto;
+    width: 14px;
+    height: 14px;
+    color: var(--tp-accent);
+}
+
+.positionText {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 11.5px;
+    letter-spacing: 0.02em;
+    color: var(--tp-text);
+}
+
+.positionRemove {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--tp-radius-sm);
+    background: transparent;
+    color: var(--tp-text-faint);
+    cursor: pointer;
+}
+
+.positionRemove:hover:not(:disabled) {
+    border-color: var(--tp-line-strong);
+    color: var(--tp-text);
+}
+
+.positionRemove:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.positionRemoveIcon {
+    width: 11px;
+    height: 11px;
+}
+
+.attach {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-raised);
+    color: var(--tp-text-muted);
+    cursor: pointer;
+}
+
+.attach:hover:not(:disabled) {
+    border-color: var(--tp-accent);
+    color: var(--tp-accent);
+}
+
+.attach:disabled {
+    border-color: var(--tp-line);
+    color: var(--tp-text-faint);
+    cursor: default;
+}
+
+.attachIcon {
+    width: 15px;
+    height: 15px;
+}
+
+.transmitLabel {
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text-faint);
+}
+
+.transmitLabel::before {
+    content: "// ";
+    color: var(--tp-accent);
+}
+
 .input {
     flex: 1 1 auto;
     min-width: 0;
-    min-height: 32px;
+    min-height: var(--tp-control);
     max-height: 108px;
     padding: 7px 10px;
-    border: 1px solid var(--mss-border);
-    border-radius: 9px;
-    background: var(--mss-surface-2);
-    color: var(--mss-text);
-    font: inherit;
-    font-size: 13px;
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-inset);
+    color: var(--tp-text);
+    font-family: var(--tp-font-ui);
+    font-size: 12.5px;
     line-height: 1.4;
     resize: none;
     overflow-y: auto;
@@ -39,12 +144,14 @@
 }
 
 .input:focus {
-    border-color: var(--mss-accent);
-    background: var(--mss-surface-3);
+    border-color: var(--tp-focus);
+    background: var(--tp-inset);
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 1px;
 }
 
 .input::placeholder {
-    color: var(--mss-text-faint);
+    color: var(--tp-text-faint);
 }
 
 .input:disabled {
@@ -59,22 +166,22 @@
     width: 32px;
     height: 32px;
     padding: 0;
-    border: 1px solid var(--mss-accent-strong);
-    border-radius: 9px;
-    background: var(--mss-accent-strong);
-    color: #fff;
+    border: 1px solid var(--tp-accent-strong);
+    border-radius: var(--tp-radius-sm);
+    background: var(--tp-accent-strong);
+    color: var(--tp-on-accent);
     cursor: pointer;
 }
 
 .send:hover:not(:disabled) {
-    background: var(--mss-accent);
-    border-color: var(--mss-accent);
+    background: var(--tp-accent);
+    border-color: var(--tp-accent);
 }
 
 .send:disabled {
-    border-color: var(--mss-border);
-    background: var(--mss-surface-3);
-    color: var(--mss-text-faint);
+    border-color: var(--tp-line);
+    background: var(--tp-raised);
+    color: var(--tp-text-faint);
     cursor: default;
 }
 
@@ -85,6 +192,6 @@
 
 .error {
     padding: 3px 2px;
-    color: var(--mss-danger);
+    color: var(--tp-danger-text);
     font-size: 11px;
 }
