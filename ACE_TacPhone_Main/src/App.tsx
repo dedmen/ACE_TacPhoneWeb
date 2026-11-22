@@ -628,6 +628,11 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
             this.scheduleSave(OPTIONS_SAVE_INTERVAL_MS);
         });
 
+        // Host screen options (wake lock + fullscreen, for the external-browser
+        // path): registers the schema, applies the saved values and keeps the
+        // display state in step with the options. A no-op in-game.
+        this.unsubscribeScreenOptions = installHostScreenOptions();
+
         // Strings may arrive after the first render (on-demand lookups, app
         // stringtables); re-render so text that was still a key is replaced.
         this.unsubscribeLocalization = localization.onDidChange(() => {
@@ -653,6 +658,11 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
         if (this.unsubscribeOptions) {
             this.unsubscribeOptions();
             this.unsubscribeOptions = undefined;
+        }
+
+        if (this.unsubscribeScreenOptions) {
+            this.unsubscribeScreenOptions();
+            this.unsubscribeScreenOptions = undefined;
         }
 
         if (this.unsubscribeLocalization) {
@@ -704,7 +714,3 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
 }
 
 export default App
-
-
-//#TODO keep mobile screen active https://stackoverflow.com/questions/64139507/how-to-keep-mobile-display-active-in-javascript (Settings)
-//#TODO mobile fullscreen mode (hide address bar)
