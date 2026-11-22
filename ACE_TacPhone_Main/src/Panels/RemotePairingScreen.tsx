@@ -19,9 +19,9 @@ export function RemotePairingScreen(): React.ReactElement | null {
 
     React.useEffect(() => {
         if (!session) return;
-        setState(session.getState());
-        setError(session.getError());
 
+        // The useState initializers above already read the current state; the
+        // subscription keeps it live.
         return session.subscribe(() => {
             setState(session.getState());
             setError(session.getError());

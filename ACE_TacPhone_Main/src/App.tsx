@@ -1,5 +1,4 @@
 import React from 'react';
-import './App.css'
 // Installs window.TacPhone before the first panel renders.
 import { GetTacPhoneHost } from './Backend/Host'
 import { localization } from './Backend/Localization'
@@ -7,9 +6,16 @@ import { HOST_BASE_GAME_STRINGS } from './Backend/i18n'
 import { appDirectory } from './Backend/AppDirectory'
 import { compressAndToBase64, decompressFromBase64 } from './Backend/Compression'
 import { appOptions } from './Backend/AppOptions'
+import { installHostScreenOptions } from './Backend/ScreenMode'
 
-import { Actions, AddIcon, BorderNode, DockLocation, Layout, Model, TabNode, TabSetNode, type IJsonModel, type ITabRenderValues, type ITabSetRenderValues } from 'flexlayout-react';
+import { Actions, DockLocation, Layout, Model, TabNode, TabSetNode, type BorderNode, type IJsonModel, type ITabRenderValues, type ITabSetRenderValues } from 'flexlayout-react';
 import 'flexlayout-react/style/dark.css';  
+import './theme/flexlayout.css';
+import { Icon } from './Components/Icon';
+import { BootScreen } from './Panels/BootScreen';
+import { FatalScreen } from './Panels/FatalScreen';
+import { StatusBar } from './Panels/StatusBar';
+import shell from './theme/shell.module.css';
 
 const LAYOUT_STORAGE_KEY = 'tacphone.layout';
 
@@ -125,7 +131,7 @@ function defaultLayout(): IJsonModel {
                     children: [
                         {
                             type: "tab",
-                            name: localization.t('STR_ACE_Tacphone_Host_Tab_DefaultOne'),
+                            name: localization.t('str_a3_endgame_modulehvtobjectivesinstance_one'),
                             component: "AppChooser",
                         }
                     ]
@@ -136,7 +142,7 @@ function defaultLayout(): IJsonModel {
                     children: [
                         {
                             type: "tab",
-                            name: localization.t('STR_ACE_Tacphone_Host_Tab_DefaultTwo'),
+                            name: localization.t('str_a3_endgame_modulehvtobjectivesinstance_two'),
                             component: "AppChooser",
                         }
                     ]
@@ -513,7 +519,7 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
             renderValues.stickyButtons.push(
                 <button
                     key="Add"
-                    title={localization.t('str_a3_cfgvehicles_modulecuratoraddeditableobjects_arguments_addcrew_values_yes')}
+                    title={localization.t('STR_ACE_Tacphone_Host_Tab_Add')}
                     className="flexlayout__tab_toolbar_button"
                     onClick={() => {
                         this.model.doAction(Actions.addTab({
@@ -521,7 +527,7 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
                             name: localization.t('STR_ACE_Tacphone_Host_App_AddedTab')
                         }, node.getId(), DockLocation.CENTER, -1, true));
                     }}
-                ><AddIcon/></button>);
+                ><Icon name="add" size={16} /></button>);
         }
     }
 
@@ -675,34 +681,30 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
 
     render() {
         if (this.state.loading)
-            return <div>{localization.t('STR_ACE_Tacphone_Host_App_Loading')}</div>;
+            return <BootScreen />;
 
         if (this.state.error)
-            return (
-                <div style={{ padding: 24, color: 'white', backgroundColor: '#2a1111', height: '100%', boxSizing: 'border-box' }}>
-                    <h2>{localization.t('STR_ACE_Tacphone_Host_App_LoadFailedTitle')}</h2>
-                    <pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{this.state.error}</pre>
-                    <button type="button" onClick={() => void this.loadApps()}>{localization.t('STR_ACE_Tacphone_Common_Retry')}</button>
-                </div>
-            );
+            return <FatalScreen error={this.state.error} onRetry={() => void this.loadApps()} />;
 
         return (
             <>
-            {/* Fixed to the viewport rather than `100vh`: on mobile Chrome the
-                dynamic URL bar makes `100vh` taller than the visible area, the
-                page becomes scrollable, and drags scroll instead of drawing. */}
-            <div style={{ position: 'fixed', inset: 0, overflow: 'hidden' }}>
-                <Layout
-                    model={this.model}
-                    factory={this.factory} 
+            {/* The game frame supplies the bezel; the page is flush and fixed to
+                the viewport rather than a viewport-unit height so mobile Chrome cannot scroll. */}
+            <div className={shell.root}>
+                <StatusBar />
+                <div className={shell.layoutSlot}>
+                    <Layout
+                        model={this.model}
+                        factory={this.factory} 
 
-                    onRenderTab={this.onRenderTab}
-                    onRenderTabSet={this.onRenderTabSet}
-                    onModelChange={this.onLayoutChanged}
-                    realtimeResize={true}
-                    supportsPopout={false}
-                    />
-            </div>  
+                        onRenderTab={this.onRenderTab}
+                        onRenderTabSet={this.onRenderTabSet}
+                        onModelChange={this.onLayoutChanged}
+                        realtimeResize={true}
+                        supportsPopout={false}
+                        />
+                </div>
+            </div>
             {/* Installs the inter-app "ask" target chooser; overlays the whole phone. */}
             <TargetChooserDialog />
             {/* Notification banners are a fixed overlay too, so they sit outside the layout. */}

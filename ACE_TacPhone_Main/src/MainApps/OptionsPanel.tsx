@@ -136,14 +136,20 @@ function OptionControl({ app, definition, value }: OptionRowProps): React.ReactN
         const hasBounds = definition.min !== undefined || definition.max !== undefined;
 
         if (hasBounds) {
+            const min = definition.min ?? 0;
+            // A min-only option has no upper bound of its own; deriving the
+            // slider span from the min keeps values above 100 reachable instead
+            // of silently capping them at the old hardcoded max.
+            const max = definition.max ?? (min > 0 ? min + 100 : 100);
+
             return (
                 <div className={styles.NumberRow}>
                     <input
                         id={`option-${definition.key}`}
                         className={styles.Range}
                         type="range"
-                        min={definition.min ?? 0}
-                        max={definition.max ?? 100}
+                        min={min}
+                        max={max}
                         step={definition.step ?? 1}
                         value={safeValue}
                         onChange={(event) => appOptions.set(app, key, Number(event.target.value))}
@@ -193,6 +199,32 @@ function OptionControl({ app, definition, value }: OptionRowProps): React.ReactN
 function OptionRow(props: OptionRowProps): React.ReactNode {
     const { definition } = props;
     const controlId = `option-${definition.key}`;
+
+    // An action has no value: the row is its button, so the label lives on the
+    // button and only a description, if any, fills the text column.
+    if (definition.type === "action") {
+        const onClick = definition.onClick;
+
+        return (
+            <div className={styles.OptionRow}>
+                <div className={styles.OptionText}>
+                    {definition.description && (
+                        <div className={styles.OptionDescription}>{definition.description}</div>
+                    )}
+                </div>
+                <div className={styles.OptionControl}>
+                    <button
+                        id={controlId}
+                        type="button"
+                        className={styles.ActionButton}
+                        onClick={() => onClick?.()}
+                    >
+                        {definition.label}
+                    </button>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className={styles.OptionRow}>
@@ -273,7 +305,7 @@ export class OptionsPanel extends React.Component<AppProps, OptionsPanelState> {
 
                 {presets.length > 0 && (
                     <section className={styles.Presets}>
-                        <div className={styles.SectionLabel}>{t('STR_ACE_Tacphone_Options_Presets')}</div>
+                        <div className={styles.SectionLabel}>{t('str_controls_presets')}</div>
                         <div className={styles.PresetRow}>
                             {presets.map(preset => (
                                 <button

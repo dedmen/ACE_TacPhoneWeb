@@ -30,6 +30,8 @@ import { PanelContext, usePanel } from "../Panels/PanelContext";
 import { compressAndToBase64, decompressFromBase64 } from "./Compression";
 import { sharedModules } from "./SharedModules";
 import { SelectMenu } from "../Components/SelectMenu";
+import * as ui from "../Components/ui";
+import { theme } from "./Theme";
 
 /**
  * The host object plus the internal module registry.
@@ -68,7 +70,9 @@ function createHost(): InternalTacPhoneHost {
         localization,
         options: appOptions,
         modules: sharedModules,
+        theme,
         components: {
+            ...ui,
             SelectMenu,
         },
         utils: {

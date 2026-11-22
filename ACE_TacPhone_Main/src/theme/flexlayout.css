@@ -1,0 +1,245 @@
+/* flexlayout theme overrides.
+ *
+ * Imported after `flexlayout-react/style/dark.css` so every library variable
+ * resolves to a `--tp-*` token. Covers tab strips, splitters, popups and the
+ * drag/outline feedback.
+ */
+
+.flexlayout__layout {
+    --color-text: var(--tp-text);
+    --color-background: var(--tp-bg);
+    --color-base: var(--tp-bg);
+    --color-1: var(--tp-panel);
+    --color-2: var(--tp-surface);
+    --color-3: var(--tp-raised);
+    --color-4: var(--tp-raised);
+    --color-5: var(--tp-line-strong);
+    --color-6: var(--tp-line-strong);
+    --color-drag1: var(--tp-accent);
+    --color-drag2: var(--tp-ok);
+    --color-drag1-background: var(--tp-accent-soft);
+    --color-drag2-background: var(--tp-ok-soft);
+    --font-size: var(--tp-font-size-sm);
+    --font-family: var(--tp-font-ui);
+    --font-weight: normal;
+    --splitter-size: 6px;
+    --splitter-active-size: 6px;
+    --splitter-handle-visibility: hidden;
+    --color-overflow: var(--tp-text-muted);
+    --color-icon: var(--tp-text-muted);
+    --color-focus: var(--tp-focus);
+    --color-tabset-background: var(--tp-panel);
+    --color-tabset-background-selected: var(--tp-panel);
+    --color-tabset-background-maximized: var(--tp-panel);
+    --color-tabset-divider-line: var(--tp-line);
+    --color-border-tab-content: var(--tp-bg);
+    --color-border-background: var(--tp-panel);
+    --color-border-divider-line: var(--tp-line);
+    --color-tab-content: var(--tp-bg);
+    --color-tab-selected: var(--tp-text);
+    --color-tab-selected-background: var(--tp-raised);
+    --color-tab-unselected: var(--tp-text-muted);
+    --color-tab-unselected-background: transparent;
+    --color-tab-textbox: var(--tp-text);
+    --color-tab-textbox-background: var(--tp-inset);
+    --color-border-tab-selected: var(--tp-text);
+    --color-border-tab-selected-background: var(--tp-raised);
+    --color-border-tab-unselected: var(--tp-text-muted);
+    --color-border-tab-unselected-background: var(--tp-panel);
+    --color-splitter: var(--tp-bg);
+    --color-splitter-hover: var(--tp-line);
+    --color-splitter-drag: var(--tp-line-strong);
+    --color-splitter-handle: var(--tp-line-strong);
+    --color-drag-rect-border: var(--tp-accent);
+    --color-drag-rect-background: var(--tp-accent-soft);
+    --color-drag-rect: var(--tp-accent);
+    --color-popup-border: var(--tp-line-strong);
+    --color-popup-unselected: var(--tp-text-muted);
+    --color-popup-unselected-background: var(--tp-panel);
+    --color-popup-selected: var(--tp-text);
+    --color-popup-selected-background: var(--tp-raised);
+    --color-edge-marker: var(--tp-accent);
+    --color-edge-icon: var(--tp-text);
+    --color-mini-scroll-indicator: var(--tp-line-strong);
+    --color-mini-scroll-indicator-hovered: var(--tp-text-faint);
+    --color-toolbar-button-hover: var(--tp-raised);
+    --color-float-window-header-background: var(--tp-panel);
+}
+
+.flexlayout__tabset {
+    background: var(--tp-panel);
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-sm);
+}
+
+.flexlayout__tabset_tabbar_outer {
+    background: var(--tp-panel);
+    border-bottom: 1px solid var(--tp-line);
+}
+
+.flexlayout__tabset_tabbar_inner {
+    scrollbar-width: none;
+}
+
+.flexlayout__tab_button {
+    box-sizing: border-box;
+    min-height: 30px;
+    padding: 0 var(--tp-space-4);
+    gap: var(--tp-space-2);
+    border-radius: 0;
+    color: var(--tp-text-muted);
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    font-weight: 600;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+}
+
+.flexlayout__tab_button--selected {
+    color: var(--tp-text);
+    background: var(--tp-raised);
+    box-shadow: inset 0 2px 0 var(--tp-accent);
+}
+
+.flexlayout__tab_button--unselected {
+    color: var(--tp-text-muted);
+    background: transparent;
+}
+
+.flexlayout__tab_button:hover {
+    color: var(--tp-text);
+    background: var(--tp-surface);
+}
+
+.flexlayout__tab_button_content {
+    font-family: inherit;
+    font-size: inherit;
+    letter-spacing: inherit;
+    text-transform: inherit;
+}
+
+.flexlayout__tab_button_trailing {
+    border-radius: 0;
+    color: var(--tp-text-faint);
+}
+
+.flexlayout__tab_button_trailing:hover {
+    color: var(--tp-text);
+    background: var(--tp-line);
+}
+
+.flexlayout__tab_button--selected .flexlayout__tab_button_trailing {
+    color: var(--tp-text-muted);
+}
+
+.flexlayout__tab_button_leading img {
+    display: block;
+    width: 16px;
+    height: 16px;
+    padding: 2px;
+    object-fit: contain;
+    background: var(--tp-icon-plate);
+    border: 1px solid var(--tp-line-strong);
+}
+
+.flexlayout__tab_toolbar_button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    color: var(--tp-text-muted);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 0;
+    cursor: pointer;
+}
+
+.flexlayout__tab_toolbar_button:hover {
+    color: var(--tp-text);
+    background: var(--tp-raised);
+    border-color: var(--tp-line);
+}
+
+.flexlayout__tab_toolbar_button:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: -2px;
+}
+
+.flexlayout__tabset-selected {
+    background: var(--tp-panel);
+}
+
+.flexlayout__splitter {
+    background: var(--tp-bg);
+}
+
+.flexlayout__splitter:hover,
+.flexlayout__splitter_drag {
+    background: var(--tp-line);
+}
+
+.flexlayout__popup_menu_container,
+.flexlayout__popup_menu {
+    background: var(--tp-panel);
+    color: var(--tp-text);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    box-shadow: var(--tp-shadow-float);
+    font-family: var(--tp-font-ui);
+}
+
+.flexlayout__popup_menu_item {
+    border-radius: 0;
+    padding: 4px 8px;
+    font-size: var(--tp-font-size-sm);
+}
+
+.flexlayout__popup_menu_item:hover {
+    background: var(--tp-raised);
+    color: var(--tp-text);
+}
+
+.flexlayout__popup_menu_item--selected {
+    background: var(--tp-accent-soft);
+    color: var(--tp-text);
+    box-shadow: inset 2px 0 0 var(--tp-accent);
+}
+
+.flexlayout__outline_rect {
+    border: 1px solid var(--tp-accent);
+    background: var(--tp-accent-soft);
+    border-radius: 0;
+}
+
+.flexlayout__drag_rect {
+    background: var(--tp-panel);
+    color: var(--tp-text);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-sm);
+}
+
+.flexlayout__border_button {
+    border-radius: 0;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+}
+
+.flexlayout__border_button--selected {
+    box-shadow: inset 2px 0 0 var(--tp-accent);
+}
+
+.flexlayout__tabset-maximized {
+    background: var(--tp-panel);
+}
+
+@media (pointer: coarse) {
+    .flexlayout__tab_button {
+        min-height: 34px;
+    }
+}

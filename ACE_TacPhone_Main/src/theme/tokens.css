@@ -1,0 +1,163 @@
+/* TacPhone design tokens.
+ *
+ * This file is the single source of the visual language. Every other stylesheet
+ * in the workspace consumes these `--tp-*` custom properties; an app must not
+ * declare its own palette. See AGENTS/style.md and
+ * plans/PLAN_MILITARY_UI.md.
+ *
+ * The game draws the device bezel around the browser frame, so there is no
+ * bezel, padding or outer radius token here: the web layer is flush with the
+ * frame and only draws the 24 px status strip.
+ */
+
+:root {
+    /* Colour: field variant (default). */
+    --tp-black: #070805;
+    --tp-bg: #0d0f0a;
+    --tp-panel: #14170f;
+    --tp-surface: #1b1f15;
+    --tp-raised: #242a1c;
+    --tp-inset: #0a0c07;
+    --tp-line: #343b28;
+    --tp-line-strong: #4c553a;
+    --tp-text: #d9ddc7;
+    --tp-text-muted: #a2a88f;
+    --tp-text-faint: #757c63;
+    --tp-accent: #d5a13c;
+    --tp-accent-strong: #efbb55;
+    --tp-accent-soft: rgba(213, 161, 60, 0.14);
+    --tp-on-accent: #12140d;
+    --tp-on-danger: #0b0705;
+    --tp-ok: #9ab55d;
+    --tp-ok-soft: rgba(154, 181, 93, 0.14);
+    --tp-warn: #e0a03a;
+    --tp-warn-soft: rgba(224, 160, 58, 0.14);
+    --tp-danger: #c4553c;
+    --tp-danger-text: #e88a70;
+    --tp-danger-soft: rgba(196, 85, 60, 0.16);
+    --tp-focus: #f0c46a;
+    --tp-selection: #3b4028;
+    --tp-icon-plate: #b9b7a4;
+    --tp-icon-ink: #20231a;
+    --tp-scrim: rgba(0, 0, 0, 0.66);
+    --tp-scrim-soft: rgba(0, 0, 0, 0.5);
+
+    /* Typography: system fonts only. Never add a self-hosted web font or a font file. */
+    --tp-font-ui: "Bahnschrift", "DIN Alternate", "Roboto Condensed",
+        "Arial Narrow", "Liberation Sans Narrow", "DejaVu Sans Condensed",
+        "Segoe UI", system-ui, sans-serif;
+    --tp-font-display: var(--tp-font-ui);
+    --tp-font-data: ui-monospace, "Cascadia Mono", "Consolas", "Roboto Mono",
+        "DejaVu Sans Mono", "Liberation Mono", monospace;
+    --tp-font-size: 12px;
+    --tp-font-size-sm: 11px;
+    --tp-font-size-label: 10px;
+    --tp-font-size-title: 15px;
+    --tp-line-height: 1.45;
+    --tp-data-size: 12px;
+    --tp-tracking-label: 0.08em;
+
+    /* Space. */
+    --tp-space-1: 2px;
+    --tp-space-2: 4px;
+    --tp-space-3: 6px;
+    --tp-space-4: 8px;
+    --tp-space-5: 12px;
+    --tp-space-6: 16px;
+    --tp-space-7: 24px;
+    --tp-space-8: 32px;
+
+    /* Shape. */
+    --tp-radius-sm: 2px;
+    --tp-radius-md: 4px;
+    --tp-radius-lg: 6px;
+
+    /* Elevation: floating menus/dialogs only. Docked panels never cast. */
+    --tp-shadow-float: 0 10px 28px rgba(0, 0, 0, 0.6);
+
+    /* Motion. */
+    --tp-duration: 120ms;
+    --tp-ease: cubic-bezier(0.2, 0, 0.2, 1);
+
+    /* Touch and density. */
+    --tp-touch: 40px;
+    --tp-control: 32px;
+
+    /* Stacking order. */
+    --tp-z-app-overlay: 900;
+    --tp-z-host-modal: 1000;
+    --tp-z-app-menu: 4000;
+    --tp-z-pairing: 10000;
+
+    /* Optional empty-surface texture. No animation, never over content. */
+    --tp-texture-dots:
+        radial-gradient(circle at center, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+
+    color-scheme: dark;
+}
+
+/* Low-light, red-light-safe variant. */
+[data-tp-theme="night"] {
+    --tp-black: #050302;
+    --tp-bg: #0a0705;
+    --tp-panel: #120d09;
+    --tp-surface: #1a120c;
+    --tp-raised: #251a11;
+    --tp-inset: #070403;
+    --tp-line: #3a2a1d;
+    --tp-line-strong: #553d28;
+    --tp-text: #e0b18c;
+    --tp-text-muted: #b3886a;
+    --tp-text-faint: #7f614c;
+    --tp-accent: #e08a45;
+    --tp-accent-strong: #f2a25c;
+    --tp-accent-soft: rgba(224, 138, 69, 0.14);
+    --tp-on-accent: #120a05;
+    --tp-on-danger: #0b0503;
+    --tp-ok: #c08a55;
+    --tp-ok-soft: rgba(192, 138, 85, 0.14);
+    --tp-warn: #e0a03a;
+    --tp-warn-soft: rgba(224, 160, 58, 0.14);
+    --tp-danger: #e0603f;
+    --tp-danger-text: #f0937a;
+    --tp-danger-soft: rgba(224, 96, 63, 0.16);
+    --tp-focus: #f2a25c;
+    --tp-selection: #4a2f1d;
+    --tp-icon-plate: #b9b7a4;
+    --tp-icon-ink: #20231a;
+
+    color-scheme: dark;
+}
+
+/* Bright-sun, high-contrast variant. */
+[data-tp-theme="day"] {
+    --tp-black: #17180f;
+    --tp-bg: #b5ae97;
+    --tp-panel: #c7c0a9;
+    --tp-surface: #d4cdb6;
+    --tp-raised: #ded8c2;
+    --tp-inset: #a8a18b;
+    --tp-line: #8c846c;
+    --tp-line-strong: #6d6550;
+    --tp-text: #17180f;
+    --tp-text-muted: #3f3d2f;
+    --tp-text-faint: #5d5947;
+    --tp-accent: #6a4a12;
+    --tp-accent-strong: #4f360b;
+    --tp-accent-soft: rgba(106, 74, 18, 0.16);
+    --tp-on-accent: #f2ead2;
+    --tp-on-danger: #f7eee0;
+    --tp-ok: #3f5a1c;
+    --tp-ok-soft: rgba(63, 90, 28, 0.14);
+    --tp-warn: #7a4c07;
+    --tp-warn-soft: rgba(122, 76, 7, 0.14);
+    --tp-danger: #8d2c18;
+    --tp-danger-text: #7a2412;
+    --tp-danger-soft: rgba(141, 44, 24, 0.14);
+    --tp-focus: #4a3209;
+    --tp-selection: #c3b48a;
+    --tp-icon-plate: #efe9d6;
+    --tp-icon-ink: #20231a;
+
+    color-scheme: light;
+}

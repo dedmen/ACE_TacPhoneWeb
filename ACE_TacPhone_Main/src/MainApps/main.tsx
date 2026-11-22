@@ -34,9 +34,9 @@ const inspectorBoxStyle: React.CSSProperties = {
   height: "100%",
   boxSizing: "border-box",
   overflow: "auto",
-  backgroundColor: "#222",
-  color: "#eee",
-  fontFamily: "monospace",
+  backgroundColor: "var(--tp-bg)",
+  color: "var(--tp-text)",
+  fontFamily: "var(--tp-font-data)",
   fontSize: 12,
 };
 
@@ -118,6 +118,14 @@ const panelInspectorPanel: AppPanelInfo = {
   id: "ACE_TacPhone_PanelInspector",
   GetDefaultTitle: () => "Panel Inspector",
   appComponent: PanelInspectorPanelContent,
+};
+
+// Dev-only living documentation for `window.TacPhone.components` and the
+// `--tp-*` tokens. Registered through `devApps()`, so release builds drop it.
+const uiKitPanel: AppPanelInfo = {
+  id: "ACE_TacPhone_UiKit",
+  GetDefaultTitle: () => "UI Kit",
+  appComponent: UiKitPanel,
 };
 
 const remoteAccessPanel: AppPanelInfo = {

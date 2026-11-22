@@ -54,7 +54,11 @@ type AppChooserPanelState = {
     searchable: boolean;
     /** Panels to show, refreshed when the catalog or its icons change. */
     panels: PanelMeta[];
-    /** Panel ids whose icon failed to decode; they show the monogram instead. */
+    /**
+     * Icon URLs that failed to decode; their tiles show the monogram instead.
+     * Keyed by the URL (not the panel id) so a panel whose icon later resolves
+     * to a different value can still try to show it.
+     */
     brokenIcons: ReadonlySet<string>;
 };
 
@@ -154,15 +158,6 @@ function matchesQuery(query: string, values: Array<string | undefined>): boolean
     return tokens.every(token => haystack.includes(token));
 }
 
-/** Stable hue per panel id, so a generated monogram keeps one color across reloads. */
-function hueFor(id: string): number {
-    let hash = 0;
-    for (let index = 0; index < id.length; index++)
-        hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
-
-    return hash % 360;
-}
-
 /** Up to two initials of a title, used when the app has no icon. */
 function monogram(title: string): string {
     const words = title.trim().split(/\s+/).filter(word => word.length > 0);
@@ -173,14 +168,6 @@ function monogram(title: string): string {
         return words[0].slice(0, 2).toUpperCase();
 
     return (words[0][0] + words[1][0]).toUpperCase();
-}
-
-/** Background of a generated icon; the same hue drives the monogram tile. */
-function monogramStyle(id: string): React.CSSProperties {
-    const hue = hueFor(id);
-    return {
-        background: `linear-gradient(150deg, hsl(${hue} 58% 58%), hsl(${(hue + 38) % 360} 54% 36%))`,
-    };
 }
 
 /** Hides an icon that failed to decode so the monogram replaces it. */
@@ -320,23 +307,22 @@ export class AppChooserPanel extends React.Component<AppChooserPanelProps, AppCh
         );
     }
 
-    /** Marks a tile's icon as broken so its monogram replaces it. */
-    private handleIconError = (panelId: string, event: React.SyntheticEvent<HTMLImageElement>): void => {
+    /** Marks a tile's icon URL as broken so its monogram replaces it. */
+    private handleIconError = (iconUrl: string, event: React.SyntheticEvent<HTMLImageElement>): void => {
         hideBrokenIcon(event);
 
-        this.setState(state => state.brokenIcons.has(panelId)
+        this.setState(state => state.brokenIcons.has(iconUrl)
             ? null
-            : { brokenIcons: new Set(state.brokenIcons).add(panelId) });
+            : { brokenIcons: new Set(state.brokenIcons).add(iconUrl) });
     };
 
     /** One app tile: icon (or monogram), title, and the owning app when it differs. */
     private renderTile(entry: PanelMeta): React.ReactNode {
         const showAppName = entry.appName.length > 0 && entry.appName !== entry.title;
+        const iconUrl = typeof entry.icon === "string" && entry.icon.length > 0 ? entry.icon : undefined;
         // The icon is the primary visual; the monogram is only a fallback, so
         // text and image never share the tile.
-        const showIcon = typeof entry.icon === "string"
-            && entry.icon.length > 0
-            && !this.state.brokenIcons.has(entry.id);
+        const showIcon = iconUrl !== undefined && !this.state.brokenIcons.has(iconUrl);
 
         return (
             <button
@@ -346,14 +332,14 @@ export class AppChooserPanel extends React.Component<AppChooserPanelProps, AppCh
                 title={showAppName ? `${entry.title} · ${entry.appName}` : entry.title}
                 onClick={() => this.switchToApp(entry.id)}
             >
-                <span className={styles.Icon} style={monogramStyle(entry.id)}>
+                <span className={styles.Icon}>
                     {showIcon
                         ? <img
-                            key={entry.icon}
+                            key={iconUrl}
                             className={styles.IconImage}
-                            src={entry.icon}
+                            src={iconUrl}
                             alt=""
-                            onError={event => this.handleIconError(entry.id, event)}
+                            onError={event => this.handleIconError(iconUrl, event)}
                         />
                         : <span className={styles.Monogram} aria-hidden="true">{monogram(entry.title)}</span>}
                 </span>

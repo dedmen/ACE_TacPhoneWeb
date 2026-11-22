@@ -1,0 +1,45 @@
+/* Sample app layout: the canonical template for a new TacPhone app.
+   Colours, type and controls come from the host kit and `--tp-*` tokens;
+   this file only arranges the content. */
+
+.body {
+    flex: 1 1 auto;
+    min-height: 0;
+
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    gap: var(--tp-space-5);
+    padding: var(--tp-space-6) var(--tp-space-5);
+}
+
+.counter {
+    margin: 0 auto;
+    padding: var(--tp-space-5) var(--tp-space-7);
+
+    font-family: var(--tp-font-data);
+    font-size: 48px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    text-align: center;
+    color: var(--tp-accent-strong);
+    background: var(--tp-inset);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+}
+
+.label {
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    text-align: center;
+    color: var(--tp-text-muted);
+}
+
+.label::before {
+    content: "// ";
+    color: var(--tp-accent);
+}

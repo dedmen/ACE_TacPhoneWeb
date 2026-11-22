@@ -1,0 +1,131 @@
+/* Screen shell: status strip plus the flexlayout slot.
+ *
+ * The game draws the device bezel around the browser frame. This module must
+ * stay flush with that frame: no padding, no inset border, no outer radius and
+ * no simulated hardware. The only chrome the web layer draws is the 24 px
+ * status strip.
+ */
+
+.root {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    background: var(--tp-bg);
+}
+
+.statusBar {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    height: 24px;
+    min-height: 24px;
+    padding: 0 var(--tp-space-4);
+
+    display: flex;
+    align-items: center;
+    gap: var(--tp-space-3);
+
+    color: var(--tp-text-muted);
+    background: var(--tp-panel);
+    border-bottom: 1px solid var(--tp-line);
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    font-weight: 600;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    user-select: none;
+}
+
+.wordmark {
+    color: var(--tp-text);
+    white-space: nowrap;
+}
+
+.subtitle {
+    color: var(--tp-text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.spacer {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.link {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tp-space-2);
+    white-space: nowrap;
+}
+
+.led {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--tp-text-faint);
+    box-shadow: 0 0 0 1px var(--tp-inset);
+}
+
+.ledOnline {
+    background: var(--tp-ok);
+}
+
+.ledOffline {
+    background: var(--tp-danger);
+}
+
+.clock {
+    color: var(--tp-text);
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0;
+}
+
+.layoutSlot {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.layoutSlot > :global(.flexlayout__layout) {
+    position: absolute;
+    inset: 0;
+}
+
+/* Boot screen spinner: a quarter-arc SVG ring, same colours as the small
+ * Spinner in ui.module.css but sized up for the empty boot screen. */
+.bootSpinner {
+    width: 48px;
+    height: 48px;
+    animation: tpBootSpin 700ms linear infinite;
+}
+
+.bootSpinnerTrack {
+    stroke: var(--tp-line-strong);
+}
+
+.bootSpinnerArc {
+    stroke: var(--tp-accent);
+}
+
+@keyframes tpBootSpin {
+    from {
+        transform: rotate(-90deg);
+    }
+    to {
+        transform: rotate(270deg);
+    }
+}
+
+@media (pointer: coarse) {
+    .statusBar {
+        height: 28px;
+        min-height: 28px;
+    }
+}

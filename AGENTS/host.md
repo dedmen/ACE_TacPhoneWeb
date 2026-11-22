@@ -29,14 +29,17 @@ user-facing overview and development setup are in
 | Game → app message routing | `src/Backend/AppMessaging.ts`, `src/Backend/MessageRouter.ts` |
 | Inter-app registry and routing | `src/Backend/InterApp.ts`, `src/Panels/TargetChooserDialog.tsx` |
 | Data interests | `src/Backend/InterestRegistry.ts` |
-| Global game info (multiplayer, player id, mission/terrain, version, debug) | `src/Backend/GameInfo.ts` |
+| Global game info (multiplayer, player id + player UID, mission/terrain, version, debug) | `src/Backend/GameInfo.ts` |
 | Notifications | `src/Backend/Notifications.ts`, `src/Backend/notifyRequest.ts`, `src/Panels/NotificationHost.tsx` |
-| Audio (synthesised sounds, output device) | `src/Backend/Audio.ts` |
+| Audio (synthesised sounds, master volume, test sound, output device) | `src/Backend/Audio.ts` |
 | App options registry and Options panel | `src/Backend/AppOptions.ts`, `src/MainApps/OptionsPanel.tsx` |
-| Reusable host components | `src/Components/SelectMenu.tsx` (+ `.module.css`) |
-| Built-in `main` app | `src/MainApps/main.tsx` |
+| Host-owned options (audio volume + test sound) | `src/Backend/HostOptions.ts` |
+| Host screen options (wake lock, fullscreen) | `src/Backend/ScreenMode.ts` (installed by `App.tsx`) |
+| Reusable host components | `src/Components/ui/` (kit), `src/Components/SelectMenu.tsx` (+ `.module.css`) |\n| Dev-only UI kit gallery | `src/MainApps/UiKitPanel.tsx` (+ `.module.css`) |
+| Theme tokens, shell, status strip, boot/fatal | `src/theme/tokens.css`, `src/theme/base.css`, `src/theme/flexlayout.css`, `src/theme/shell.module.css`, `src/Backend/Theme.ts`, `src/Panels/StatusBar.tsx`, `BootScreen.tsx`, `FatalScreen.tsx` |
+| Built-in `main` app | `src/MainApps/main.tsx` (panels) + `src/MainApps/mainApi.ts` (`apiVersion`, `init`, host-log handler) |
 | Error UI | `src/Panels/AppErrorBoundary.tsx` |
-| Styles | `src/App.css`, `src/index.css`, `src/Panels/*.module.css`, `src/MainApps/*.module.css` |
+| Styles | `src/theme/*.css`, `src/Panels/*.module.css`, `src/MainApps/*.module.css` |
 
 ## Boot
 
@@ -66,10 +69,14 @@ user-facing overview and development setup are in
    packaged file, or from `/devapps/<Name>/<devfile>` in development, imported
    through `importShim`, checked against `TACPHONE_API_VERSION`, and asked for
    `GetTacPhoneApps()`.
-5. `GetGameInfo` is called once through `main` and caches multiplayer, player id,
-   mission name, `worldName`, game version and the debug flag. Debug is true only
+5. `GetGameInfo` is called once through `main` and caches multiplayer, player id
+   (`playerId`, the session-local DirectPlay id), player UID (`playerUid`, the
+   stable account id that roles and ownership key on), mission name,
+   `worldName`, game version and the debug flag. Debug is true only
    for an `__A3_DEBUG__` build with the server/mission `allowDebug` CBA setting
-   enabled.
+   enabled. A failed request is retried once, then `gameInfo.refresh()`
+   re-requests the snapshot (apps call it on reconnect) so a failed first load
+   does not leave an empty identity for the page's life.
 
 ## Localization (`Backend/Localization.ts`, `Backend/Stringtable.ts`)
 
@@ -86,6 +93,10 @@ excluded text are in [`localization.md`](localization.md).
   `Localization.Info` only selects its language block.
 - `main.tsx` awaits `loadDefaults()` before the first render. `App.tsx` awaits
   `whenReady()` after the transport is ready and re-renders on `onDidChange()`.
+- A failed first `Localization.Info` does not pin the browser language for the
+  page's life: `whenReady()` shares one in-flight load, and the
+  `OnConnectionChange` handler replays it on the next connection while the game
+  table is still missing.
 - `AppDirectory.loadApps()` calls `loadStringtables()` for the distinct
   `stringtable` paths reported by app metadata before any app `init()`; while the
   XML loader is disabled this is a no-op.
@@ -182,7 +193,10 @@ Declaration and authoring rules are in
   coalesce layout changes into at most one save per 5 seconds; option changes
   use a 300 ms window. The saved JSON is one envelope:
   `{ ...model.toJson(), options: { <app>: { <key>: value } } }`. Old layouts
-  without `options` still load.
+  without `options` still load. A write that would reach the game is blocked
+  until the stored layout has been read at least once: if `GetLayout` fails at
+  startup, the first save re-reads it (applying the stored layout when that
+  succeeds) instead of writing the default model over the user's saved one.
 - `largest()` ranks only the main layout, not floating popups, because areas of
   different layouts are not comparable.
 
@@ -225,8 +239,9 @@ transport. The hub is the single place that knows about remote clients:
   `GetAuthIdentity`/`SetAuthIdentity`, and sends the file manifest with
   `{t:"files", files}`. It handles `auth-ok`, `peer-joined`, `peer-left`,
   `code`, `code-used`, `share`, `share-revoked`, `error`, `ping`, `pong` and
-  `send-result`. Reconnect uses 1–30 s backoff and clears peers; `Stop` cancels
-  the timer.
+  `send-result`. Reconnect uses 1–30 s backoff and clears peers; `Stop`
+  cancels the timer and ends the relay session only — LAN debug clients keep
+  their hub interests and SQF identity.
 - **Request rewrite.** A remote request is forwarded with a fresh A3API key and
   recorded in `pendingRemoteRequests` (`transport`, `clientId`, `originalKey`).
   SQF receives a normal request without `__client`/`__requestKey`/`__silent`;
@@ -244,8 +259,10 @@ transport. The hub is the single place that knows about remote clients:
   (not `Interest.Clear`, which would clear every interest of that client). It
   also mirrors every remote `Interest.Set` to SQF under the peer's own id
   (`__sourceClient`), because the apps check per-client interest there (e.g.
-  radio transmit requires it); `Client.Disconnected` clears those in SQF. Peer/
-  client removal clears the client from all sets. The hub stays app-agnostic
+  radio transmit requires it); `Client.Disconnected` clears those in SQF — sent
+  on relay peer loss and on a LAN `WEBHOST_DISCONNECT`, but never by `Stop`
+  (LAN debug clients keep running). Peer/client removal clears the client from
+  all sets. The hub stays app-agnostic
   and forwards remote requests without per-app policy, so any interest rule
   must live in SQF.
 - **Fan-out.** Every `OnMessageFromGame` is displayed locally and broadcast to
@@ -259,7 +276,10 @@ transport. The hub is the single place that knows about remote clients:
 - **Panel commands.** `RemoteAccess.Start`/`Stop`/`CopyToClipboard` go to SQF;
   `Status`/`NewCode`/`ShareCreate`/`ShareRevoke`/`Kick` are answered by the hub;
   `GetAuthIdentity`/`SetAuthIdentity`/`Forward` are hub-internal SQF calls.
-  `Debug.RemoteAccess` is handled here in JS, gated by `gameInfo.debug`.
+  `Debug.RemoteAccess` is handled here in JS, gated by `gameInfo.debug`: the
+  local page and LAN debug clients may use it in debug builds (the stored
+  live tests drive the relay through it); it is `forbidden` in release,
+  where the flag is always false.
 
 `LoadGameFileText`, `LoadGameFileTexture`, and `LoadGameTerrain` use the game
 filesystem through the transport. The in-game Map's own terrain uses
@@ -316,13 +336,16 @@ the whole `<defs>` for every layer, which dominated the split cost on large maps
 The Map app is the only consumer: `Map.startTerrainLoad()` builds the view and
 `TerrainLayerPipeline` from the first callback (which carries the terrain size)
 and pushes each following layer into the pipeline. See
-[`map.md`](map.md#terrain-tile-loading).
+[`map-terrain.md`](map-terrain.md#tile-loading-pipeline).
 
 App bundles loaded through `LoadGameFileText` are not plain JavaScript:
 `Backend/AppDirectory.ts` unpacks the `TACPHONE-BUNDLE:<version>:<codec>:<base64>`
 line (gzip, base64) before creating the blob URL, and fails with a rebuild
 message for anything without a supported header. See
-[`apps.md`](apps.md#packaging-rules).
+[`apps.md`](apps.md#packaging-rules). The app's blob URL is revoked once the
+module has imported, in release builds only: a debug build keeps it alive so
+the in-game console and stack traces can still read the source (the inline
+source map maps it back to the original files).
 
 The engine moves `ExecJS` sources through base64 and decodes them with `atob`,
 so non-ASCII text in in-game replies and pushes arrives as a UTF-8 byte string
@@ -348,6 +371,20 @@ proper UTF-8 and does not decode anything.
   `panelId`; the default placement is `float`.
 - `TargetChooserDialog` installs the `policy: 'ask'` handler once from `App.tsx`.
 - Everything is page-local and unauthenticated; the game cannot reach these APIs.
+- The registry also owns the page-wide cross-app event bus: `publish(event,
+  payload?)` delivers the event synchronously to every current subscriber of
+  that name (including the publisher's own panel), and `subscribe(event,
+  handler)` returns an unsubscribe function (idempotent). A publish to a name
+  with no subscribers is a cheap no-op, and a handler that throws is contained
+  so the remaining subscribers still run. Subscriptions are tracked per panel:
+  a subscription is owned by the panel that is focused when it is made, and
+  when that panel unmounts its subscriptions are dropped together with its
+  registrations by the same panel listener. With no focused panel a
+  subscription is page-scoped and lives until unsubscribed; apps still return
+  the unsubscribe function from their effect cleanup, so the automatic drop is
+  a safety net for leaked handlers. The Map app publishes `markers.changed`
+  (empty payload, a ping) when its marker state settles — see
+  [`map.md`](map.md#map-service-inter-app).
 
 `resolve`/`resolveAsync` target fields:
 
@@ -385,15 +422,21 @@ Panel routing (`window.TacPhone.panels`):
 `active:false`. On transport reconnect the registry clears its announced set and
 re-announces every held interest. A `pagehide` handler sends one best-effort
 `Interest.Clear` for the in-game browser. Remote interests are intercepted by
-`RelayManager` before they reach SQF, so SQF only sees the aggregated `"local"`
-state. Invalid names are rejected with a warning; nothing throws.
+`RelayManager`: the aggregation reaches SQF as `"local"`, and each remote
+`Interest.Set` is additionally mirrored to SQF under the peer's own id
+(`__sourceClient`) so per-client app checks (e.g. radio transmit) see it; a
+peer's `Client.Disconnected` clears those. Invalid names are rejected with a
+warning; nothing throws.
 
 ## Notifications (`Backend/Notifications.ts`)
 
 `show(options)` returns an id; `dismiss(id)` animates the banner out. Default
 duration is 15 s, `0` means permanent, and at most 5 banners are kept (oldest
-dropped silently). `action` is a page-local function, not a game message. Apps can
-open/focus panels or call other services from it.
+dropped silently). A missing or NaN `duration` falls back to the default, and a
+large finite one is capped at the largest `setTimeout` delay (2^31−1 ms) so the
+browser cannot clamp it to an instant dismissal. `action` is a page-local
+function, not a game message. Apps can open/focus panels or call other services
+from it.
 
 Options: `title` (required), `body`, `app` (resolves a default icon), `icon`
 (overrides it), `duration`, `data` (payload for `action`), `sound`
@@ -429,6 +472,14 @@ remain visible.
 `window.TacPhone.audio` is the app-facing surface (`AudioApi`):
 
 - `play(sound)` plays one built-in preset (`message`, `alert`, `success`).
+- `setMasterVolume(volume)` (0..100) sets the master `GainNode` every tone
+  routes through; the host `audioVolume` option drives it (see
+  `Backend/HostOptions.ts`).
+- `playTestSound(volume?)` plays a short 440 Hz beep (~150 ms, gain-scaled,
+  fade in/out) through the master gain; an explicit `volume` also becomes the
+  master volume. It is the user-gesture path of the Options panel, so it is not
+  subject to the `hasUserGesture` gate or the preset cooldown; without Web
+  Audio it is a no-op.
 - `enumerateDevices()` filters `navigator.mediaDevices.enumerateDevices()` down to
   `audiooutput` and returns `[]` when unsupported.
 - `setSinkId(deviceId)` uses `AudioContext.setSinkId()` and rejects with a clear
@@ -442,7 +493,10 @@ remain visible.
   whether `speechSynthesis` exists.
 
 Sounds are synthesised with oscillators and gain envelopes: there are no audio
-assets and no `new Audio()` elements. The single `AudioContext` is created
+assets and no `new Audio()` elements. Every tone connects to a master `GainNode`
+created with the context (the host `audioVolume` option sets it), and the graph
+ends at the analyser tap in debug builds, else the destination. The single
+`AudioContext` is created
 lazily on the first user gesture (`pointerdown`/`keydown`/`touchstart`/
 `mousedown`, installed at module load with capture + passive), and the gesture
 listeners stay installed for the page lifetime. `visibilitychange` and `focus`
@@ -500,6 +554,22 @@ window.TacPhone.options.register({
 });
 ```
 
+- The host registers its own options the same way, under the app name
+  `ACE_TacPhone_Host` (`Backend/HostOptions.ts`, called from the built-in main
+  app's `init()`): `audioVolume` (number, 0..100, default 100, shown as a
+  slider) and `audioTestSound` (`action`, a button that plays
+  `audio.playTestSound()` with the current volume). An `action` option has no
+  value: the row renders its `label` as a button that runs its `onClick`.
+- The host's screen options register the same way but under the built-in
+  `main` app (`Backend/ScreenMode.ts`, installed from `App.tsx`), because
+  `register()` replaces the whole schema of one app, so each host-owned group
+  needs its own app name: `keepScreenAwake` (boolean, default true) holds a
+  Web Wake Lock while the document is visible and re-acquires it on return,
+  and `fullscreen` (boolean, default false) requests/exits
+  `document.documentElement` fullscreen. Both target the external-browser
+  path and are feature-detected no-ops in the in-game browser; saved values
+  are applied on page load and on every option change.
+
 - `register()` replaces an existing schema for the same app, so an app reload
   is idempotent; stored values are kept.
 - Values are overrides only. `get()` falls back to the definition default;
@@ -513,31 +583,66 @@ window.TacPhone.options.register({
 - Changes are live: subscribe with `options.onDidChange()` and re-read; panels
   that are not mounted pick up the current values when they mount.
 
-## Reusable host components (`src/Components/`)
+## Theme and reusable host components
 
-`window.TacPhone.components` exposes host UI components so apps do not import
-host code or reimplement them:
+`ACE_TacPhone_Main/src/theme/tokens.css` is the single palette: every surface
+consumes `--tp-*` and no app declares its own. Variants are written to
+`<html data-tp-theme="field|night|day">` by `Backend/Theme.ts`; apps read the
+active variant through `window.TacPhone.theme` and subscribe with
+`onDidChange()`. `palette()` is the frozen active palette, `paletteOf(variant)`
+the frozen palette of one variant (used by fixed-mode canvas renderers such as
+the Vehicle HUD). `scripts/check-styles.mjs` enforces the rules; see
+[`style.md`](style.md).
 
-- `SelectMenu` — a listbox-style select. The opened menu is portaled to
-  `document.body` and positioned with `position: fixed` from the trigger rect
-  (z-index 4000, above the Map's marker dialog at 2000), so opening it never
-  changes the layout of the panel or dialog that owns the trigger and never adds
-  a scrollbar there. It supports a per-option icon/swatch, disabled options,
-  `renderOption`/`renderValue`, an optional filter field, stable `testId` hooks
-  (`<testId>`, `<testId>-menu`, `select-menu-search`,
-  `select-menu-option-<value>`), and `data-dropdown-menu` on the menu (the Map's
-  lazy marker-icon `IntersectionObserver` uses it as root). Theme it through the
-  class-name props and the `--select-*` / `--select-menu-*` CSS variables; do not
-  reach into its CSS module. Escape/arrows/Enter are handled in the capture
-  phase so an enclosing dialog does not also react to them.
+`window.TacPhone.components` exposes the host UI kit so apps do not import host
+code or reimplement controls. The implementation lives in
+`src/Components/ui/` (`controls.tsx`, `surfaces.tsx`, `overlays.tsx`) plus
+`ThemeRoot`, `Icon` and `AppIcon`; the app-facing prop types live in
+`packages/tacphone-api/src/index.ts`.
+
+- `ThemeRoot` — base class and optional variant for portals and deliberate
+  subtrees. Do not wrap a normal panel in a layout-bearing div.
+- `Icon` / `AppIcon` — named SVG paths and app icon plates with a monogram
+  fallback. `Icon` takes a `name` from the shared set (`icons.ts`, cross-app
+  icons only) or a `path` with app-owned geometry, which keeps one-app icons
+  out of the host.
+- `Button`, `IconButton` — square primary/secondary/ghost/danger controls.
+- `TextInput`, `TextArea`, `NumberInput`, `Field`, `Checkbox`, `RadioGroup`,
+  `Switch`, `Slider`, `SegmentedControl` — form controls.
+- `Panel`, `PanelHeader`, `Toolbar`, `Section`, `Card`, `ListRow` — layout.
+- `Badge`, `StatusDot`, `StatusBadge`, `Notice`, `EmptyState`, `ProgressBar`,
+  `Spinner`, `KeyValue` — status and readouts. `StatusBadge` is the single
+  state mapping; the localized state word is always visible.
+- `Dialog`, `Sheet`, `Menu` — overlays with their own `ThemeRoot`.
+
+`SelectMenu` stays separate for historical reasons: a listbox-style select whose
+opened menu is portaled to `document.body` and positioned with `position: fixed`
+from the trigger rect (z-index 4000, above the Map's marker dialog at 2000), so
+opening it never changes the layout of the panel or dialog that owns the trigger
+and never adds a scrollbar there. It supports a per-option icon/swatch, disabled
+options, `renderOption`/`renderValue`, an optional filter field, stable `testId`
+hooks (`<testId>`, `<testId>-menu`, `select-menu-search`,
+`select-menu-option-<value>`), and `data-dropdown-menu` on the menu (the Map's
+lazy marker-icon `IntersectionObserver` uses it as root). Prefer the kit where
+possible; when a surface needs `SelectMenu`, rely on the component defaults
+rather than reaching into its CSS module. Escape/arrows/Enter are handled in the
+capture phase so an enclosing dialog does not also react to them.
 
 The Options panel uses `SelectMenu` for its `select` widgets. The Map's marker
 dialog uses it for marker type (searchable) and channel.
 
+In development, `ACE_TacPhone_UiKit` (registered by `devApps()` only when
+`import.meta.env.DEV`) renders every primitive, state, tone, icon and token
+swatch as living documentation with `data-testid="ui-kit-*"` hooks. Release
+builds do not register it. `test:host-ui` drives it through the `ui-kit`
+scenario: every primitive and state, computed tokens and palette, variant
+scoping, tone styling, focus rings, 40 px hit boxes, icons and portaled
+overlays. A page without the dev panel reports a SKIP.
+
 ## Changing the public API
 
 1. Add or change the types in `packages/tacphone-api/src/index.ts` (and
-   `src/globals.ts` for `window` members).
+   `packages/tacphone-api/src/globals.ts` for `window` members).
 2. Implement/extend the owning service module and expose it from
    `src/Backend/Host.ts`; only add it to `TacPhoneHost` if apps should see it.
 3. Re-export host-internal types through `src/Backend/Types.ts` and

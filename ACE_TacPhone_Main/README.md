@@ -29,6 +29,10 @@ Arma's in-game browser.
   The game connects with Arma's native `webRequest` WebSocket; the in-game page
   is the hub for relay and LAN clients. See
   [`AGENTS/remote.md`](../AGENTS/remote.md).
+- **One field-terminal design system**: the host publishes `--tp-*` tokens,
+  three display variants (field/night/day) and a React component kit on
+  `window.TacPhone.components`/`theme`; every bundled app consumes it. See
+  [`AGENTS/style.md`](../AGENTS/style.md).
 
 ## Requirements
 

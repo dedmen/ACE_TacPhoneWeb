@@ -593,14 +593,14 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
     OnConnectionChange(listener: (connected: boolean) => void): () => void {
         this.connectionListeners.add(listener);
 
-        // Catch-up for a subscriber that arrives after the socket already opened;
-        // onopen covers everyone who subscribed before that.
-        if (this.isReady) {
-            try {
-                listener(true);
-            } catch (error) {
-                console.error("TacPhone connection listener failed:", error);
-            }
+        // Catch-up with the current state, connected or not: a subscriber that
+        // arrives after the socket opened (or died) must not keep its default
+        // "connected" until the next event. onopen/onclose cover everyone who
+        // subscribed before them.
+        try {
+            listener(this.isReady);
+        } catch (error) {
+            console.error("TacPhone connection listener failed:", error);
         }
 
         return () => {

@@ -81,17 +81,17 @@ const styles = {
         overflow: "auto",
         padding: 12,
         boxSizing: "border-box",
-        backgroundColor: "#161b22",
-        color: "#e6edf3",
-        fontFamily: "system-ui, sans-serif",
+        backgroundColor: "var(--tp-bg)",
+        color: "var(--tp-text)",
+        fontFamily: "var(--tp-font-ui)",
         fontSize: 13,
     } as React.CSSProperties,
     section: {
         marginBottom: 16,
         padding: 12,
-        border: "1px solid #2d333b",
-        borderRadius: 8,
-        backgroundColor: "#0d1117",
+        border: "1px solid var(--tp-line)",
+        borderRadius: 2,
+        backgroundColor: "var(--tp-panel)",
     } as React.CSSProperties,
     header: {
         display: "flex",
@@ -101,9 +101,9 @@ const styles = {
         marginBottom: 10,
     } as React.CSSProperties,
     title: { margin: 0, fontSize: 15 } as React.CSSProperties,
-    badge: { padding: "2px 8px", borderRadius: 999, fontSize: 11 } as React.CSSProperties,
+    badge: { padding: "2px 8px", borderRadius: 2, fontSize: 11 } as React.CSSProperties,
     code: {
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+        fontFamily: "var(--tp-font-data)",
         fontSize: 26,
         letterSpacing: 2,
         padding: "10px 0",
@@ -112,57 +112,57 @@ const styles = {
         width: "100%",
         padding: "8px 10px",
         marginBottom: 8,
-        border: "1px solid #30363d",
-        borderRadius: 6,
-        backgroundColor: "#010409",
-        color: "#c9d1d9",
-        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+        border: "1px solid var(--tp-line)",
+        borderRadius: 2,
+        backgroundColor: "var(--tp-inset)",
+        color: "var(--tp-text-muted)",
+        fontFamily: "var(--tp-font-data)",
         fontSize: 11,
         boxSizing: "border-box",
     } as React.CSSProperties,
     row: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" } as React.CSSProperties,
     button: {
         padding: "7px 12px",
-        border: "1px solid #30363d",
-        borderRadius: 6,
-        backgroundColor: "#21262d",
-        color: "#e6edf3",
+        border: "1px solid var(--tp-line)",
+        borderRadius: 2,
+        backgroundColor: "var(--tp-surface)",
+        color: "var(--tp-text)",
         cursor: "pointer",
         fontSize: 12,
     } as React.CSSProperties,
     primary: {
         padding: "7px 12px",
-        border: "1px solid #1f6feb",
-        borderRadius: 6,
-        backgroundColor: "#1f6feb",
-        color: "#ffffff",
+        border: "1px solid var(--tp-accent-strong)",
+        borderRadius: 2,
+        backgroundColor: "var(--tp-accent)",
+        color: "var(--tp-on-accent)",
         cursor: "pointer",
         fontSize: 12,
     } as React.CSSProperties,
     select: {
         padding: "7px 8px",
-        border: "1px solid #30363d",
-        borderRadius: 6,
-        backgroundColor: "#0d1117",
-        color: "#e6edf3",
+        border: "1px solid var(--tp-line)",
+        borderRadius: 2,
+        backgroundColor: "var(--tp-panel)",
+        color: "var(--tp-text)",
         fontSize: 12,
     } as React.CSSProperties,
-    copied: { borderColor: "#2ea043", color: "#3fb950" } as React.CSSProperties,
-    hint: { margin: "8px 0 0", color: "#8b949e", lineHeight: 1.45 } as React.CSSProperties,
-    warning: { margin: "8px 0 0", color: "#d29922", lineHeight: 1.45 } as React.CSSProperties,
-    error: { margin: "8px 0 0", color: "#f85149", lineHeight: 1.45 } as React.CSSProperties,
+    copied: { borderColor: "var(--tp-ok)", color: "var(--tp-ok)" } as React.CSSProperties,
+    hint: { margin: "8px 0 0", color: "var(--tp-text-muted)", lineHeight: 1.45 } as React.CSSProperties,
+    warning: { margin: "8px 0 0", color: "var(--tp-warn)", lineHeight: 1.45 } as React.CSSProperties,
+    error: { margin: "8px 0 0", color: "var(--tp-danger-text)", lineHeight: 1.45 } as React.CSSProperties,
     peer: {
         display: "flex",
         justifyContent: "space-between",
         alignItems: "center",
         gap: 8,
         padding: "6px 0",
-        borderBottom: "1px solid #21262d",
+        borderBottom: "1px solid var(--tp-line)",
     } as React.CSSProperties,
     qr: {
         backgroundColor: "#fff",
         padding: 8,
-        borderRadius: 6,
+        borderRadius: 2,
         width: 240,
         maxWidth: "100%",
         aspectRatio: "1 / 1",
@@ -172,16 +172,16 @@ const styles = {
     progressTrack: {
         height: 8,
         marginTop: 8,
-        backgroundColor: "#21262d",
-        borderRadius: 4,
+        backgroundColor: "var(--tp-surface)",
+        borderRadius: 2,
         overflow: "hidden",
     } as React.CSSProperties,
     progressFill: {
         height: "100%",
-        borderRadius: 4,
+        borderRadius: 2,
         transition: "width 1s linear, background-color 0.3s",
     } as React.CSSProperties,
-    countdown: { margin: "4px 0 0", color: "#8b949e", fontSize: 11 } as React.CSSProperties,
+    countdown: { margin: "4px 0 0", color: "var(--tp-text-muted)", fontSize: 11 } as React.CSSProperties,
 };
 
 function QrCode({ text }: { text: string }): React.ReactElement | null {
@@ -346,7 +346,7 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
             : state === "error"
                 ? t('str_mis_state_error')
                 : t('STR_ACE_Tacphone_RemoteAccess_State_Idle');
-    const stateColor = state === "online" ? "#238636" : state === "connecting" ? "#9e6a03" : state === "error" ? "#b62324" : "#30363d";
+    const stateColor = state === "online" ? "var(--tp-ok)" : state === "connecting" ? "var(--tp-warn)" : state === "error" ? "var(--tp-danger)" : "var(--tp-line-strong)";
 
     const code = status?.code ?? "";
     const codeUrl = code && status?.webBase ? `${status.webBase}/#p=${code}` : "";
@@ -405,7 +405,7 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                                 style={{
                                     ...styles.progressFill,
                                     width: `${codePercent}%`,
-                                    backgroundColor: codeDanger ? "#f85149" : "#2ea043",
+                                    backgroundColor: codeDanger ? "var(--tp-danger)" : "var(--tp-ok)",
                                 }}
                             />
                         </div>
@@ -511,7 +511,7 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                         <div key={peer.id} style={styles.peer}>
                             <div>
                                 <div>{peer.label || t('STR_ACE_Tacphone_RemoteAccess_UnknownDevice')} {peer.via === "share" ? t('STR_ACE_Tacphone_RemoteAccess_ViaShare') : ""}</div>
-                                <div style={{ color: "#8b949e", fontSize: 11 }}>
+                                <div style={{ color: "var(--tp-text-muted)", fontSize: 11 }}>
                                     {t('STR_ACE_Tacphone_RemoteAccess_FirstConnected', formatTime(peer.firstSeenAt || peer.connectedAt))}
                                 </div>
                             </div>

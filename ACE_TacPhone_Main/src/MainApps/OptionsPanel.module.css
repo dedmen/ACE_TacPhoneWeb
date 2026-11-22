@@ -1,7 +1,6 @@
 /* Options panel: app list on the left, options on the right.
-   Tuned for the small in-game phone viewport first; desktop only widens the
-   sidebar and spacing. The panel scrolls internally (the host document never
-   scrolls). */
+   Flat terminal surfaces, amber selection, 1 px rules, square controls.
+   The panel scrolls internally; the host document never scrolls. */
 
 .Panel {
     box-sizing: border-box;
@@ -13,20 +12,19 @@
     overflow-y: hidden;
     container-type: inline-size;
 
-    color: #f2f2f5;
-    background:
-        radial-gradient(120% 70% at 10% 0%, #333950 0%, rgba(51, 57, 80, 0) 60%),
-        linear-gradient(165deg, #1c1e2b 0%, #161722 55%, #111219 100%);
-    font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+    color: var(--tp-text);
+    background: var(--tp-bg);
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size);
 }
 
 /* --- Sidebar ------------------------------------------------------------ */
 
 .Sidebar {
-    flex: 0 0 128px;
+    flex: 0 0 136px;
     min-width: 0;
     box-sizing: border-box;
-    padding: 10px 6px;
+    padding: var(--tp-space-3) var(--tp-space-2);
 
     position: sticky;
     left: 0;
@@ -34,72 +32,77 @@
 
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 1px;
     overflow-y: auto;
 
-    background-color: rgba(10, 11, 17, 0.35);
-    border-right: 1px solid rgba(255, 255, 255, 0.07);
+    background-color: var(--tp-panel);
+    border-right: 1px solid var(--tp-line);
 
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+    scrollbar-color: var(--tp-line-strong) transparent;
 }
 
 .SidebarTitle {
-    padding: 4px 8px 8px;
+    padding: var(--tp-space-2) var(--tp-space-3) var(--tp-space-3);
 
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 1px;
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
     text-transform: uppercase;
-    color: #8d93a6;
+    color: var(--tp-text-muted);
 }
 
 .SidebarEmpty {
-    padding: 8px;
-
-    font-size: 11px;
-    line-height: 1.35;
-    color: #8d93a6;
+    padding: var(--tp-space-3);
+    font-size: var(--tp-font-size-sm);
+    line-height: 1.4;
+    color: var(--tp-text-faint);
 }
 
 .AppButton {
     width: 100%;
     min-width: 0;
-    padding: 7px 7px;
+    min-height: var(--tp-touch);
+    padding: var(--tp-space-2) var(--tp-space-3);
 
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--tp-space-3);
 
     font: inherit;
-    font-size: 12px;
-    color: #d7d9e3;
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-muted);
     text-align: left;
     background: none;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: 0;
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
 
 .AppButton:hover {
-    background-color: rgba(255, 255, 255, 0.07);
+    color: var(--tp-text);
+    background-color: var(--tp-surface);
 }
 
 .AppButtonSelected,
 .AppButtonSelected:hover {
-    color: #fff;
-    background-color: rgba(122, 167, 255, 0.2);
-    border-color: rgba(122, 167, 255, 0.42);
+    color: var(--tp-text);
+    background-color: var(--tp-accent-soft);
+    border-color: transparent;
+    box-shadow: inset 2px 0 0 var(--tp-accent);
 }
 
 .AppIcon {
     flex: 0 0 auto;
     width: 22px;
     height: 22px;
-    border-radius: 6px;
-    object-fit: cover;
+    object-fit: contain;
+    padding: 2px;
     overflow: hidden;
+    background: var(--tp-icon-plate);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
 }
 
 .Monogram {
@@ -107,11 +110,11 @@
     align-items: center;
     justify-content: center;
 
-    font-size: 12px;
-    font-weight: 600;
-    color: #fff;
-    background: linear-gradient(150deg, #4a5378, #2b3049);
-    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    color: var(--tp-icon-ink);
+    background: var(--tp-icon-plate);
+    border: 1px solid var(--tp-line-strong);
 }
 
 .AppLabel {
@@ -127,108 +130,117 @@
     flex: 1 1 auto;
     min-width: 200px;
     box-sizing: border-box;
-    padding: 14px 16px 28px;
+    padding: var(--tp-space-5) var(--tp-space-5) var(--tp-space-7);
     overflow-y: auto;
 
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    scrollbar-color: var(--tp-line-strong) transparent;
 }
 
 .Header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 14px;
+    gap: var(--tp-space-4);
+    margin-bottom: var(--tp-space-5);
+    padding-bottom: var(--tp-space-3);
+    border-bottom: 1px solid var(--tp-line);
 }
 
 .Title {
     margin: 0;
 
-    font-size: 17px;
-    font-weight: 600;
-    color: #f2f2f5;
+    font-size: var(--tp-font-size-title);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--tp-text);
     overflow-wrap: anywhere;
 }
 
 .ResetButton,
-.PresetButton {
+.PresetButton,
+.ActionButton {
     flex: 0 0 auto;
-    padding: 5px 10px;
+    min-height: 28px;
+    padding: 0 var(--tp-space-4);
 
-    font: inherit;
-    font-size: 12px;
-    color: #e9e9ef;
-    background-color: rgba(255, 255, 255, 0.08);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 8px;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text);
+    background: var(--tp-surface);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
     cursor: pointer;
 }
 
 .ResetButton:hover,
-.PresetButton:hover {
-    background-color: rgba(255, 255, 255, 0.15);
-    border-color: rgba(255, 255, 255, 0.26);
+.PresetButton:hover,
+.ActionButton:hover {
+    background: var(--tp-raised);
+    border-color: var(--tp-line-strong);
 }
 
 .ResetButton:focus-visible,
 .PresetButton:focus-visible,
+.ActionButton:focus-visible,
 .AppButton:focus-visible,
 .NumberInput:focus-visible,
 .TextInput:focus-visible,
 .Range:focus-visible,
 .Checkbox:focus-visible {
-    outline: 2px solid #7aa7ff;
-    outline-offset: 1px;
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 2px;
 }
 
-/* --- Presets ------------------------------------------------------------ */
-
 .Presets {
-    margin-bottom: 16px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    margin-bottom: var(--tp-space-5);
 }
 
 .SectionLabel {
-    margin-bottom: 8px;
+    margin: 0 0 var(--tp-space-3);
 
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.9px;
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
     text-transform: uppercase;
-    color: #8d93a6;
+    color: var(--tp-text-muted);
+}
+
+.SectionLabel::before {
+    content: "// ";
+    color: var(--tp-accent);
 }
 
 .PresetRow {
     display: flex;
     flex-wrap: wrap;
-    gap: 7px;
+    gap: var(--tp-space-2);
 }
 
 .PresetButtonActive,
 .PresetButtonActive:hover {
-    color: #fff;
-    background-color: rgba(122, 167, 255, 0.26);
-    border-color: rgba(122, 167, 255, 0.55);
+    color: var(--tp-on-accent);
+    background: var(--tp-accent);
+    border-color: var(--tp-accent-strong);
 }
-
-/* --- Option rows -------------------------------------------------------- */
 
 .OptionsList {
     display: flex;
     flex-direction: column;
+    border-top: 1px solid var(--tp-line);
 }
 
 .OptionRow {
-    padding: 11px 0;
-
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 14px;
-
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    gap: var(--tp-space-4);
+    padding: var(--tp-space-3) 0;
+    border-bottom: 1px solid var(--tp-line);
 }
 
 .OptionRow:last-child {
@@ -236,184 +248,125 @@
 }
 
 .OptionText {
+    flex: 1 1 auto;
     min-width: 0;
 }
 
 .OptionLabel {
-    display: block;
-    font-size: 13px;
-    font-weight: 500;
-    color: #e9e9ef;
-    overflow-wrap: anywhere;
+    font-size: var(--tp-font-size);
+    color: var(--tp-text);
 }
 
 .OptionDescription {
-    margin-top: 2px;
-
-    font-size: 11px;
-    line-height: 1.35;
-    color: #8d93a6;
-    overflow-wrap: anywhere;
+    margin-top: var(--tp-space-1);
+    font-size: var(--tp-font-size-sm);
+    line-height: 1.4;
+    color: var(--tp-text-muted);
 }
 
 .OptionControl {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    gap: var(--tp-space-3);
 }
 
-/* --- Widgets ------------------------------------------------------------ */
-
 .Checkbox {
-    width: 18px;
-    height: 18px;
-    margin: 0;
-    accent-color: #7aa7ff;
-    cursor: pointer;
+    width: 16px;
+    height: 16px;
+    accent-color: var(--tp-accent);
 }
 
 .SelectControl {
-    width: 170px;
-    max-width: 170px;
+    min-height: var(--tp-control);
+    padding: 0 var(--tp-space-3);
+
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text);
+    background: var(--tp-inset);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
 }
 
 .NumberRow {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--tp-space-3);
 }
 
 .Range {
-    width: 104px;
-    accent-color: #7aa7ff;
-    cursor: pointer;
+    width: 120px;
+    accent-color: var(--tp-accent);
 }
 
 .NumberValue {
     min-width: 44px;
-    font-size: 12px;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-sm);
     font-variant-numeric: tabular-nums;
-    color: #c7cad6;
+    color: var(--tp-text);
     text-align: right;
-    white-space: nowrap;
 }
 
 .NumberInput,
 .TextInput {
-    height: 30px;
-    padding: 0 8px;
     box-sizing: border-box;
+    min-height: var(--tp-control);
+    padding: 0 var(--tp-space-3);
 
-    font: inherit;
-    font-size: 12px;
-    color: #f2f2f5;
-    background-color: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 7px;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text);
+    background: var(--tp-inset);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
     outline: none;
 }
 
 .NumberInput {
-    width: 74px;
+    width: 72px;
+    font-family: var(--tp-font-data);
+    font-variant-numeric: tabular-nums;
 }
 
 .TextInput {
-    width: 170px;
+    width: 180px;
 }
 
 .NumberInput:focus,
 .TextInput:focus {
-    background-color: rgba(255, 255, 255, 0.11);
-    border-color: #7aa7ff;
-    box-shadow: 0 0 0 3px rgba(122, 167, 255, 0.15);
+    border-color: var(--tp-focus);
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 1px;
 }
 
-/* --- Empty state -------------------------------------------------------- */
-
 .Empty {
-    padding: 40px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--tp-space-2);
+    padding: var(--tp-space-7) var(--tp-space-4);
     text-align: center;
 }
 
 .EmptyTitle {
-    font-size: 15px;
-    font-weight: 600;
-    color: #dedfe8;
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text);
 }
 
 .EmptyHint {
-    margin-top: 6px;
-    font-size: 12px;
-    line-height: 1.4;
-    color: #8d93a6;
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-faint);
 }
 
-/* --- Larger screens ----------------------------------------------------- */
-
-@media (min-width: 480px) {
-    .Sidebar {
-        flex-basis: 156px;
-        padding: 12px 8px;
-    }
-
-    .Content {
-        padding: 18px 22px 32px;
-    }
-
+@media (pointer: coarse) {
+    .ResetButton,
+    .PresetButton,
+    .ActionButton,
     .SelectControl {
-        width: 210px;
-        max-width: 210px;
-    }
-
-    .TextInput {
-        width: 220px;
-    }
-
-    .Range {
-        width: 140px;
-    }
-}
-
-/* --- Compact panel -------------------------------------------------------
-   Container queries follow the panel width, not the viewport. A narrow split
-   collapses the sidebar to an icon rail and stacks each option vertically so
-   labels cannot be squeezed to one character per line. */
-
-@container (max-width: 520px) {
-    .Sidebar {
-        flex-basis: 48px;
-        padding: 10px 4px;
-    }
-
-    .SidebarTitle,
-    .AppLabel {
-        display: none;
-    }
-
-    .AppButton {
-        justify-content: center;
-        gap: 0;
-        padding: 7px 4px;
-    }
-
-    .Content {
-        padding: 12px 12px 24px;
-    }
-
-    .OptionRow {
-        flex-direction: column;
-        align-items: stretch;
-        gap: 7px;
-    }
-
-    .OptionControl {
-        justify-content: flex-start;
-    }
-
-    .SelectControl,
-    .TextInput {
-        width: 100%;
-        max-width: none;
+        min-height: var(--tp-touch);
     }
 }

@@ -7,6 +7,7 @@ import {
     type SampleAppApi,
 } from './api';
 import { t } from './i18n';
+import styles from './SampleApp.module.css';
 
 /** Message text used by both the phone notification and the game-side hint. */
 function incrementText(count: number): string {
@@ -17,6 +18,9 @@ export function SampleApp(props: AppProps): React.JSX.Element {
     // The host is one global object; props.panel is the live handle of the tab
     // this content is rendered in.
     const host = window.TacPhone;
+    // Apps never import host code: the shared component kit is published on the
+    // global host object. This is the canonical template for a new app.
+    const { ThemeRoot, Panel, PanelHeader, Button, KeyValue } = host.components;
     const { panel } = props;
 
     const [count, setCount] = React.useState(0);
@@ -40,6 +44,15 @@ export function SampleApp(props: AppProps): React.JSX.Element {
         });
     }, [panel]);
 
+    // Game -> panel pushes (the other direction of the request/response above)
+    // are demand-driven through data interests: hold one for the lifetime of
+    // the panel and the game only assembles and sends data while at least one
+    // page holds it. acquire() returns the release function, which the effect
+    // cleanup calls on unmount. Pushed messages arrive through
+    // OnMessageFromGame (see src/main.tsx), never through a Request reply.
+    //
+    // React.useEffect(() => window.TacPhone.interests.acquire('SampleApp.counter'), []);
+
     const increment = () => {
         const nextCount = count + 1;
         const text = incrementText(nextCount);
@@ -57,44 +70,47 @@ export function SampleApp(props: AppProps): React.JSX.Element {
         });
 
         // The game shows the same text as a hint and a systemChat message.
-        void host.networking.Request({
-            a: 'SampleApp',
-            c: 'Increment',
-            count: nextCount,
-            text,
-        }).catch((error: unknown) => {
-            console.warn('SampleApp: game request failed:', error);
-        });
+        // The promise resolves with the reply hashmap ({ ok: true, count });
+        // it rejects only on transport failure or timeout, so a command the
+        // handler rejects with { ok: false, error } still resolves and is the
+        // case to check for here.
+        host.networking
+            .Request({
+                a: 'SampleApp',
+                c: 'Increment',
+                count: nextCount,
+                text,
+            })
+            .then((reply: { ok?: boolean; error?: string }) => {
+                if (reply.ok === false) {
+                    console.warn('SampleApp: game rejected the request:', reply.error);
+                }
+            })
+            .catch((error: unknown) => {
+                console.warn('SampleApp: game request failed:', error);
+            });
     };
 
     return (
-        <div style={styles.container}>
-            <div style={styles.counter}>{count}</div>
-            <button type="button" style={styles.button} onClick={increment}>
-                {t('STR_ACE_Tacphone_SampleApp_Increment')}
-            </button>
-        </div>
+        <ThemeRoot>
+            <Panel>
+                <PanelHeader title={t('STR_ACE_Tacphone_SampleApp_Title')} />
+                <div className={styles.body}>
+                    <div className={styles.label} aria-hidden="true">
+                        {t('STR_ACE_Tacphone_SampleApp_Counter')}
+                    </div>
+                    <div className={styles.counter} aria-live="polite" aria-atomic="true">
+                        {count}
+                    </div>
+                    <KeyValue
+                        label={t('STR_ACE_Tacphone_SampleApp_ServiceCount')}
+                        value={count}
+                    />
+                    <Button variant="primary" icon="add" onClick={increment}>
+                        {t('STR_ACE_Tacphone_SampleApp_Increment')}
+                    </Button>
+                </div>
+            </Panel>
+        </ThemeRoot>
     );
 }
-
-const styles = {
-    container: {
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: '1rem',
-        height: '100%',
-        padding: '1rem',
-        boxSizing: 'border-box',
-    },
-    counter: {
-        fontSize: '3rem',
-        fontWeight: 700,
-    },
-    button: {
-        padding: '0.75rem 1.5rem',
-        fontSize: '1rem',
-        cursor: 'pointer',
-    },
-} satisfies Record<string, React.CSSProperties>;

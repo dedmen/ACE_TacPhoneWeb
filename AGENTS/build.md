@@ -11,6 +11,7 @@ copying artifacts into the game. Runtime rules live in the area docs.
 | `packages/tacphone-build/` | `@ace-tacphone/build`: `shared-modules.js`, `singlefile.ts`, and the `tacphone-build` CLI. |
 | `ACE_TacPhone_Main/` | Host: React UI, layout, networking, app loader, public API. |
 | `ACE_TacPhone_Map/` | Reference app, sibling of the host. |
+| `ACE_TacPhone_Radio/` | Radio app (TFAR SR/LR remote control), sibling of the host. |
 | `MessagingApp/` | Messenger app (chat, rooms, presence), sibling of the host. |
 | `SampleApp/` | Minimal example app; also the new-app template. |
 | `WebServerExtension/` | .NET 10 NativeAOT `arma_webhost_x64`; debug-only LAN/dev host. Release builds use the native SQF relay. See [`webhost.md`](webhost.md). |
@@ -34,17 +35,20 @@ npm run build:host:debug # development host build + data copy
 npm run build:apps     # app builds + data copy
 npm run build:apps:debug
 npm run copy:data      # copy the current dist outputs again
-npm run check          # tsc -b in every workspace package
+npm run check          # tsc -b in every workspace package, then the string, style and BOM guards
 npm run lint
 npm run check:importmap
+npm run check:bom      # fails when any add-on file starts with a UTF-8 BOM
 npm run sync:api-types -- <source.d.ts> <target-dir-or-file>...
 npm run test:host      # live host runtime tests; needs the game running
 npm run test:host-ui   # Playwright host page tests (audio); needs the host dev page
 npm run test:messaging # live Messenger WebSocket tests; needs the game running
 npm run test:messaging-ui # Playwright Messenger UI tests; needs the game and host page
 npm run test:map       # Map protocol + Playwright browser tests; needs the game running
+npm run test:radio     # Radio protocol + Playwright browser tests; needs the game running
 npm run test:unit      # game-free unit tests (no Arma, no browser)
 npm run test:gps-interactive # opt-in: in-vehicle GPS follow; needs a human
+npm run test:radio-interactive # opt-in: real TFAR radios; needs a human
 npm run test:all       # every suite above, in one summary; needs the game running
 ```
 
@@ -104,7 +108,8 @@ The relay serves its own copy of the host page. Updating `addons/tacphone/data/i
 and the in-game PBO is not enough; an old relay copy silently drops app pushes
 that arrive before the app finishes loading.
 
-Apps (`ACE_TacPhone_Map`, `MessagingApp`, `SampleApp`), run from the app folder:
+Apps (`ACE_TacPhone_Map`, `ACE_TacPhone_Radio`, `MessagingApp`, `SampleApp`),
+run from the app folder:
 
 ```powershell
 npm run build:debug    # development: tsc -b + vite debug + bundle-api-types
@@ -133,6 +138,7 @@ the generated `dist/<name>.d.ts` used by consumers.
 | `ACE_TacPhone_Main/dist/index.html` | `../data/index.html` |
 | `ACE_TacPhone_Map/dist/ace_tacphone_map.js` | `../apps/map/data/ace_tacphone_map.js` |
 | `ACE_TacPhone_Map/dist/ace_tacphone_ol.js` | `../apps/map/data/ace_tacphone_ol.js` |
+| `ACE_TacPhone_Radio/dist/ace_tacphone_radio.js` | `../apps/radio/data/ace_tacphone_radio.js` |
 | `MessagingApp/dist/ace_tacphone_messaging.js` | `../apps/messaging/data/ace_tacphone_messaging.js` |
 | `SampleApp/dist/ace_tacphone_sampleapp.js` | `../apps/SampleApp/data/ace_tacphone_sampleapp.js` |
 
@@ -177,6 +183,12 @@ restart. It refuses to install while Arma is running.
 - `npm run build:all` is the normal game build-and-install command: changed web
   apps, the PBO, and (debug builds only) the native DLL, then the install
   copies.
+- `build:all` change-detection does not see the add-on `stringtable.xml` as a
+  host dependency (the `tacphoneStringtable` plugin reads it at build time, but
+  the file is outside the workspace), so a stringtable edit rebuilds only the
+  PBO and packs the stale host `data/index.html` with the old strings still
+  baked in. After editing `stringtable.xml`, run `npm run build:host` first,
+  then `build:all`.
 - `npm run build:debug` is the web-only development build: unminified with an
   inline source map. Its outputs are copied into the git-ignored game `data\`
   folders for local testing; it does not build or install the PBO. Never ship
@@ -201,8 +213,11 @@ restart. It refuses to install while Arma is running.
   bundle without the header fails the build of its own package and only warns
   while another package is built, so a stale `dist/` cannot block unrelated
   builds. Game-free unit tests are separate from the build: `npm run test:unit`
-  runs `scripts/test-unit.mjs`, which spawns the Messenger and Map unit runners
-  (see [`ACE_TacPhone_Main/test/README.md`](../ACE_TacPhone_Main/test/README.md)).
+  runs `scripts/test-unit.mjs`, which spawns the Messenger, Map and Radio unit
+  runners (the Radio runner covers the six browser-free modules `frequency`,
+  `radio-id`, `ptt-machine`, `radio-state`, `debounce` and
+  `radio-frequency-object`; see
+  [`ACE_TacPhone_Main/test/README.md`](../ACE_TacPhone_Main/test/README.md)).
 - Live runtime suites need the game and web host running: `npm run test:host`
   (see [`ACE_TacPhone_Main/test/README.md`](../ACE_TacPhone_Main/test/README.md)),
   `npm run test:messaging` (see
@@ -210,12 +225,15 @@ restart. It refuses to install while Arma is running.
   `npm run test:messaging-ui` (Playwright Messenger UI, including marker sharing
   and Map focus), and
   `npm run test:map` (see [`ACE_TacPhone_Map/test/README.md`](../ACE_TacPhone_Map/test/README.md);
-  its browser scenario uses Playwright with the installed browser channel).
+  its browser scenario uses Playwright with the installed browser channel),
+  and `npm run test:radio` (Radio protocol suite plus the Playwright
+  `radio-ui` scenario; see
+  [`ACE_TacPhone_Radio/test/README.md`](../ACE_TacPhone_Radio/test/README.md)).
   `npm run test:host-ui` is the host's own Playwright suite (audio unlock,
   keep-alive and the one pending sound); it takes the same prerequisites as the
   other browser suites. The host suite also has a browser checklist for the
   Options panel and Map settings. `npm run test:all` runs the host, Messenger,
-  Map and `unit` suites sequentially and prints one summary. Browser suites run
+  Map, Radio and `unit` suites sequentially and prints one summary. Browser suites run
   once per available browser: Chrome plus Firefox when
   `npx playwright install firefox` has been run, otherwise Firefox is reported
   as skipped. Use `-- --browsers chrome` to force one engine, `-- --suite
@@ -227,6 +245,11 @@ restart. It refuses to install while Arma is running.
   default listing; without `$env:TACPHONE_GPS_INTERACTIVE = '1'` (or `--opt-in`)
   the runner prints the instructions and exits 0 with a SKIP. Never add it to an
   aggregate suite.
+- **`npm run test:radio-interactive` is opt-in only.** It needs a human with a
+  TFAR SR handheld and an LR backpack equipped, so it is deliberately absent
+  from `test:all`, `test:radio` and every default listing; without
+  `$env:TACPHONE_RADIO_INTERACTIVE = '1'` (or `--opt-in`) the runner prints the
+  instructions and exits 0 with a SKIP. Never add it to an aggregate suite.
 - **Live suites must not import app source; the unit tier imports pure modules
   through the Vite loader.** The live Node/browser scenarios use only the public
   protocol, the DOM and the debug hooks. `test/unit/*.unit.mjs` may import a
@@ -283,6 +306,10 @@ before changing it. The parts that affect day-to-day work:
 - `tacphone-build check-strings` (part of `npm run check`) fails when web code
   uses a stringtable key that is undefined or has no English text, and lists
   unused keys. See [`localization.md`](localization.md).
+- `scripts/check-bom.mjs` (part of `npm run check`, standalone as
+  `npm run check:bom`) fails when any text file in the add-on starts with a
+  UTF-8 BOM. HEMTT and the Arma config/stringtable parser reject or mis-read
+  those files, so save without a BOM.
 - `tacphone-build base-strings --download` lists base-game stringtable entries
   whose English text matches an add-on key, with all their translations, so an
   existing vanilla string can be reused instead of adding a new one.

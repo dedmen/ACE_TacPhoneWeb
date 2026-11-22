@@ -37,9 +37,52 @@ the add-on stringtable; see [`localization.md`](localization.md).
   `SetClientPresence`, `CreateRoom`, `AddParticipants`, `RemoveParticipants`,
   `SendMessage`, `ForwardMessage`, `InviteToRoom`, `JoinRoom`,
   `GetPublicRooms`, `SetRoomPublic`.
-- Pushes the game sends: `ChatState.Room`, `ChatState.Done`, `Room.Upsert`,
+- Pushes the page handles: `ChatState.Room`, `ChatState.Done`, `Room.Upsert`,
   `Message.New`, `Presence.Changed`, `PlayerList.State`, `PublicRooms.State`,
-  `Error`, and the debug-only `Debug.RoomInfo`.
+  `Error`. The debug-only `Debug.RoomInfo` snapshot is not registered: the game
+  sends it to the requesting test client, never to a page.
+- Sync robustness: a `ChatState.Room` chunk rebuilds the room's list from its
+  chunk buffer plus pending optimistic sends and non-pending live messages the
+  buffer does not contain (matched by `message.id`), so a `Message.New` that
+  lands between chunks is neither lost nor duplicated. A `Message.New` for an
+  unknown room is dropped outside a sync (a late duplicate for a removed room;
+  the server pushes messages only to participants, who always receive the
+  room's state first) — except a room invite, which reaches the invitee before
+  they ever get a row for that room: the store builds the placeholder room
+  (named from the invite) the pre-sync code used. The placeholder does not
+  list the local player as a participant (the server counts them in only on
+  join), so the composer stays disabled and the invite card offers "Join".
+  While a sync is in flight an
+  unknown-room message is kept without a room row so the room's chunk picks it
+  up; `ChatState.Done` drops it if the room never arrives. The
+  `ChatState.Done` `rooms` count is cross-checked against the received
+  chunks (a console warn on mismatch means a chunk never landed). Unjoined invite
+  placeholders survive a full sync: `ChatState.Done` rebuilds them from the
+  invite message, because the server never syncs a room the local player has
+  not joined.
+- Presence values from `Presence.Changed`, `PlayerList.State` and `Hello` are
+  validated against `available`/`minimized`/`offline` at the store boundary
+  (`isKnownPresence` / `normalizePresence` in `publicRoomUtils.ts`): an
+  invalid value is ignored or coerced to `offline` instead of reaching the
+  label lookup, which would throw at render.
+- `lastError` is scoped to its command by `lastErrorRequest` (the `Error`
+  push's `request` field). The room list's join-denial banner only shows a
+  `JoinRoom` error; the server's generic side-rule denial literal is shared
+  with `state/joinDenied.ts` (`JOIN_DENIED_MESSAGE`, in sync with
+  `fnc_serverJoinRoom.sqf`). The server echoes the request's `roomId` into the
+  `Error` push, so a `JoinRoom` denial settles only the pending join whose
+  room it names; a denial without a room id fails every in-flight join.
+  A `CreateRoom` error settles **every** pending create by design (the
+  request carries no room id to echo); see the note on
+  `failPendingRoomCreates`.
+- `roomMatchesCreate` additionally requires every explicitly requested player
+  to be a participant of the announced room, so concurrent creates do not
+  cross-match. A pending create only settles on a room that was not in the
+  local list when it was sent — except a direct create, whose deterministic id
+  can re-announce a room the page already lists (reviving a left direct room).
+- The chat pane renders a bounded tail of the room's messages (last 100) with
+  a "Show older messages" button above it that grows the window; the full list
+  always stays in the store (`getMessages()` is unaffected).
 - Room invites use the chat object kind `messaging.room_invite` with
   `{ roomId, roomName, inviteKey?, kind?, inviterName? }`.
 - Public rooms: a `group` room with an empty `inviteKey` is public; the game
@@ -62,8 +105,28 @@ the add-on stringtable; see [`localization.md`](localization.md).
   never compressed again (forwarding). `ChatStore` decodes every `Message.New`
   and `ChatState.Room` object through a FIFO push queue, caches decoded payloads
   and enforces `MAX_ENCODED_MESSAGE_CHARS` (96 KiB per message) before sending;
-  a broken payload falls back to `{ kind, version, preview }`. The game stores
-  the envelope opaquely and has no size or type checks.
+  a broken payload falls back to `{ kind, version, preview }`. The game
+  stores the envelope opaquely but caps `SendMessage`
+  (`MESSAGING_MAX_MESSAGE_CONTENT` content chars,
+  `MESSAGING_MAX_MESSAGE_OBJECTS` objects, `MESSAGING_MAX_OBJECTS_SIZE`
+  total, all in `apps/messaging/script_component.hpp`), above this app's
+  96 KiB self-limit.
+- Composer position attachment: when `window.TacPhone.apps.knownApps` contains
+  `ACE_TacPhone_Map`, the composer shows an attach button. The flow
+  (`MessagingApp/src/positionObject.ts`) reuses a mounted `map` panel
+  (`interApp.list('map')`) or opens `ACE_TacPhone_Map` with `openIfMissing`,
+  then calls `pickPosition({ allowMarkers: true })`; `null` is a user cancel
+  and keeps the previously attached position. The attached position renders as
+  a chip above the input (rounded coordinates plus a remove button) and is
+  sent with the message as a `map.position` chat object
+  (`{ position: [x, y] }`, version 1); sending is allowed with an empty text
+  when a position is attached. The stored preview holds the rounded
+  coordinates, the "Map position" subtitle (a Map container key), a
+  self-contained crosshair icon and the sender accent. The object carries no
+  serialized action: its one action (route to the position) is granted only
+  while a GPS panel is mounted, by the Map app's `map.position` renderer (see
+  "Object renderers and activation"); without it the card is a plain,
+  non-interactive position display.
 - The `messenger` service (version `1`) implements `MessengerApi` and is
   registered from the panel lifecycle. `shareObject()` opens the target selector
   through `dialogBus.ts` and resolves on send or cancel; other apps register
@@ -100,6 +163,13 @@ room/message/presence updates to interested clients. The game half of the
 protocol, state model, persistence status and debug commands are documented in
 [`../../apps/messaging/README.md`](../../apps/messaging/README.md).
 
+External room producers: the Logistics server creates one public room per
+request (`Logistics <id>`) and makes it public through
+`fnc_serverSetRoomPublic` — the requester is the room creator, which the
+function requires. The coupling lives in
+[`../../apps/logistics/functions/server/fnc_serverRoomAccess.sqf`](../../apps/logistics/functions/server/fnc_serverRoomAccess.sqf)
+behind an `isNil` guard; the messaging functions stay `Public: No`.
+
 ## Tests
 
 `MessagingApp/test/` has two tiers:
@@ -118,7 +188,12 @@ protocol, state model, persistence status and debug commands are documented in
   helpers in `src/state/publicRoomUtils.ts`: tolerant parsing of a raw
   `PublicRooms.State` payload, newest-activity sort with `id` breaking ties,
   pruning rooms the local player already has, and the case-insensitive
-  name/participant search. No game, no browser, no Arma.
+  name/participant search. It also bundles
+ `test/unit/position-object.unit.mjs`, which pins the composer's
+ `map.position` contract: kind/version, the stored shape without a
+ serialized action, and the pick flow (a mounted panel is reused, a panel
+ is opened when none is mounted, a cancel resolves `null`, and a provider
+ without `pickPosition` rejects). No game, no browser, no Arma.
 - **Live, game needed:** the Node WebSocket suite needs a running
   `__A3_DEBUG__` game with the TacPhone host on port 8001. The shared test
   runner exports and trusts the local HTTPS certificate automatically and prints
@@ -147,10 +222,18 @@ interface MessengerObjectRenderer {
 - The serialized `action` on the chat object is the fallback when no renderer is
   registered. Messenger routes it through `interApp.resolveAsync()` and treats a
   `false` result as "no longer available".
+- `preview.actionLabel` (optional) renders the card's action as a labelled
+  chip instead of the generic open icon. The Map app's `map.position`
+  renderer supplies it ("Show me how to get there") only while a GPS panel is
+  mounted; its `activate()` resolves the `gps` service with `openIfMissing`
+  and calls `startRouteTo(position)` — the shared-route activation path
+  without the preview step. Because the object itself stores no action, the
+  same message renders as a non-interactive position card without a GPS panel.
 - Messenger source must not contain map-specific (or any other app-specific)
-  routing. The provider app handles it: for `map.marker` this lives in
-  `ACE_TacPhone_Map/src/MessagingBridge.ts`. The `radio.frequency` object is
-  produced and rendered the same way by the Radio app
+  routing. The provider app handles it: for `map.marker` and `map.position`
+  this lives in `ACE_TacPhone_Map/src/MessagingBridge.ts` (the position
+  object's contract in `src/MapGps/PositionChatObject.ts`). The `radio.frequency`
+  object is produced and rendered the same way by the Radio app
   (`ACE_TacPhone_Radio/src/MessagingBridge.ts`); Messenger stays generic.
 
 ## Known limitations
@@ -165,5 +248,17 @@ interface MessengerObjectRenderer {
   no list, so the store keeps the pushed state instead of applying an empty one.
 - Participant `groupColor` is empty until a future group member colour system.
 - The last open room is not remembered across remounts.
-- `Messaging.Debug.Reset` does not send a `Room.Remove` push, so a page keeps
-  stale rooms until it re-syncs.
+
+## Styling
+
+- The app has no palette of its own: `styles/theme.module.css` scopes type,
+  box-sizing and scrollbars, and every colour comes from `--tp-*`. Do not add
+  `--mss-*` variables back.
+- Use the host kit where it fits (`Icon`, `StatusBadge`, `Notice`, `Dialog`,
+  `Sheet`) and wrap portalled content in `components.ThemeRoot`.
+- Room rows, message blocks and the composer use the terminal geometry: 2 px
+  radii, 1 px rules, an amber left bar for selection/own messages, mono
+  timestamps and previews. There are no bubble tails or pill badges.
+- Keep the roles, accessible names and test text used by
+  `npm run test:messaging`/`test:messaging-ui` (`New chat`, `Messenger debug
+  tools`, dialog names).

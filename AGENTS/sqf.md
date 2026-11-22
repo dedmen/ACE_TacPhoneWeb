@@ -27,6 +27,9 @@ authors.
 | `functions/fnc_openDisplay.sqf`, `fnc_loadPhoneHud.sqf`, `fnc_loadPhoneForeground.sqf`, `fnc_canShow.sqf` | Display modes and the phone UI. |
 | `functions/fnc_interestSet.sqf`, `fnc_interestClearClient.sqf`, `fnc_getInterestClients.sqf` | Interest registry and targeting. |
 | `apps/<App>/` | Per-app sub-addon: `config.cpp`, `ace_tacphone_apps.hpp`, XEH, `functions/fnc_processBrowserRequest.sqf`, `data/*.js`. |
+| `apps/radio/` | Radio app sub-addon (TFAR remote control); its handlers are documented in [`radio.md`](radio.md). |
+| `apps/vehicle/` | Vehicle app sub-addon (controls/instruments, Air HUD); its handlers are documented in [`vehicle.md`](vehicle.md). |
+| `apps/logistics/` | Logistics app sub-addon: server-authoritative request queue, worker roles, per-request public Messenger rooms; see [`apps/logistics/README.md`](../../apps/logistics/README.md). |
 | `data/index.html` | Copied host build (git-ignored); `main` serves it for `/`. |
 | `XEH_PREP.hpp` | `PREP()` list; every `fnc_*.sqf` must be here. |
 
@@ -75,7 +78,12 @@ Relay and debug LAN clients:
 
 `fnc_dispatchRequest` looks up `a` in `GVAR(AppInfo)`, calls the app's
 `requestprocessor` with `[request, clientId, callback, callbackArgs]`, and handles
-a promise return via `continueWith`. `clientId` is `"local"` for the in-game page;
+a promise return via `continueWith`. A routing mismatch never degrades silently:
+an unknown `a`, or an app whose entry has no usable `requestprocessor`, is logged
+and answered through the callback with `{ ok: false, error: "..." }` (never a
+script error). `XEH_postInit` logs at registration time when a configured
+processor cannot be found in `missionNamespace`, and leaves the entry without a
+`requestprocessor` key. `clientId` is `"local"` for the in-game page;
 a forwarded remote/LAN request carries the hub's `__sourceClient` tag and is
 dispatched under that page's id (the tag is deleted first). That is why
 `Notify.Show` is local-client only by construction: every transport converges
@@ -129,16 +137,40 @@ Built-in `main` commands include `GetAvailableApps`, `GetGameInfo`, `GetFile`,
 `GetPlayerPos`, `GetTime`, `Interest.Set`, `Interest.Clear`, `Notify.Show`,
 `GetLayout`, `SaveLayout`, `Client.Disconnected`, and (debug only)
 `WebHost.Send`.
-`Debug.Status`, `Debug.SetLocalDisplayMode` and `Debug.Notify.Reset` (clears
-the in-game notification rate-limit bucket) are test-only SQF bridges for the
-live host suite, compiled only in `__A3_DEBUG__` builds and requiring the
-`Allow debug mode` setting; they are not part of the app-facing contract.
+`Debug.Status`, `Debug.SetLocalDisplayMode`, `Debug.GetInterests` and
+`Debug.Notify.Reset` (clears the in-game notification rate-limit bucket) are
+test-only SQF bridges for the live host suite, compiled only in `__A3_DEBUG__`
+builds and requiring the `Allow debug mode` setting; they are not part of the
+app-facing contract.
+To run debug SQF in the live game, use the `tacphone-eval.mjs` tool (skill
+`tacphone-sqf-eval`, beside it in this directory): it lints the snippet
+against the HEMTT workspace, preprocesses it, and sends it through the
+debug-only SQF eval bridge on the `main` app — never hand-craft frames for
+that bridge. The code travels base64-encoded (`codeB64`, decoded in-game with
+`ctrlWebBrowserAction ["FromBase64", ...]`), so quotes and backslashes survive
+the LAN JSON pipe; the tool enforces the in-game `compile` constraints and
+reports in-game script errors verbatim. The in-game request itself has a hard
+30 s reply deadline (`--timeout` only stretches the client side): a probe that
+outlives it keeps running in the game, so long probes must be fire-and-forget
+(`createScript` writing to a `missionNamespace` variable read by a second
+`Debug.Eval`) and must not touch `allowDamage` or the scene without a
+self-cleanup. Two parser gotchas from HEMTT HLS v1.23.1: a top-level
+`createScript { ... }` or `_c = code { ... }` statement fails its parse
+(`SPE2` / in-game "Missing ;") while the same block passed to
+`addEventHandler` parses fine — keep probe code to plain statements, or split
+the long logic into a `spawn`-ed function call the parser accepts.
 `Debug.RemoteAccess` is handled in the in-game hub (JS), gated by
-`gameInfo.debug`.
-`GetGameInfo` is the one-time
-mission snapshot for the host (`multiplayer`, `playerId`, `missionName`,
-`terrainName` via `worldName`, `gameVersion`, and a debug flag that requires both
-`__A3_DEBUG__` and the `allowDebug` CBA setting).
+`gameInfo.debug`; LAN debug clients may use it in debug builds (the stored
+live tests drive the relay through it).
+`GetGameInfo` is the
+mission snapshot for the host (`multiplayer`, `playerId` = `getPlayerID player`
+— the session-local DirectPlay id the Map uses for own markers, `playerUid` =
+`getPlayerUID player` — the stable account id the web uses for roles and
+ownership, `missionName`, `terrainName` via `worldName`, `gameVersion`, and a
+debug flag that requires both `__A3_DEBUG__` and the `allowDebug` CBA setting).
+The two ids are different namespaces (`"0"` vs a SteamID64 in multiplayer);
+`playerUid` is `""` for non-players. The host may re-request it through
+`gameInfo.refresh()` after a failed first load.
 `SaveLayout` stores the layout as an opaque, gzipped-and-base64-encoded string
 in `profileNamespace` under `ace_tacphone_layout` (one layout per player
 profile); `GetLayout` returns that string, or `""` when nothing was saved yet.
@@ -231,7 +263,10 @@ class ace_tacphone_apps {
 - The class name is the routing key (`a` in requests) and must equal the app's
   `tacphone.app` value and panel id conventions.
 - `requestprocessor` is looked up in `missionNamespace`; it must be a prepared
-  function (`PREP(name)` plus `functions/fnc_name.sqf`).
+  function (`PREP(name)` plus `functions/fnc_name.sqf`). When the name resolves
+  to nothing, the app is registered without a `requestprocessor` key (a warning
+  is logged), and requests to it fail with a logged `{ ok: false, error }` reply
+  in `fnc_dispatchRequest`.
 - Nested apps under `apps/<App>/` are their own addon (own `config.cpp`), so they
   do not need a root config entry. `apps/script_component.hpp` provides the
   shared `APPNAME`/`COMPONENT` macros.
@@ -266,14 +301,28 @@ The web side calls `window.TacPhone.interests.acquire(name)`; SQF sees it as a
 | `Interest.Set` | `interest`, `active` | Add/remove the client. Idempotent. |
 | `Interest.Clear` | — | Remove every interest of the client (page unload). |
 
-`GVAR(AppDataInterests)` maps interest name → `{ clients, active }`.
+`GVAR(AppDataInterests)` maps interest name → `{ clients, active }`. App
+interests in use: `ACE_TacPhone_Map.markers` and `ACE_TacPhone_Map.gps` (Map),
+`ACE_TacPhone_Radio.radios` (Radio; transmit requires it, so interest
+release is a valid transmit stop signal), `ACE_TacPhone_Vehicle.anim`
+(5 Hz), `ACE_TacPhone_Vehicle.state` (20 Hz) and
+`ACE_TacPhone_Vehicle.sling` (5 Hz sling scope) (Vehicle; the 20 Hz
+state stream is only assembled while the HUD panel holds it),
+`ACE_TacPhone_Logistics.requests` (Logistics; bookkeeping-only — the queue is
+event-driven, so the server pushes broadcast ungated like the Messenger ones
+and the transition handlers install nothing).
 `fnc_interestSet` fires `ace_tacphone_interestActivated` /
 `ace_tacphone_interestDeactivated` (CBA local events, payload `[interestName]`)
-only on the first client joining or the last one leaving.
-The hub aggregates all remote clients and only ever sends SQF `"local"`, so SQF
-keeps a single entry per interest. `fnc_getInterestClients` returns the ids, but
-they are only used to decide whether anybody is interested; game pushes are
-broadcasts. `fnc_interestClearClient` drops all interests of a disconnected
+only on the first client joining or the last one leaving, and
+`ace_tacphone_interestClientActivated` (payload `[interestName, clientId]`)
+when a client joins an interest another client already holds — apps that owe
+a joining client a one-off snapshot (Vehicle cargo) listen for it.
+The hub tracks remote-client interests per client (`RelayPeers`) and mirrors
+each one into SQF under that client's own id (`__sourceClient` on the hub's
+`Interest.Set`); the aggregated `"local"` set SQF sees from the hub covers
+only the 0↔1 transition of the whole interest. `fnc_getInterestClients`
+returns the ids, but they are only used to decide whether anybody is
+interested; game pushes are broadcasts. `fnc_interestClearClient` drops all interests of a disconnected
 client (used by the debug LAN `Disconnect` path).
 
 Pattern for an app:
@@ -310,8 +359,18 @@ Pattern for an app:
   from the app with `Request({ a, c, ... })`. For a multi-part reply that arrives
   as several later requests, use the callback/sentinel pattern described in
   [processor contract](#processor-contract).
-- **Push to the page**: build `{a, c, ...}` and call `sendCommandToPhone`; the hub
-  broadcasts it to the in-game page and every web client.
+- **Push to the page** (client-side SQF): build `{a, c, ...}` and call
+  `sendCommandToPhone`; the hub broadcasts it to the in-game page and every web
+  client on that machine.
+- **Push to the page** (server-side, e.g. a server-authoritative queue): never
+  call `sendCommandToPhone` from the server — on a dedicated server it only
+  reaches the server machine, which hosts no page. Instead, send the push JSON
+  through a `CBA_fnc_targetEvent` to the target players (`allPlayers` for a
+  broadcast, `[sender]` for a request-scoped push like an `Error`), with a
+  per-player CBA handler in `XEH_postInit.sqf` that forwards it via a client
+  function to the local `sendCommandToPhone`. Logistics is the reference:
+  `fnc_serverPushAll` → `fnc_clientHandlePush` → `fnc_clientPushToWeb`
+  (`apps/logistics/README.md`).
 - **New interest**: define the name in the app's `script_component.hpp` and as a
   web constant, acquire it from the panel, register CBA transitions in
   `XEH_postInit.sqf`, and early-out through `getInterestClients`.
@@ -332,3 +391,84 @@ hemtt build            # add --no-bin for a faster local build
 `apps/<folder>/data/` for in-game use. Restart Arma (or reload the mission) after
 changing config, app registration, or SQF. Web changes hot-reload only in the dev
 server; a production phone needs the rebuilt host `data/index.html`.
+
+## Game launch (debug launcher)
+
+`tools/arma_launch.py` (repo root, Python 3 stdlib only; available as the
+project `arma-launch` skill) starts Arma 3 itself:
+it re-reads the newest RPT (`%LOCALAPPDATA%\Arma 3`) and reuses that session's
+executable, flags and `-mod` list, then passes the mission's `mission.sqm` as
+the last argument so Arma opens 3DEN with the mission loaded. A tiny mod
+(`extras/autoStart`, built with hemtt, staged as `@ace3debug`) then starts the
+mission preview automatically, and the launcher tails the new session's RPT,
+reporting `ready: 3DEN editor loaded` and `ready: mission preview started`
+(exit 0 when the mission is ready, 1 on `--ready-timeout`;
+`--no-wait` returns right after start). `--mp` starts a **multiplayer**
+preview instead (3DEN boots a local dedicated server and connects to
+it); the auto-start mod confirms every screen the preview opens on its
+own, so no interaction is needed (the MP default `--ready-timeout` is
+600 s; singleplayer stays 300 s). A missing file (`Warning Message: Script <path> not found`,
+e.g. `preprocessFileLineNumbers` on a file that is not in the staged PBO) is
+a hard failure: 3DEN parks behind a modal error dialog that blocks the
+preview, so the launcher reports the file, kills the game and exits 1. The
+window stays **visible** by default: a minimized (0x0 client area) or
+off-screen window hangs the game when the preview mission boots.
+
+How the auto-start works (every point verified against the RPT in 3DEN):
+
+- The SQF scheduler is dead in 3DEN: no `spawn`, no `sleep`, no CBA
+  scheduler helpers. What ticks is a **mission `EachFrame` handler given a
+  code object** — string bodies never tick, and a handler attached at
+  display-load time never ticks either (too early).
+- The mod therefore registers on CBA XEH `PreInit`, which the 3DEN display
+  fires 2–34 s after load and several more times per session. The hook
+  force-re-attaches a fresh `EachFrame` code object, which ticks immediately.
+- The poller arms for 2 s (starting the preview earlier races the editor's
+  own init), then retries `do3DENAction "MissionPreview"` every 0.5 s until
+  it succeeds. The `OnMissionPreview` handler sets a done flag and removes
+  the poller; later `PreInit` firings see the flag and refuse to re-attach.
+- The config hooks run in the config-expression precompiler: plain
+  statements, `diag_log`, `format`, `compile preprocessFileLineNumbers '…'`,
+  unary `call`, sequential `;`-separated statements. config.cpp is not C++ —
+  no escape rules, single backslashes: `'ace3debug\register.sqf'`.
+- `else if` does not exist in SQF — chain conditions in separate `if`s
+  (or nest). Also parenthesize negated postfix commands:
+  `!(ns getVariable […]`)` — `!ns getVariable […]` binds the `!` to the
+  namespace variable.
+- `exitWith` exits only the innermost enclosing block, one level — inside an
+  `if…then/else` branch it exits the branch block, **not** the function: the
+  block's value is evaluated and execution continues after the `if`, so a
+  nested `exitWith` guard silently never rejects (verified live, 13 Nov 2026:
+  the branch logged, then the function kept running to its accept path).
+  Write every guard as a flat top-level statement of the function body, with
+  the branch computing a flag the guard tests.
+- A file's in-game path is its PBO prefix: `$PBOPREFIX$` must be exactly
+  `ace3debug`, so files resolve as `ace3debug\<file>`. Inspect PBOs only with
+  hemtt (`hemtt utils pbo inspect|unpack|extract`), never by parsing
+  binaries.
+- The MP switch works because the PBO ships **plain `.sqf` text**: the
+  `addon.toml` in the autoStart addon excludes `*.sqfc` from packing (HEMTT
+  always compiles `.sqfc`, there is no flag to stop it), so the engine's
+  preprocessor runs at load time and resolves `#ifdef CMD__ACE3DEBUG_MP`
+  against the startup `-preprocDefine`. A binarized `.sqfc` would freeze the
+  branch at build time and the flag would be ignored.
+
+```powershell
+python tools/arma_launch.py                        # relaunch last session, auto-run in 3DEN
+python tools/arma_launch.py --kill                 # kill a running game first, then relaunch
+python tools/arma_launch.py --mission SomeMission  # open a different mission (name or path)
+python tools/arma_launch.py --autotest --wait      # skip 3DEN: run the mission directly, exit code = pass/fail
+python tools/arma_launch.py --no-autostart         # 3DEN with the mission, but don't auto-start it
+python tools/arma_launch.py --mp                   # multiplayer preview (local dedicated server)
+python tools/arma_launch.py --minimize             # background the window (default: visible)
+python tools/arma_launch.py --dry-run              # print the command line only
+```
+
+`--autotest` uses the game's built-in autotest mode (`-autotest=<cfg>`, cfg
+written to the temp dir): the mission runs without 3DEN and the game exits
+non-zero if it does not end with `END1` (result logged as `<AutoTest ...>` in
+the RPT). It implies no auto-start mod and no ready report.
+
+The ready watcher identifies the new RPT as a file that did not exist before
+launch — newest-by-mtime is not reliable, because the previous session's RPT
+is written right up until its kill, moments before the next launch.

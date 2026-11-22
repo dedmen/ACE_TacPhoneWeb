@@ -1,7 +1,7 @@
 /* App launcher shown in every unassigned tab.
-   Phone home screen on touch (icon grid, no search), desktop app drawer with a
-   sticky search field on precise-pointer clients. Sizes are tuned for the
-   in-game phone first; the desktop rules only widen the grid. */
+   Terminal app drawer: flat olive/graphite, square icon plates, amber focus.
+   Sizes are tuned for the in-game phone first; desktop rules only widen the
+   grid and add the search field. */
 
 .Chooser {
     box-sizing: border-box;
@@ -9,15 +9,15 @@
     overflow-y: auto;
     overscroll-behavior: contain;
 
-    color: #f2f2f5;
-    background:
-        radial-gradient(120% 70% at 10% 0%, #3b4162 0%, rgba(59, 65, 98, 0) 62%),
-        radial-gradient(110% 70% at 90% 100%, #33234a 0%, rgba(51, 35, 74, 0) 58%),
-        linear-gradient(165deg, #1c1e2b 0%, #161722 52%, #111219 100%);
-    font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+    color: var(--tp-text);
+    background-color: var(--tp-bg);
+    background-image: var(--tp-texture-dots);
+    background-size: 12px 12px;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size);
 
     scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
+    scrollbar-color: var(--tp-line-strong) transparent;
 }
 
 /* --- Desktop toolbar ---------------------------------------------------- */
@@ -30,54 +30,52 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 14px;
-    padding: 12px 16px;
+    gap: var(--tp-space-3) var(--tp-space-5);
+    padding: var(--tp-space-4) var(--tp-space-5);
 
-    background-color: rgba(22, 23, 34, 0.82);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    background-color: var(--tp-panel);
+    border-bottom: 1px solid var(--tp-line);
 }
 
 .ToolbarTitle {
     flex: 0 0 auto;
 
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.8px;
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
     text-transform: uppercase;
-    color: #b4b8c8;
+    color: var(--tp-text-muted);
 }
 
 .SearchField {
     flex: 1 1 200px;
     min-width: 150px;
     max-width: 380px;
-    height: 34px;
-    padding: 0 10px;
+    height: var(--tp-control);
+    padding: 0 var(--tp-space-3);
     box-sizing: border-box;
 
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--tp-space-3);
 
-    background-color: rgba(255, 255, 255, 0.07);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    border-radius: 9px;
-    transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    background-color: var(--tp-inset);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    transition: border-color var(--tp-duration) var(--tp-ease);
 }
 
 .SearchField:focus-within {
-    background-color: rgba(255, 255, 255, 0.11);
-    border-color: #7aa7ff;
-    box-shadow: 0 0 0 3px rgba(122, 167, 255, 0.18);
+    border-color: var(--tp-focus);
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 1px;
 }
 
 .SearchIcon {
     flex: 0 0 auto;
-    width: 15px;
-    height: 15px;
-    color: #9398a9;
+    width: 14px;
+    height: 14px;
+    color: var(--tp-text-faint);
 }
 
 .SearchInput {
@@ -86,15 +84,15 @@
     padding: 0;
 
     font: inherit;
-    font-size: 14px;
-    color: #f2f2f5;
+    font-size: var(--tp-font-size);
+    color: var(--tp-text);
     background: none;
     border: 0;
     outline: none;
 }
 
 .SearchInput::placeholder {
-    color: #8b90a1;
+    color: var(--tp-text-faint);
 }
 
 /* The field has its own clear button; hide the WebKit one it would duplicate. */
@@ -106,27 +104,28 @@
 
 .ClearButton {
     flex: 0 0 auto;
-    width: 20px;
-    height: 20px;
+    width: 24px;
+    height: 24px;
     padding: 0;
 
     font: inherit;
-    font-size: 16px;
+    font-size: 14px;
     line-height: 1;
-    color: #c7cad6;
+    color: var(--tp-text-muted);
     background-color: transparent;
-    border: 0;
-    border-radius: 50%;
+    border: 1px solid transparent;
+    border-radius: var(--tp-radius-sm);
     cursor: pointer;
 }
 
 .ClearButton:hover {
-    color: #fff;
-    background-color: rgba(255, 255, 255, 0.16);
+    color: var(--tp-text);
+    background-color: var(--tp-raised);
+    border-color: var(--tp-line);
 }
 
 .ClearButton:focus-visible {
-    outline: 2px solid #7aa7ff;
+    outline: 2px solid var(--tp-focus);
     outline-offset: 1px;
 }
 
@@ -135,44 +134,51 @@
 .Content {
     max-width: 960px;
     margin: 0 auto;
-    padding: 16px 16px 28px;
+    padding: var(--tp-space-6) var(--tp-space-5) var(--tp-space-7);
     box-sizing: border-box;
 }
 
 .Grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-    gap: 18px 10px;
+    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr));
+    gap: var(--tp-space-5) var(--tp-space-4);
     align-items: start;
 }
 
 .Tile {
     min-width: 0;
-    padding: 0;
+    padding: var(--tp-space-1);
 
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 5px;
+    gap: var(--tp-space-2);
 
     font: inherit;
     color: inherit;
     text-align: center;
     background: none;
-    border: 0;
+    border: 1px solid transparent;
+    border-radius: var(--tp-radius-sm);
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
 
+.Tile:hover {
+    border-color: var(--tp-line);
+    background-color: var(--tp-surface);
+}
+
 .Tile:focus-visible {
-    outline: none;
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 1px;
 }
 
 .Icon {
     position: relative;
 
     width: 100%;
-    max-width: 92px;
+    max-width: 84px;
     aspect-ratio: 1;
 
     display: flex;
@@ -180,194 +186,140 @@
     justify-content: center;
     overflow: hidden;
 
-    border-radius: 26%;
-    box-shadow:
-        0 4px 10px rgba(0, 0, 0, 0.35),
-        inset 0 1px 0 rgba(255, 255, 255, 0.18);
-    transition: transform 0.12s ease;
+    padding: 6px;
+    background-color: var(--tp-icon-plate);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
 }
 
 .Tile:active .Icon {
-    transform: scale(0.94);
+    transform: scale(0.96);
 }
 
 .Tile:focus-visible .Icon {
-    outline: 2px solid #9db9ff;
-    outline-offset: 3px;
+    border-color: var(--tp-accent);
+    box-shadow: inset 0 0 0 2px var(--tp-accent);
 }
 
 .Monogram {
-    font-size: clamp(17px, 30%, 28px);
-    font-weight: 600;
-    letter-spacing: 0.5px;
-    color: #fff;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    font-size: clamp(16px, 28%, 24px);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--tp-icon-ink);
     user-select: none;
 }
 
 .IconImage {
-    position: absolute;
-    inset: 0;
-
     width: 100%;
     height: 100%;
-    object-fit: cover;
+    object-fit: contain;
 }
 
 .Label {
     max-width: 100%;
 
     display: -webkit-box;
-    -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
 
-    font-size: 12px;
-    line-height: 1.25;
-    color: #e9e9ef;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.3;
+    text-transform: uppercase;
+    color: var(--tp-text);
     overflow-wrap: anywhere;
 }
 
 .AppName {
     max-width: 100%;
-
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-
-    font-size: 10px;
-    line-height: 1.3;
-    color: #9a9eaf;
+    font-size: var(--tp-font-size-label);
+    color: var(--tp-text-faint);
 }
 
-/* --- Failed apps ------------------------------------------------------- */
-
 .FailedSection {
-    margin-top: 26px;
-    padding-top: 14px;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin-top: var(--tp-space-6);
+    padding-top: var(--tp-space-4);
+    border-top: 1px solid var(--tp-line);
 }
 
 .FailedHeading {
-    margin: 0 0 12px;
+    margin: 0 0 var(--tp-space-3);
 
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.8px;
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
     text-transform: uppercase;
-    color: #e0a3a3;
+    color: var(--tp-danger-text);
 }
 
 .FailedTile {
-    grid-column: span 2;
-    min-width: 0;
-
     display: flex;
     flex-direction: column;
-    align-items: center;
-    gap: 5px;
-    text-align: center;
+    gap: var(--tp-space-1);
+    padding: var(--tp-space-3);
+    margin-bottom: var(--tp-space-2);
+
+    background-color: var(--tp-danger-soft);
+    border: 1px solid var(--tp-danger);
+    border-radius: var(--tp-radius-sm);
 }
 
 .FailedIcon {
-    width: 100%;
-    max-width: 92px;
-    aspect-ratio: 1;
-
-    display: flex;
-    align-items: center;
-    justify-content: center;
-
-    font-size: 28px;
+    font-family: var(--tp-font-data);
     font-weight: 700;
-    color: #ffd7d7;
-    background: linear-gradient(150deg, #5a2323, #381616);
-    border: 1px solid #7a2f2f;
-    border-radius: 26%;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.35);
+    color: var(--tp-danger-text);
 }
 
 .FailedText {
-    max-width: 100%;
-
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    overflow: hidden;
-
-    font-size: 10px;
-    line-height: 1.25;
-    color: #df9f9f;
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-muted);
     overflow-wrap: anywhere;
 }
 
-/* --- Empty state ------------------------------------------------------- */
-
 .Empty {
-    padding: 44px 16px;
-    text-align: center;
-
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 8px;
+    gap: var(--tp-space-3);
+    padding: var(--tp-space-8) var(--tp-space-5);
+    text-align: center;
 }
 
 .EmptyTitle {
-    font-size: 15px;
-    font-weight: 600;
-    color: #dedfe8;
-    overflow-wrap: anywhere;
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text);
 }
 
 .EmptyHint {
-    font-size: 13px;
-    color: #9a9eaf;
+    max-width: 280px;
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-faint);
 }
 
 .EmptyButton {
-    margin-top: 6px;
-    padding: 7px 14px;
+    min-height: var(--tp-touch);
+    padding: 0 var(--tp-space-5);
 
-    font: inherit;
-    font-size: 13px;
-    color: #e9e9ef;
-    background-color: rgba(255, 255, 255, 0.09);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 8px;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-on-accent);
+    background: var(--tp-accent);
+    border: 1px solid var(--tp-accent-strong);
+    border-radius: var(--tp-radius-sm);
     cursor: pointer;
 }
 
 .EmptyButton:hover {
-    background-color: rgba(255, 255, 255, 0.15);
-    border-color: rgba(255, 255, 255, 0.26);
-}
-
-/* --- Desktop sizing ---------------------------------------------------- */
-
-@media (hover: hover) and (pointer: fine) {
-    .Grid {
-        grid-template-columns: repeat(auto-fill, minmax(88px, 1fr));
-        gap: 22px 14px;
-    }
-
-    .Tile:hover .Icon {
-        transform: translateY(-2px);
-    }
-
-    .Tile:hover .Label {
-        color: #fff;
-    }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .Icon {
-        transition: none;
-    }
-
-    .Tile:hover .Icon,
-    .Tile:active .Icon {
-        transform: none;
-    }
+    background: var(--tp-accent-strong);
 }

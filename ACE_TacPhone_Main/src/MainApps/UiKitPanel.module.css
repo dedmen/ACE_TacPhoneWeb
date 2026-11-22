@@ -1,0 +1,162 @@
+/* Dev-only UI kit: layout for the primitive gallery. Tokens only. */
+
+.scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--tp-space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--tp-space-4);
+}
+
+.row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tp-space-3);
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+    gap: var(--tp-space-3);
+}
+
+.stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--tp-space-2);
+}
+
+.bodyText {
+    margin: 0 0 var(--tp-space-3);
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-muted);
+}
+
+.iconGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: var(--tp-space-2);
+}
+
+.iconCell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--tp-space-1);
+    padding: var(--tp-space-2);
+    border: 1px solid var(--tp-line);
+    background: var(--tp-surface);
+    color: var(--tp-text-muted);
+}
+
+.iconCell code {
+    font-family: var(--tp-font-data);
+    font-size: 9px;
+    color: var(--tp-text-faint);
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.swatchGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: var(--tp-space-2);
+}
+
+.swatchCell {
+    display: grid;
+    grid-template-columns: 22px 1fr;
+    grid-template-areas:
+        "swatch name"
+        "swatch value";
+    align-items: center;
+    column-gap: var(--tp-space-2);
+    padding: var(--tp-space-2);
+    border: 1px solid var(--tp-line);
+    background: var(--tp-surface);
+}
+
+.swatch {
+    display: block;
+    width: 22px;
+    height: 22px;
+    grid-area: swatch;
+    border: 1px solid var(--tp-line-strong);
+}
+
+.tokenName {
+    grid-area: name;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    color: var(--tp-text);
+}
+
+.tokenValue {
+    grid-area: value;
+    font-family: var(--tp-font-data);
+    font-size: 9px;
+    color: var(--tp-text-faint);
+    overflow-wrap: anywhere;
+}
+
+.tokenTable {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--tp-line);
+    background: var(--tp-surface);
+}
+
+.tokenRow {
+    display: grid;
+    grid-template-columns: minmax(140px, 1fr) auto auto;
+    align-items: center;
+    gap: var(--tp-space-2);
+    min-height: 24px;
+    padding: 0 var(--tp-space-2);
+    border-bottom: 1px dotted var(--tp-line);
+}
+
+.tokenRow:last-child {
+    border-bottom: 0;
+}
+
+.tokenRow code {
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    color: var(--tp-text-muted);
+    overflow-wrap: anywhere;
+}
+
+.tokenRow .swatch {
+    width: 14px;
+    height: 14px;
+    grid-area: auto;
+}
+
+.variantGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: var(--tp-space-2);
+}
+
+.variantPreview {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tp-space-2);
+    min-height: 72px;
+    padding: var(--tp-space-3);
+    border: 1px solid var(--tp-line-strong);
+}
+
+.variantName {
+    flex: 1 1 100%;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text);
+}

@@ -2,8 +2,9 @@
    work outside the panel/dialog that owns the trigger: no inherited colours,
    no layout coupling, and a fixed position from the component.
 
-   Apps can override the look through the class-name props (buttonClassName,
-   menuClassName, optionClassName) or the CSS variables below. */
+   The default theme comes from the host tokens. Apps may still override the
+   look through the class-name props (buttonClassName, menuClassName,
+   optionClassName) or the --select-* variables. */
 
 .wrapper {
     display: block;
@@ -11,29 +12,33 @@
 }
 
 .trigger {
-    --select-background: #232737;
-    --select-border: rgba(255, 255, 255, 0.16);
-    --select-text: #f2f2f5;
-    --select-muted: #9aa0b2;
+    --select-background: var(--tp-surface);
+    --select-border: var(--tp-line);
+    --select-text: var(--tp-text);
+    --select-muted: var(--tp-text-faint);
 
     box-sizing: border-box;
     width: 100%;
     min-height: 30px;
-    padding: 0 8px;
+    padding: 0 var(--tp-space-4);
 
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--tp-space-3);
 
-    font: inherit;
-    font-size: 12px;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-sm);
     color: var(--select-text);
     text-align: left;
     background-color: var(--select-background);
     border: 1px solid var(--select-border);
-    border-radius: 7px;
+    border-radius: var(--tp-radius-sm);
     cursor: pointer;
+}
+
+.trigger:hover:not(:disabled) {
+    border-color: var(--tp-line-strong);
 }
 
 .trigger:disabled {
@@ -43,16 +48,16 @@
 }
 
 .trigger:focus-visible {
-    outline: 2px solid #7aa7ff;
+    outline: 2px solid var(--tp-focus);
     outline-offset: 1px;
 }
 
 .triggerCompact {
     min-height: 24px;
-    padding: 0 6px;
-    font-size: 11px;
-    border-radius: 5px;
-    gap: 5px;
+    padding: 0 var(--tp-space-3);
+    font-size: 10px;
+    border-radius: var(--tp-radius-sm);
+    gap: var(--tp-space-2);
 }
 
 .value {
@@ -61,7 +66,7 @@
 
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: var(--tp-space-2);
 
     overflow: hidden;
     white-space: nowrap;
@@ -79,35 +84,35 @@
 }
 
 .menu {
-    --select-menu-background: #232737;
-    --select-menu-border: rgba(255, 255, 255, 0.2);
-    --select-menu-text: #f2f2f5;
+    --select-menu-background: var(--tp-panel);
+    --select-menu-border: var(--tp-line-strong);
+    --select-menu-text: var(--tp-text);
 
     position: fixed;
-    z-index: 4000;
+    z-index: var(--tp-z-app-menu);
     box-sizing: border-box;
-    padding: 3px;
+    padding: 2px;
 
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 1px;
 
-    font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
-    font-size: 12px;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-sm);
     color: var(--select-menu-text);
 
     background-color: var(--select-menu-background);
     border: 1px solid var(--select-menu-border);
-    border-radius: 7px;
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.4);
+    border-radius: var(--tp-radius-sm);
+    box-shadow: var(--tp-shadow-float);
 
     overflow: hidden;
 }
 
 .menuCompact {
     padding: 2px;
-    border-radius: 5px;
-    font-size: 11px;
+    border-radius: var(--tp-radius-sm);
+    font-size: 10px;
 }
 
 .search {
@@ -115,19 +120,21 @@
     box-sizing: border-box;
     width: 100%;
     margin-bottom: 2px;
-    padding: 4px 6px;
+    padding: var(--tp-space-2) var(--tp-space-3);
 
     font: inherit;
     font-size: inherit;
     color: inherit;
-    background-color: rgba(127, 127, 127, 0.12);
-    border: 1px solid var(--select-menu-border);
-    border-radius: 5px;
+    background-color: var(--tp-inset);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
     outline: none;
 }
 
-.search:focus {
-    border-color: #7aa7ff;
+.search:focus-visible {
+    border-color: var(--tp-focus);
+    outline: 2px solid var(--tp-focus);
+    outline-offset: -1px;
 }
 
 .options {
@@ -141,7 +148,7 @@
     gap: 1px;
 
     scrollbar-width: thin;
-    scrollbar-color: rgba(127, 127, 127, 0.6) transparent;
+    scrollbar-color: var(--tp-line-strong) transparent;
 }
 
 .options::-webkit-scrollbar {
@@ -149,8 +156,8 @@
 }
 
 .options::-webkit-scrollbar-thumb {
-    background: rgba(127, 127, 127, 0.6);
-    border-radius: 5px;
+    background: var(--tp-line-strong);
+    border-radius: 0;
 }
 
 .options::-webkit-scrollbar-track {
@@ -160,12 +167,12 @@
 .option {
     box-sizing: border-box;
     width: 100%;
-    min-height: 22px;
-    padding: 2px 5px;
+    min-height: 26px;
+    padding: var(--tp-space-1) var(--tp-space-3);
 
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: var(--tp-space-2);
 
     font: inherit;
     font-size: inherit;
@@ -173,23 +180,29 @@
     text-align: left;
     background: none;
     border: 0;
-    border-radius: 5px;
+    border-radius: 0;
     cursor: pointer;
 }
 
 .option:hover,
 .optionActive {
-    background-color: rgba(255, 255, 255, 0.12);
+    background-color: var(--tp-raised);
+}
+
+.option:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: -2px;
 }
 
 .option[aria-selected='true'] {
-    background-color: rgba(122, 167, 255, 0.3);
-    color: #fff;
+    background-color: var(--tp-accent-soft);
+    color: var(--tp-text);
+    box-shadow: inset 2px 0 0 var(--tp-accent);
 }
 
 .optionDisabled,
 .optionDisabled:hover {
-    color: #7d8496;
+    color: var(--tp-text-faint);
     background: none;
     cursor: default;
 }
@@ -219,12 +232,12 @@
     flex: 0 0 auto;
     width: 14px;
     height: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.35);
-    border-radius: 3px;
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
 }
 
 .empty {
-    padding: 6px;
-    font-size: 11px;
-    opacity: 0.75;
+    padding: var(--tp-space-3);
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-faint);
 }

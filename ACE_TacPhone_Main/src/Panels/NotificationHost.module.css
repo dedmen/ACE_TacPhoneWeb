@@ -1,24 +1,23 @@
-/* Notification stack (phone-style banners).
-   Fixed overlay mounted outside the layout by App.tsx: it never takes space from
-   the apps and never clips inside a tab. The container ignores pointer events so
-   it cannot eat clicks in the empty area below the last card; the cards opt back
-   in individually. */
+/* Notification stack (terminal banners).
+   Fixed overlay mounted outside the layout by App.tsx: it never takes space
+   from the apps and never clips inside a tab. The container ignores pointer
+   events so it cannot eat clicks in the empty area below the last card; the
+   cards opt back in individually. */
 
 .Host {
     position: fixed;
-    /* Safe areas keep the stack clear of notches, rounded corners and gesture bars. */
-    top: calc(8px + env(safe-area-inset-top, 0px));
-    right: calc(8px + env(safe-area-inset-right, 0px));
+    top: var(--tp-space-4);
+    right: var(--tp-space-4);
     /* Below TargetChooserDialog (1000): a panel question must win over banners. */
-    z-index: 900;
+    z-index: var(--tp-z-app-overlay);
 
-    width: min(360px, calc(100vw - 24px));
-    max-height: calc(100vh - 16px);
+    width: min(360px, calc(100% - 24px));
+    max-height: calc(100% - 16px);
     box-sizing: border-box;
 
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--tp-space-2);
 
     pointer-events: none;
 }
@@ -31,19 +30,22 @@
     position: relative;
     box-sizing: border-box;
     width: 100%;
-    padding: 10px 12px;
+    padding: var(--tp-space-3) var(--tp-space-4);
 
     display: flex;
     align-items: flex-start;
-    gap: 10px;
+    gap: var(--tp-space-3);
 
-    font: 15px/1.35 system-ui, "Segoe UI", Roboto, sans-serif;
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size);
+    line-height: 1.35;
     text-align: left;
-    color: #f0f0f0;
-    background-color: rgba(24, 24, 28, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.16);
-    border-radius: 12px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    color: var(--tp-text);
+    background-color: var(--tp-panel);
+    border: 1px solid var(--tp-line-strong);
+    border-left: 3px solid var(--tp-accent);
+    border-radius: var(--tp-radius-sm);
+    box-shadow: var(--tp-shadow-float);
 
     cursor: pointer;
     overflow: hidden;
@@ -73,7 +75,7 @@
     opacity: 0;
     pointer-events: none;
     cursor: default;
-    transform: translateX(calc(var(--notification-offset) + 24px)) scale(0.98);
+    transform: translateX(calc(var(--notification-offset) + 24px));
 }
 
 @keyframes notification-in {
@@ -103,9 +105,11 @@
     flex: 0 0 auto;
     width: 28px;
     height: 28px;
-    border-radius: 6px;
-    object-fit: cover;
-    background-color: rgba(255, 255, 255, 0.08);
+    padding: 2px;
+    object-fit: contain;
+    background-color: var(--tp-icon-plate);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
 }
 
 .Content {
@@ -114,22 +118,22 @@
 
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: var(--tp-space-1);
 }
 
 .Title {
-    font-size: 15px;
-    font-weight: 600;
+    font-size: var(--tp-font-size);
+    font-weight: 700;
     line-height: 1.3;
-    color: #fff;
+    color: var(--tp-text);
     /* Long app text must wrap instead of widening the banner. */
     overflow-wrap: anywhere;
 }
 
 .Body {
-    font-size: 13px;
+    font-size: var(--tp-font-size-sm);
     line-height: 1.35;
-    color: #c8c8cc;
+    color: var(--tp-text-muted);
     overflow-wrap: anywhere;
 
     /* A banner is a preview: three lines, no more. */
@@ -153,22 +157,23 @@
     padding: 0;
 
     font: inherit;
-    font-size: 18px;
+    font-size: 16px;
     line-height: 1;
-    color: #d8d8dc;
+    color: var(--tp-text-muted);
     background-color: transparent;
-    border: 0;
-    border-radius: 50%;
+    border: 1px solid transparent;
+    border-radius: var(--tp-radius-sm);
     cursor: pointer;
 }
 
 .Close:hover {
-    color: #fff;
-    background-color: rgba(255, 255, 255, 0.14);
+    color: var(--tp-text);
+    background-color: var(--tp-raised);
+    border-color: var(--tp-line);
 }
 
 .Close:focus-visible {
-    outline: 2px solid #7aa7ff;
+    outline: 2px solid var(--tp-focus);
     outline-offset: 1px;
 }
 
@@ -190,7 +195,6 @@
     }
 
     .Closing {
-        /* Still fade out, but in place: the swipe offset stays, nothing moves. */
         transform: translateX(var(--notification-offset));
         transition: opacity 120ms linear;
     }

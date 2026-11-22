@@ -7,6 +7,15 @@ import { t } from './i18n';
 /** Version of the host contract this app was built against. */
 export const apiVersion = TACPHONE_API_VERSION;
 
+// Game -> app pushes arrive at exactly one per-app export, routed through a
+// CommandRegistry (the Radio app keeps its registry in a leaf module,
+// src/CommandRegistry.ts, and re-exports it here). The sample has no
+// game-pushed messages, so this stays commented:
+//
+// export function OnMessageFromGame(message: object): void {
+//     registry.routeMessage(message as { c: string });
+// }
+
 export function GetTacPhoneApps(): Array<AppPanelInfo> {
     return [
         {

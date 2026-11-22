@@ -60,11 +60,30 @@ The single-host-global rule is in the root [`AGENTS.md`](../AGENTS.md)
 | `localization` | `t(key, ...args)`, `has`, `load`, `whenReady`, `language`, `onDidChange`. See [`localization.md`](localization.md). |
 | `notifications` | Toast banners. `NotificationOptions.inGame` is an additive option (`style`/`chat`) that also renders the notification in-game while the phone is closed; it changes no service and no existing caller. The wiring is documented in [`host.md`](host.md#notifications-backendnotificationsts). |
 | `options` | Register per-app options shown in the host Options panel, and read/write their values. |
-| `components` | Reusable host UI. `components.SelectMenu` is the portaled listbox select; see [`host.md`](host.md#reusable-host-components-srccomponents). |
+| `components` | Reusable host UI kit (`ThemeRoot`, `Icon`, `Button`, inputs, layout, status, overlays) plus `SelectMenu`; see [`host.md`](host.md#theme-and-reusable-host-components) and [`style.md`](style.md). |
+| `theme` | Active display variant, frozen `palette()`/`paletteOf(variant)` for canvas/SVG/OpenLayers, and `onDidChange()`. |
 | `utils` | `CommandRegistry`, `PanelContext`, `usePanel()`, `compressAndToBase64`, `decompressFromBase64`. |
 
 Panel components receive the live instance as `props.panel`; deeper components
 can use `window.TacPhone.utils.usePanel()` or `PanelContext`.
+
+## Styling
+
+Apps use the host visual language; they never ship their own palette.
+
+- Use `window.TacPhone.components` for controls, panels, status badges and
+  overlays. `ThemeRoot` wraps portals; `Panel`/`PanelHeader` provide the surface
+  and header; `StatusBadge` is the one mapping for state words.
+- App CSS may only use `--tp-*` tokens for colour, type, space and shape (layout
+  values such as grid columns and widths are fine). Do not declare a local
+  palette, `@font-face` or a font file.
+- Canvas, SVG and OpenLayers use `window.TacPhone.theme.palette()` (or
+  `paletteOf('night'|'day')` for a fixed-mode instrument) and redraw on
+  `onDidChange()`. Resolve once per variant/mode, never per frame.
+- The game draws the device bezel: the page is flush with the browser frame and
+  draws only the status strip. Do not simulate hardware.
+- `npm run check:styles` enforces raw colours, fonts, blur, `100vh`, oversized
+  radii and emoji. `SampleApp/src/SampleApp.tsx` is the canonical template.
 
 ## Localization
 
@@ -78,7 +97,8 @@ const message = window.TacPhone.localization.t('STR_ACE_Tacphone_Map_Polyline_Po
 - Keys are literal strings and live in the add-on stringtable; no `t()` at
   module scope, no fallback argument.
 - Apps in this add-on use the `Host`, `Options`, `RemoteAccess`, `Map`,
-  `Messenger` or `SampleApp` container of `addons/tacphone/stringtable.xml`.
+  `Messenger`, `Vehicle`, `Logistics` or `SampleApp` container of
+  `addons/tacphone/stringtable.xml`.
 - An app in another add-on sets `ace_tacphone_stringtable` in its config class
   and defines its own `STR_<MOD>_` keys.
 - Keys reuse base-game text where it fits (`npx tacphone-build base-strings`).
@@ -136,9 +156,13 @@ await window.TacPhone.networking.Request({ a: 'MyApp', c: 'DoThing', ...fields }
 ```
 
 The request is routed to the app's `ace_tacphone_requestProcessor` as
-`[request, clientId]` (`"local"` in-game, a WebSocket id remotely). The SQF
-handler may return JSON-serializable data or a promise. The web code validates
-data before sending it; do not duplicate type checks in SQF.
+`[_request, _clientId, _callback, _callbackArgs]`: `_clientId` is `"local"` in-game,
+a WebSocket id remotely (the handler's only hook for rejecting remote clients);
+`_callback`, called with `[_result, _callbackArgs]`, lets the handler reply on
+its own, later or more than once — such a handler returns the streaming
+sentinel `{ "__tacphone_stream": true }` and the dispatcher sends no reply of
+its own. The SQF handler may return JSON-serializable data or a promise. The web
+code validates data before sending it; do not duplicate type checks in SQF.
 
 Game → app: the game sends `{ a: 'MyApp', c: 'SomeCommand', ... }`; the host
 delivers it to the app's single `OnMessageFromGame`. Route commands with the
@@ -184,6 +208,30 @@ target?.api.doSomething();
 - Versioning is major-version matching; without `version`, the highest wins.
 - Services are page-local, never reachable from the game, and have no permission
   model: the whole UI is one trust domain.
+
+Cross-app events (beyond method calls) use the same namespace:
+
+```ts
+// Publisher (the Map app):
+window.TacPhone.interApp.publish('markers.changed', {});
+
+// Subscriber (any app), from the panel lifecycle:
+const unsubscribe = window.TacPhone.interApp.subscribe('markers.changed', () => {
+    // The payload is a ping; re-query the publisher's service for details.
+});
+// unsubscribe() on unmount
+```
+
+- `publish(event, payload?)` is synchronous and reaches every current subscriber
+  of that name, including the publisher's own panel. A publish with no
+  subscribers is a no-op.
+- `subscribe(event, handler)` returns the unsubscribe function (idempotent).
+  Return it from the panel effect cleanup; the host additionally drops a
+  subscription when the panel that was focused at subscribe time unmounts.
+- Events are pings, not a data channel. The Map app publishes `markers.changed`
+  with an empty payload (`{}`); subscribers who need marker details re-query the
+  `map` service's existing methods. Do not embed whole marker lists in the
+  payload.
 - Every tab of a tabset stays mounted, background ones included, so a background
   panel keeps its live API. `resolveAsync()` is still the routing path: it also
   brings the panel to the front and can open one that is not open at all.
@@ -198,7 +246,12 @@ into that file, and never hand-edit the generated declaration.
 
 Services in this add-on: `map` v1 and `gps` v1 (Map app), and `radio` v1
 (Radio app) — a page-local service with a `radio.frequency` chat-object
-renderer; it adds no contract change.
+renderer; it adds no contract change. The GPS service also provides
+`subscribeRouteEvents()` for waypoint reached, route completed, route replanned
+and junction taken progress. The Vehicle app (panels
+`ACE_TacPhone_Vehicle` and `ACE_TacPhone_Vehicle_Hud`) provides `vehicle` v1.
+The Logistics app provides no service; it is a consumer of
+`map.pickPosition()` for its location picker.
 
 ## Data interests
 

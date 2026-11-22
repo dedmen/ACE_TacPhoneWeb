@@ -13,6 +13,22 @@ See [`../AGENTS/apps.md`](../AGENTS/apps.md) for the app contract and
 `OnMessageFromGame`, and [`../ACE_TacPhone_Map/README.md`](../ACE_TacPhone_Map/README.md)
 for a full reference app with a larger service API.
 
+## Styling
+
+This app is also the template for the shared visual language:
+
+- Use `window.TacPhone.components` (`ThemeRoot`, `Panel`, `PanelHeader`,
+  `Button`, `KeyValue`, `StatusBadge`, inputs, overlays). Apps never import host
+  code.
+- App CSS may use layout values, but colours, type, spacing and shape come from
+  `--tp-*` tokens. Do not declare a local palette or `@font-face`.
+- Wrap portalled content in `components.ThemeRoot`; use `Icon` instead of emoji
+  or inline SVG for chrome.
+- Canvas/SVG/OpenLayers code uses `window.TacPhone.theme.palette()` (or
+  `paletteOf(variant)`) and `onDidChange()`.
+- `npm run check:styles` enforces the rules; see
+  [`../AGENTS/style.md`](../AGENTS/style.md).
+
 ## File map
 
 | Item | Path |
@@ -34,7 +50,8 @@ for a full reference app with a larger service API.
 | Lint config | `websource/SampleApp/.oxlintrc.json` |
 | Web `.gitignore` | `websource/SampleApp/.gitignore` |
 | Web entry point | `websource/SampleApp/src/main.tsx` (exports `apiVersion` + `GetTacPhoneApps()`) |
-| Panel component | `websource/SampleApp/src/SampleApp.tsx` (receives `AppProps`) |
+| Panel component | `websource/SampleApp/src/SampleApp.tsx` (receives `AppProps`, uses the host kit) |
+| Panel styles (layout only) | `websource/SampleApp/src/SampleApp.module.css` |
 | Inter-app service types | `websource/SampleApp/src/api.ts` (source of the generated `.d.ts`) |
 | App-facing host contract | `websource/packages/tacphone-api/src/index.ts` (package `@ace-tacphone/api`) |
 | Production bundle | `websource/SampleApp/dist/ace_tacphone_sampleapp.js` |
@@ -175,7 +192,12 @@ The root build scripts copy the JS output to the path registered by
 
 2. The host routes it to the app's processor,
    `ace_tacphone_SampleApp_fnc_processBrowserRequest`, called with
-   `[request, clientId]`.
+   `[_request, _clientId, _callback, _callbackArgs]`. `_clientId` is `"local"`
+   in-game or a WebSocket id remotely (the handler's only hook for rejecting
+   remote clients); `_callback`, called with `[_result, _callbackArgs]`, lets
+   the SQF handler reply on its own, later or more than once — such a handler
+   returns the streaming sentinel `{ "__tacphone_stream": true }` and the
+   dispatcher sends no reply of its own.
 3. For `c == "Increment"` the handler runs `hint _text; systemChat _text;` and
    returns a hashmap equivalent to `{ ok: true, count: N }` to the browser:
 
@@ -186,12 +208,18 @@ The root build scripts copy the JS output to the path registered by
    _result
    ```
 
-4. The panel shows a notification with body `Counter incremented to N`:
+   `Request` resolves with that reply (it rejects only on transport failure or
+   timeout), so a command the handler answers `{ ok: false, error }` still
+   resolves; the panel checks for it in the `.then()` in `src/SampleApp.tsx`.
+
+4. The panel shows a notification with the localized body
+   `Counter incremented to N` (`STR_ACE_Tacphone_SampleApp_Incremented` with
+   the count):
 
    ```ts
    const id = window.TacPhone.notifications.show({
-       title: 'SampleApp',
-       body: `Counter incremented to ${next}`,
+       title: t('STR_ACE_Tacphone_SampleApp_NotificationTitle'),
+       body: t('STR_ACE_Tacphone_SampleApp_Incremented', next),
        app: 'SampleApp',
    });
    ```
@@ -202,9 +230,9 @@ short exit animation; banners do not accumulate. The id is kept in a React ref,
 not state, because it is never rendered and should not cause a re-render.
 
 The sample does not export `OnMessageFromGame`: it needs no game-pushed
-messages. To add one, export it from `src/main.tsx`, hand the message to
-`window.TacPhone.utils.CommandRegistry`, and send with the `a` field set to this
-app. Each app has exactly one such export.
+messages. To add one, export it from `src/main.tsx` (a commented skeleton is
+there), hand the message to `window.TacPhone.utils.CommandRegistry`, and send
+with the `a` field set to this app. Each app has exactly one such export.
 
 ## The sample service API
 

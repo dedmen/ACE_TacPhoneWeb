@@ -125,11 +125,16 @@ before comparing. The native relay path does not use the extension at all.
 
 ## Security rules
 
-- `RemoteAccess.*` from a remote client is rejected by the hub; only the in-game
-  page (`"local"`) may mint codes, create shares, or kick peers. SQF additionally
-  gates `WebHost.Send` and `Client.Disconnected` to `"local"`.
-- The stored live tests use `Debug.RemoteAccess`. The hub handles it in JS,
-  gated by `gameInfo.debug`; it is not part of the app-facing contract.
+- `RemoteAccess.*` from a remote client is rejected by the hub; only the
+  in-game page (`"local"`) may mint codes, create shares, or kick peers.
+  `Debug.RemoteAccess` can do all of them, so it is gated by
+  `gameInfo.debug`: always `forbidden` in release (the flag is compile-time
+  false there), and accepted in debug builds from LAN debug clients — the
+  stored live tests drive the relay through it from outside the game.
+  SQF additionally gates `WebHost.Send` and `Client.Disconnected` to
+  `"local"`.
+- The stored live tests use `Debug.RemoteAccess`. The hub handles it in JS;
+  it is not part of the app-facing contract.
 - The share key/code is a bearer capability for the whole phone. Only render it
   in the panel; no HUD/startup toasts.
 - Relay traffic is plaintext at the server (TLS ends in nginx).
@@ -145,7 +150,9 @@ before comparing. The native relay path does not use the extension at all.
 
 ## In-game panel
 
-`RemoteAccessPanel` starts the hub on mount, polls `Status` every second, and
+`RemoteAccessPanel` starts the hub on mount, polls `Status` every second while
+its tab is visible (a hidden document or a background tab skips the
+round-trip), and
 offers: a one-time code + QR, share TTL + link + QR + revoke, connected devices
 with their first-connected time and a kick button, and Stop. `Status`, codes,
 shares and kick are answered by the hub; only `Start`, `Stop` and
@@ -183,6 +190,14 @@ relay, not from the static host; the relay answers repeat requests from its
   than two minutes without traffic.
 - CORS: `OPTIONS /ws` with `Origin: arma://ACE_TacPhone` returns that origin with
   `GET, OPTIONS, UPGRADE, CONNECT`, `*` headers and max-age 600.
+- Relay-side triage: HTTPS/WSS can look healthy (200, WSS open in ~250 ms) while
+  auth still fails. Replay one game auth frame from Node (`{t:'auth', proto:1,
+  role:'game', label:'TacPhone', hostId, secret}` — copy both from a
+  `RemoteAccess.Forward` RPT line). If the relay answers
+  `{"t":"error","code":"internal","message":"storage unavailable"}` and closes,
+  the server's storage backend is down; the in-game hub then loops
+  dial → established → auth → close forever and stays `connecting`. Fix the
+  relay deployment, not the game or the engine.
 
 ## Notes from the server implementation
 

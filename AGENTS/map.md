@@ -1,10 +1,18 @@
 # Map app (`ACE_TacPhone_Map`)
 
-Read this only for the Map app. The shared app contract/packaging is in
-[`apps.md`](apps.md); the request protocol and interests in [`sqf.md`](sqf.md).
-UI text uses `window.TacPhone.localization.t()` with the `Map` container of the
-add-on stringtable; see [`localization.md`](localization.md).
-The full reference is [`ACE_TacPhone_Map/README.md`](../ACE_TacPhone_Map/README.md).
+Read this only for the Map app's web side: the panel, markers, polylines,
+the inter-app services and the options. The game-side SQF handlers and the
+request/push tables are in [`map-sqf.md`](map-sqf.md); the terrain pipeline
+and tile options in [`map-terrain.md`](map-terrain.md); the GPS routing
+internals, debug hooks and GPS test scenarios in
+[`map-gps.md`](map-gps.md). The shared app contract/packaging is in
+[`apps.md`](apps.md); the request protocol and interests in
+[`sqf.md`](sqf.md). UI text uses `window.TacPhone.localization.t()` with the
+`Map` container of the add-on stringtable; see
+[`localization.md`](localization.md). The full reference is
+[`ACE_TacPhone_Map/README.md`](../ACE_TacPhone_Map/README.md).
+The Map's GPS vehicle performance/speed model is separate from the Vehicle app
+(`ACE_TacPhone_Vehicle`); the two do not share state.
 
 ## File map
 
@@ -12,6 +20,7 @@ The full reference is [`ACE_TacPhone_Map/README.md`](../ACE_TacPhone_Map/README.
 | --- | --- |
 | Entry and panels | `src/main.tsx` (`ACE_TacPhone_Map`, `ACE_TacPhone_Map_Placeholder`) |
 | Map view/OpenLayers, panel lifecycle, `map` service | `src/Map.tsx` |
+| Pick-mode state machine (`pickPosition`, pure, unit-tested) | `src/MapPick.ts` |
 | Map options schema and render settings | `src/MapOptions.ts` |
 | Terrain layer priority, LOD constants and planning | `src/layers/TerrainLayerPriority.ts` |
 | Layer-prioritized OpenLayers map | `src/layers/PriorityMap.ts` |
@@ -23,120 +32,53 @@ The full reference is [`ACE_TacPhone_Map/README.md`](../ACE_TacPhone_Map/README.
 | Generic layer-switcher section registry | `src/MapMarkers/LayerSwitcherRegistry.ts` |
 | Marker layer-switcher section | `src/MapMarkers/MarkerLayerSwitcherSection.tsx` |
 | Marker requests | `src/MapMarkers/MarkerApi.ts` |
-| Marker rendering, state, queue, icons, channel layers | `src/MapMarkers/MarkerLayer.tsx` |
+| Marker rendering, state, queue, icons, channel layers | `src/MapMarkers/MarkerLayers.ts` (`MarkerLayer.tsx` re-exports it for the historic import path) |
+| Pure shape-marker geometry (rectangle/ellipse rings, size parsing; unit-tested) | `src/MapMarkers/ShapeGeometry.ts` |
 | Marker channels and direction helpers | `src/MapMarkers/Channels.ts` |
 | Create/edit dialog and context menu | `src/MapMarkers/MarkerCreateDialog.tsx`, `src/MapMarkers/MarkerContextMenu.tsx` |
+| TacControl marker file schema (pure, unit-tested) | `src/MapMarkers/MarkerTacControlSchema.ts` |
+| Import/export dialog | `src/MapMarkers/MarkerImportExportDialog.tsx` |
+| Bottom-right "…" tools button and menu | `src/MapMarkers/MarkerToolsButton.tsx` |
 | Shared color swatch picker | `src/MapMarkers/ColorSwatchPicker.tsx` |
 | Pure marker color/text helpers (also the debug test hook) | `src/MapMarkers/MarkerColorUtils.ts`, `src/MapMarkers/MapTestHooks.ts` |
 | Polyline drawing and measurement styles | `src/MapMarkers/PolylineDrawing.ts`, `src/MapMarkers/PolylineMeasurements.ts`, `src/MapMarkers/PolylineDrawControls.tsx` |
 | Persisted polyline measurement overlay | `src/MapMarkers/PolylineMeasurementLayer.ts` |
+| Screen-space measurement label declutter (pure, unit-tested) | `src/MapMarkers/MeasurementLabelLayout.ts` |
 | Terrain heights | `src/MapMarkers/TerrainHeightApi.ts` |
 | GPS module (layers, tracking, navigation, shared-route flow) | `src/MapGps/GpsModule.ts` |
-| GPS React boundary, HUD and floating route editor | `src/MapGps/GpsOverlay.tsx`, `src/MapGps/GpsHud.tsx`, `src/MapGps/GpsStyles.module.scss` |
-| GPS types and debug overlay painters | `src/MapGps/GpsTypes.ts`, `src/MapGps/GpsDebugOverlay.ts` |
+| GPS React boundary, HUD and floating route editor | `src/MapGps/GpsOverlay.tsx` (renders the debug dialog through `GpsDebugOverlay.tsx` in debug builds), `src/MapGps/GpsHud.tsx`, `src/MapGps/GpsStyles.module.scss` |
+| GPS types, debug overlay canvas painters and debug dialog UI | `src/MapGps/GpsTypes.ts`, `src/MapGps/GpsDebugOverlay.ts` (painters), `src/MapGps/GpsDebugOverlay.tsx` (debug dialog, mounted only when `gameInfo.isDebug()`) |
 | GPS route orchestration and geometry | `src/MapGps/RoutePlanner.ts`, `src/MapGps/RouteSplice.ts`, `src/MapGps/SharedRoute.ts` |
+| GPS update-rate game sync | `src/MapGps/GpsUpdateRateSync.ts` |
 | GPS pure routing modules | `src/routing/*.ts` |
 | GPS terrain masks and road graph | `src/terrain/TerrainMasks.ts`, `src/roads/RoadSvgParser.ts`, `src/roads/RoadNetwork.ts` |
 | Marker notifications | `src/MapMarkers/MarkerNotifications.ts` |
 | Layer switcher | `src/LayerSwitcher.tsx` |
 | Game → app command routing | `src/CommandRegistry.ts` |
-| Messenger sharing and `map.marker` renderer | `src/MessagingBridge.ts` |
+| Messenger sharing, `map.marker` renderer, GPS-panel-owned `map.gps_route` / `map.position` renderers | `src/MessagingBridge.ts` |
 | Inter-app service types | `src/api.ts` (source of `dist/ace_tacphone_map.d.ts`) |
 | Generated/copied output | `dist/ace_tacphone_map.js`, `dist/ace_tacphone_ol.js` (facade core), `dist/ace_tacphone_map.d.ts`, `../../apps/map/data/ace_tacphone_map.js`, `../../apps/map/data/ace_tacphone_ol.js` |
 
 The map panel reads its live handle from `this.props.panel` and the host from
 `window.TacPhone`. It creates the OpenLayers map, registers the `map` service,
 and acquires the marker interest in its lifecycle; release the interest and
-unregister the service on unmount, including when map creation failed part-way.
-
-Terrain is loaded with `window.TacPhone.networking.LoadGameTerrain(config, onLayer?)`.
-The optional callback delivers each layer as soon as the host has decoded it; the
-promise still resolves to the complete `TerrainData`
-(`{ width, height, layers: [{ name, svg }] }`). `Map.startTerrainLoad()` builds
-the view and a `TerrainLayerPipeline` from the first layer (which carries
-`width`/`height`) and pushes every following layer into that pipeline; the final
-resolution calls `pipeline.finish(terrain.layers)`, which adds any layer a
-coalesced request missed. The Map never parses or splits the raw terrain SVG
-itself (the host producer does that before sending).
-
-### Terrain tile loading
-
-The view is built and fitted (`view.fit(extent)` with no `duration`, so the
-state applies immediately) as soon as the first layer arrives, before any layer
-image decodes. `TerrainLayerPipeline` then decodes and adds layers strictly in
-priority order:
-
-1. light layers, two decodes in flight:
-   `terrain`, `roads`, `townNames`, `airports`, `forests`, `rocks`, `mountains`;
-2. heavy layers, one at a time, after the reply is complete, every light layer
-   is on the map and every visible light layer's first tiles have finished
-   loading: `objects`, `countlines`. They are LOD-hidden at that view, so the
-   initial render never waits for their parse, but they are normally decoded
-   before the user zooms in.
-
-A layer that fails to decode is skipped; only an all-layer failure shows
-`STR_ACE_Tacphone_Map_TerrainError`. Waiting for the base tiles (rather than
-starting on an idle callback) keeps the multi-megabyte parse off the critical
-frame while still preparing the heavy layers early.
-
-`PriorityMap extends ol/Map` and adds the layer rank to `getTilePriority()`, so
-the single OpenLayers tile queue drains all tiles of a higher-ranked layer first.
-A source rank must be registered with `map.registerSource(source, rank)` **before**
-`map.addLayer(layer)`; the renderer keys queue entries by the source uid.
-
-`objects`, `countlines` and `mountains` use level-of-detail through
-`TileLayer.maxResolution` (hidden at `resolution >= maxResolution`, so they
-request no tiles). `mountains` is cheap to decode but its small labels are
-unreadable at a whole-map view. Tunable constants live in
-`src/layers/TerrainLayerPriority.ts`: `OBJECTS_LOD_MAX_RESOLUTION`,
-`COUNTLINES_LOD_MAX_RESOLUTION`, `MOUNTAINS_LOD_MAX_RESOLUTION`,
-`HEAVY_LAYER_SVG_CHARS` and `HEAVY_UNKNOWN_LOD_MAX_RESOLUTION`. An unknown layer
-at or above the SVG size threshold is treated as heavy; known light layers are
-never reclassified by size.
-
-Terrain layers use a fractional `zIndex` (`documentIndex * 0.01`): they keep
-their relative document order but stay below marker channel layers (1+), GPS
-layers (28-70) and the fly-to highlight (100).
+unregister the service on unmount, including when map creation failed
+part-way. Terrain loading, the tile pipeline and the tile options:
+[`map-terrain.md`](map-terrain.md).
 
 `MarkerOverlay` is mounted by `Map.tsx` and creates the `MarkerModule`; the
-module owns the marker layers, polyline drawing preview, measurement overlay and
-all marker / polyline map pointer and keyboard interactions. The overlay owns
-the React marker UI (create/edit dialog, context menu, polyline controls) and
-publishes the active channel through `MarkerChannelStore`. `Map.tsx` keeps no
-marker state.
+module owns the marker layers, polyline drawing preview, measurement overlay
+and all marker / polyline map pointer and keyboard interactions. The overlay
+owns the React marker UI (create/edit dialog, context menu, polyline
+controls) and publishes the active channel through `MarkerChannelStore`.
+`Map.tsx` keeps no marker state.
 
 `LayerSwitcher` is generic. Map add-ons inject sections through
-`LayerSwitcherRegistry`; a section can claim map layers and render its own rows.
-The marker overlay registers `MarkerLayerSwitcherSection`, which renders the
-channel checkboxes/radio and hides itself when no marker module is attached. A
-Map panel can omit the overlay to host a plain map with no marker layers,
-interactions, UI, or layer-switcher channel section.
-
-## Requests and game pushes
-
-Web → game (all through `window.TacPhone.networking.Request`, `a:
-"ACE_TacPhone_Map"`):
-
-| `c` | Purpose |
-| --- | --- |
-| `GetAllMarkers` | Initial snapshot; also seeds known names for notifications. |
-| `GetMarkerTypes` | Marker types, colors, brushes, icons. |
-| `GetMarkerChannels` | Standard plus in-use custom channels, labels and marker-placement flags. |
-| `getTerrainHeight` | Heights ASL for a batch of 2D positions, same order. |
-| `CreateMarker` | Create a marker, or update one when `marker.name` exists. |
-| `DeleteMarker` | Delete a marker by name. |
-
-The local player id and multiplayer flag come from the host's one-time
-`window.TacPhone.gameInfo` snapshot, not from a Map request. The Map awaits
-`gameInfo.whenReady()` before applying the marker snapshot.
-
-Game → web: `Marker.Upsert` (new or changed marker) and `Marker.Delete`. Both are
-routed through `mapCommandRegistry` in `src/CommandRegistry.ts`.
-
-`getTerrainHeights(positions)` in `TerrainHeightApi.ts` validates input/reply,
-batches, and shares a whole-meter coordinate cache with the persisted
-measurement overlay. Only click-per-point drawing requests heights immediately;
-freehand strokes request none.
+`LayerSwitcherRegistry`; a section can claim map layers and render its own
+rows. The marker overlay registers `MarkerLayerSwitcherSection`, which
+renders the channel checkboxes/radio and hides itself when no marker module
+is attached. A Map panel can omit the overlay to host a plain map with no
+marker layers, interactions, UI, or layer-switcher channel section.
 
 ## Marker interaction
 
@@ -148,20 +90,80 @@ The map is always north-up: the view sets `enableRotation: false` and the
 `DragRotate`/`PinchRotate` interactions are removed at map creation, so
 two-finger touch cannot rotate it.
 
-- Desktop: hover + `Delete` deletes; double-click edits
-  label/type/color/channel/direction/scale; hold left mouse 100 ms then drag to
-  move.
-- Touch/pen: hold 100 ms to lift and drag; holding until the 600 ms long-press
-  timeout (or releasing without dragging) opens edit/delete actions.
+- Desktop: hover + `Delete` deletes point markers and polylines (the hover
+  cursor is `grab` for points, `pointer` for lines, which have no whole-line
+  drag); double-click edits label/type/color/channel/direction/scale, or opens
+  the polyline vertex editor for a line; hold left mouse 100 ms then drag to
+  move a point marker.
+- Touch/pen: hold 100 ms to lift and drag a point marker; holding a marker or
+  a polyline until the 600 ms long-press timeout (or releasing without
+  dragging) opens the edit/delete menu. Moving the finger while holding a
+  polyline pans the map instead.
 - A long-press/double-click on an existing marker never opens the create dialog.
 - Dragging sends a position-only `CreateMarker` request, throttled to one per
   100 ms plus a final update on release. During a drag the local pointer wins;
-  other incoming property changes still apply. Edits send only changed
-  `label`/`type`/`color`.
+  other incoming property changes still apply.
 - New markers send `CreateMarker` with `shape`, `position`, `color`, `channel`,
   and marker properties. The game generates the `_USER_DEFINED` name.
 - The create/edit dialog shows direction and scale sliders (`-180..180`, `0..360`
-  when sent; `0.5..2`). Edits send the changed `label`/`type`/`color`/`dir`/`size`.
+  when sent; `0.5..2`). Dialog submits always send `label`, `type`, `color`,
+  `dir` and `size` (plus `channel` in multiplayer), not just the changed fields.
+- Shape markers (`RECTANGLE` / `ELLIPSE` from the game) are display-only: the
+  pointer gate in `MarkerModule.getMarkerFeatureAtEvent` makes them behave like
+  empty map for hover, drag, long-press, double-click and Delete, over the whole
+  polygon interior.
+
+### Pick mode (`pickPosition`)
+
+While a `pickPosition()` pick is active, a banner over the map invites the
+user to tap (the marker variant of the hint when `allowMarkers`), the viewport
+cursor becomes a crosshair, and one tap/click settles the shared pick: an
+empty-map tap resolves the tapped world position, a marker tap resolves the
+marker's name/label/position (snapshotted at tap time) — each with the
+temporary 48 px fly-to highlight. All other marker interactions are suspended
+for the pick's duration: in `MarkerModule` the pick branches of
+`handleMapPointerDown/Move/Up` run before the marker handlers (so no hold,
+drag, long-press create or hover cursor starts), and the double-click,
+context-menu, hover-`Delete` and vertex-drag guards also check
+`isPickActive()`. A pick tap that double-taps is swallowed by a 500 ms
+`lastPickTapAt` guard in `handleMapDoubleClick`, so the second click of the
+pair does not open the create dialog. Esc (with no marker dialog open) and
+the banner's cancel button resolve `null`; a forgotten pick is cancelled after
+120 s (`MAP_PICK_TIMEOUT_MS`, clock-based so backgrounded tabs still expire);
+unmounting the panel resolves `null` for every pending caller. The state
+machine is `src/MapPick.ts` (one active pick, joining callers share it,
+joiners never reset the timeout clock), driven from `Map.tsx` through the
+`pickActive`/`onPickTap` props on `MarkerOverlay`.
+
+## Shape markers (RECTANGLE / ELLIPSE)
+
+Shape markers arrive from the game (e.g. a TacControl import); the web UI
+cannot create or edit them (display-only, above). The marker tuple's 12th
+element `brush` names the `CfgMarkerBrushes` class; `GetMarkerTypes` returns
+the `brushes` table as `[className, name, texture, drawBorder]` rows.
+
+- Geometry: `ShapeGeometry.ts` builds the vertex ring from the size's
+  **half-extents in metres** around the position (4 corners for a rectangle,
+  96 segments for an ellipse); `dir` follows Arma's `setMarkerDir`
+  (degrees clockwise from north). Invalid sizes fall back to `[100, 100]`,
+  not the icon's `[1, 1]`.
+- Style: OpenLayers has **no per-feature style opacity** and its pattern tint
+  multiplies the color but keeps the tile opaque, so marker alpha, channel
+  dim and the custom color's alpha are **baked into the fill and stroke
+  colors** (`applyAlphaToColor`). `dynamicIconStyleFunction` re-bakes them
+  only when that product changes, which also keeps the label-offset code out
+  of the shape path. The fill starts as the solid tint with the alpha baked
+  in and swaps to the brush pattern once a **pre-tinted tile** (color and
+  alpha baked into a copy of the tile, `bakeBrushTile`) is built by
+  `loadBrushTile()`; tiles are cached per (texture, color, alpha) in
+  `sharedShapeTiles`, the base tile itself is fetched once per brush by
+  `loadBrushTexture()` (mirroring `loadMarkerIcon`, shared texture map). A
+  failed fetch keeps the solid tint. A brush with `drawBorder` gets a 2 px
+  stroke in the same alpha-baked color.
+- Debug hook: `getMapState()` markers for shapes report `geometry:
+  "Polygon"` (position from the extent center), `brush`, `size` (the stored
+  half-extents) and `fill: "pattern" | "solid"` — solid until the texture
+  lands, or permanently when the brush is unknown or its fetch fails.
 
 ## Marker creation dialog
 
@@ -193,8 +195,11 @@ two-finger touch cannot rotate it.
   `MarkerColorUtils` for rendering.
 - The live preview defers a new marker style until its tinted icon finished
   decoding, so dragging the custom color picker keeps the previous icon visible
-  instead of blinking. The shared OpenLayers icon cache is capped at 256 entries
-  in `MarkerLayer.tsx`.
+  instead of blinking. The dialog keeps only a per-color tint cache (capped at
+  64 entries in `MarkerCreateDialog.tsx`); the base icon texture is loaded once
+  per page through `MarkerLayerManager.loadMarkerIcon` and shared by the map
+  layers and the dialog. The shared OpenLayers icon cache is capped at 256
+  entries in `MarkerLayer.tsx`.
 - Marker text is optional. It is capped at 256 characters in the input
   (`maxLength`), in `MarkerApi.createMarker`/`updateMarker` and again in
   `fnc_createMarker.sqf` (`_text select [0, 256]`); an empty name stores an
@@ -220,186 +225,75 @@ two-finger touch cannot rotate it.
   marker/channel/polyline/preview state (`getMapState()`) are exposed as
   `window.__TACPHONE_MAP_TEST__` in dev/debug builds only.
 
-## GPS routing architecture
+## Marker import / export (TacControl file format)
 
-| Path | Purpose |
-| --- | --- |
-| `src/routing/RouteTypes.ts` | Pure travel-mode, vehicle-performance, route-leg, plan-request and debug-grid types. |
-| `src/routing/AStar.ts` | Dependency-free weighted A* and binary min-heap shared by the road graph and grid search. |
-| `src/routing/SpeedModel.ts` | Every speed/ETA formula: maxSpeed cap, force-balance climb, slope, surface, forest width/turning, boat water coefficients. |
-| `src/routing/TerrainGrid.ts` | 8-neighbor grid A*, line-of-sight simplification, the debug planning grid and the optional land-only/water-buffer search. |
-| `src/routing/WaterCorridor.ts` | Foot path coast splitting, water-run detection, corridor bounds and detour guard for the fine water-corridor re-plan. |
-| `src/routing/RouteLegInfo.ts` | Hover leg speed/time and the span from the previous waypoint or player to the next waypoint. |
-| `src/routing/RouteMetrics.ts` | Projection, remaining distance/ETA, bearing and the correct leg index for a flattened segment. |
-| `src/routing/FollowZoom.ts` | Follow zoom radius/resolution: one minute of travel ahead, at least a 200 m radius while stationary. |
-| `src/routing/TurnInstructions.ts` | Turn classification, next maneuver, point-at-distance, next waypoint. |
-| `src/routing/DeviationTracker.ts` | Off-route timer, waypoint progress, arrival and auto-repath trigger. |
-| `src/routing/VehicleChange.ts` | `GPS.VehicleChanged` parsing and the 350 ms debouncer. |
-| `src/terrain/TerrainMasks.ts` | Lazy SVG parsing, raster masks, passability, water queries and planning bbox. |
-| `src/roads/RoadSvgParser.ts` | Parses the `roads` SVG layer into stroked polylines, skips `*Fill` paths and computes `width = strokeWidth - 2`. |
-| `src/roads/RoadNetwork.ts` | Width-aware graph: 0.5 m node merge, endpoint/endpoint and endpoint/segment snapping (capped at 30 m), crossing splits, nearby-node bridges, nearest-node queries and A*. |
-| `src/MapGps/RoutePlanner.ts` | Orchestration only: air/boat/foot/ground strategy, road route + off-road connectors, grid fallback, leg splitting and cancellation. |
-
-Ground routing first tries the road graph (snapped within 500 m, off-road
-connectors to/from the road) and falls back to the terrain grid. Forest and
-water masks are rasterized from the terrain layers; the roads mask uses the
-`lines` variant, not the filled surface. Masks are rasterized with a 2x
-supersampled canvas and the maximum alpha in each 2x2 block (alpha cutoff 8), so
-a faint beach does not become water in Firefox while it stays land in Chrome.
-Road edges still use the vehicle force-balance model; they only skip
-`terrainCoef` and the forest penalty. Default ground routing snaps up to 1500 m
-to the road graph and biases road edges by `0.8×` in the search only; the route
-panel's `Fastest route` toggle instead plans both the road graph and the grid
-and keeps the lower real ETA. Forest off-road speed is strongly penalised, and
-short ground legs are acceleration-limited from the previous leg's average
-speed (`a ≈ 3 m/s²`), so a road entered from a track speeds up a little instead
-of becoming artificially slow. A non-amphibious ground route keeps water legs
-as `passable: false` (red/dashed, hover label `Not passable`) and prices them at
-the on-foot swim speed so the ETA remains showable.
-`TerrainHeights` builds a bounded 32x32 coarse height grid per plan (10 m
-minimum spacing, chunked requests, LRU + long-lived peak/ring cache) and both
-the road graph and the grid A* price the slope. `RoadSvgParser` flips the SVG
-top-down Y to world bottom-up Y; without that flip the road graph is mirrored
-vertically and routes draw over water. Foot paths are validated at
-1 m after the path exists and re-planned with a 25 m penalty around a failed
-section; fine samples are not cached. The debug overlay is only shown when
-`window.TacPhone.gameInfo.isDebug()`; it uses OpenLayers image layers at about
-35% alpha and can scan the current viewport even without a route. It is not
-part of the normal HUD.
-
-Foot routes get a second, bounded water-corridor pass: the path is split at the
-coast, each avoidable water run is re-planned on a local fine raster with
-`avoidWater` and a 3 m water buffer, and the swim is kept only when the land
-replacement is slower or an absurd detour. If water remains, the pair is
-searched again with water priced at 10× so it prefers the faster land route or
-the shortest swim; the displayed ETA still uses the real swim speed. While the
-route editor is open, hovering the planned/active route line shows the actual
-leg type (`Road`, `Track`, `Trail`, `Rail`, `Off-road`, `Forest`, `Swim`/`Land`),
-its average speed and ETA, and the span from the previous waypoint or the player
-(whichever is closer) to the next waypoint. Route hover uses the OpenLayers
-`map.on('pointermove')` event and projects the pointer onto the route geometry;
-a 20 px distance threshold replaces vector line hit-testing, which is
-unreliable for lines in Firefox at low zoom. The HUD target bearing uses a 20 m
-forward lookahead. Road-turn cues/voice announcements are limited to road-graph
-legs **and** to real junctions (three or more road branches); a bend in one road
-or two road ends meeting head-to-head is silent. A junction gets one advance cue
-when it first comes within 500 m and one final cue within 100 m; each cue is
-spoken at most once per junction, and the spoken distance is the real distance
-in 10 m steps (not a fixed 500 m bucket). Each surface transition is announced
-once within 500 m, and a transition at the same junction suppresses the
-duplicate turn cue.
-
-## Map tests
-
-`test/` has game-free unit modules (`test/unit/`) and live scenarios. The unit
-runner needs no game: `gps-speed` pins the `legSpeed` speed model (maxSpeed caps,
-climb, slope/crawl, water and surface costs), `gps-splice` the route
-geometry/splice helpers and the shared-route codec, `gps-advisor` the
-transport-mode advisor state machine (injected clock, no timers), `gps-routing`
-the route metrics, turn instructions, deviation tracker, vehicle-change parsing
-and the road graph's 0.5 m node merge, `gps-payload` the `map.gps_route`
-contract plus the "do not import browser-only modules" guard, and
-`terrain-layer-priority` the layer rank/LOD table (exact/alias matching, unknown
-size classification, sort stability and the input array not being mutated),
-`gps-water-corridor` the foot coast split/water-run/corridor/detour helpers, and
-`gps-leg-info` the hovered leg speed/time and next-waypoint span. Run them with
-`npm run test:unit -- --verbose`.
-
-The live Node scenario is `marker-protocol` plus the GPS parts of `gps-protocol`;
-Playwright runs `marker-channels`, `marker-ui`, `polyline-draw`, `polyline-edit`,
-`map-view`, `map-tiles`, `gps-panel`, `gps-route`, `gps-shared` and
-`gps-shared-messenger`. Set `TACPHONE_TEST_BROWSER=firefox` (after
-`npx playwright install firefox`) to run the same browser scenarios against
-Firefox; terrain-mask/rasterization changes must pass both engines. Browser scenarios create a new flexlayout tab, open the
-Map or GPS through the app chooser and wait for a quiet terrain-tile period
-before asserting. `map-tiles` checks the priority order through
-`getViewState().tiles` (`priority`, `activatedAfterMs`), that heavy layers are
-LOD-hidden at coarse zoom and still load after zooming in, and that every
-terrain row appears once in the layer switcher; it skips heavy-layer checks when
-the test map does not export them. `marker-channels`
-checks the singleplayer Group layer and custom colors in any session, and logs
-that the multiplayer-only checks (second channel, active-channel radio and
-inactive-channel dimming) were skipped when Arma reports singleplayer. In
-multiplayer it also covers layer visibility, active-channel dimming and custom
-RGBA colors. `polyline-draw` covers mouse clicks, touch taps and freehand
-strokes. `polyline-edit` opens the context menu on a created polyline, drags one
-vertex, saves, checks `GetAllMarkers`, then drags again and cancels; it uses
-`getMarkerPixels(name)` and `polyline.points` from the debug hook and compares
-menu/button text through `t('STR_...')` values, not English literals. All are
-deterministic and headless-capable and use DOM, attribute,
-geometry and `getComputedStyle()` assertions; canvas state is checked through
-`window.__TACPHONE_MAP_TEST__` (`getMapState()` plus the pure color helpers),
-not pixels. Local OCR/image analysis is allowed on the machine without a cloud
-service; AI image analysis only through `@LocalAgentHigh` on the maintainer's
-machine after asking the user.
-See [`../ACE_TacPhone_Map/test/README.md`](../ACE_TacPhone_Map/test/README.md).
-
-### GPS debug hooks and scenarios
-
-`window.__TACPHONE_MAP_TEST__` (dev builds or `gameInfo.debug`) exposes the GPS
-module as well:
-
-- `getGpsDebugState()` returns a plain snapshot of the module fields (not the
-  throttled `state`): fix/heading/position/speed, mode and `detectedMode`,
-  `waterCapable`, planning/navigating/calculating/rotating/mapRotation,
-  offRoute/stale/arrived, the waypoint list, the active route (source, distance,
-  ETA, remaining, per-leg mode/kind/distance/ETA/pointCount/source), the shared
-  preview, the advisor prompt, the status, the debug counters (`fixCount`,
-  `vehicleChangesApplied`, `repathCount`) and per-layer feature/dash/colour
-  state plus the player icon. `repathCount` only counts auto-repairs that
-  actually replaced the route.
-- `getRouteDebugSnapshot()` returns the full planner result for live
-  inspection: every leg point, the flattened geometry and leg starts, turn and
-  deviation state, and the debug-grid metadata. Use it through the host's
-  debug-only `window.__TACPHONE_DEBUG_EVAL__` when a route looks wrong.
-- `test/tools/find-town.mjs --name Neochori` reads the terrain `townNames`
-  layer and prints the matching world coordinates; use it to describe routing
-  fixtures around named places. It is not part of `test:map`.
-- `test/tools/replan-room.mjs --room <name>` replays a shared route from a
-  Messenger room through the real `messenger` service and prints the replanned
-  legs. It is the reusable diagnostic for user-reported routing cases (for
-  example `--room testRoom`); it is not part of `test:map`.
-- The debug dialog's cost/height overlays have an alpha slider and a hover
-  readout. The readout samples the same grid (`Height`, `Cost`, `Surface`,
-  `Passable`, `Slope`) under the pointer.
-- `gps.*` forwards `setWaypoints`, `addWaypoint`, `clearWaypoints`,
-  `calculateRoute()` (resolves after planning), `startNavigation`,
-  `stopNavigation`, `setMode`, `setPlanning`, `openSharedRoute`,
-  `startSharedRoute`, `discardSharedRoute`, `acceptAdvisor`, `dismissAdvisor`,
-  `setLiveUpdates`, `applyFix`, `applyVehicle`, `getTerrainBounds`, `getPixel`
-  and `queryWater`. Every forwarder no-ops while no GPS panel is mounted.
-
-The browser helpers live in `test/lib/gps-page.mjs` (`openGpsPage`,
-`getGpsDebug`, `waitForGpsDebug`, `gpsCall`, `gpsT`, `gpsPixel`, `pointAt`,
-`distance`). `gps-panel` covers the HUD, the travel-mode reply, the options and
-the interest; `gps-route` covers waypoint clicks, per-mode planning, route-leg
-hover, start/stop and follow; `gps-shared` drives the shared-route preview/discard/bad
-payload/start-join/replace-confirmation path through the `map` service;
-`gps-shared-messenger` walks the real `Share route` → Messenger card → preview →
-Start path (needs a `__A3_DEBUG__` game and skips otherwise). `gps-protocol`
-(Node) checks `GetPlayerTravelMode`, `Interest.Set` starting and stopping the
-10 Hz `GPS.Update` push, and a pre-encoded `map.gps_route` envelope stored
-byte-identically by the Messenger server.
-
-**Testing rule for GPS:** assert terrain-relative invariants, never a specific
-terrain feature. Coordinates come from `pointAt(state.position, …)` and are
-clamped by `getTerrainBounds()`, so a route assertion must not depend on where
-the map designer put roads or water. Pause live pushes
-(`setLiveUpdates(false)`) and feed synthetic fixes when the test needs a
-deterministic position/speed. Every scenario clears waypoints, stops
-navigation and restores option values in `finally`.
-
-The route summary's ETA always shows the route's own expected estimate
-(`remainingEta`), so it stays meaningful while the player is standing still; it
-only falls back to `--` when there is no route or no remaining ETA.
-
-`npm run test:gps-interactive` is the opt-in interactive tier (a human in a
-vehicle). It is not in `test:map`, `test:all` or any default listing, and refuses
-to run without `$env:TACPHONE_GPS_INTERACTIVE = '1'` or `--opt-in`.
-`gps-water-interactive` uses the debug-only `Debug.PrepareBoat` and
-`Debug.PrepareWaterVehicle` helpers to spawn the boat/vehicle and teleport the
-player beside it, then plans the Web UI's road/water/road waypoints.
-
+- Entry point: a fixed 40×40 **"…"** button bottom-right of the map
+  (`MarkerToolsButton.tsx`, same chrome as the layer switcher and polyline
+  controls; rendered only when `interactive`, so the GPS panel never shows it).
+  Its menu — the MarkerContextMenu pattern (pointerdown/up guard, Escape,
+  outside-pointerdown close, `role="menu"`) — offers **New marker** (create
+  dialog at the current view center) and **Import / Export** (the dialog
+  below). The corner is the only place free: top-right has the layer
+  switcher and the polyline button, and GPS mode parks its cards bottom-right.
+- The dialog (`MarkerImportExportDialog.tsx`, centered, same surface language
+  as the create dialog) has two sections. The in-game sandbox has **no file
+  system at all** (the page loads in a `blob:` iframe), so the dialog
+  feature-detects `SUPPORTS_FILES` (same check as the host's `IsArma()`) and
+  only offers file controls off that path:
+  - **Export**: `MarkerLayerManager.getAllMarkers()` (every registered point
+    and polyline marker) → `serializeTacControlMarkers()`. Two ways out: a
+    **Download markers** button (`Blob` + `URL.createObjectURL` + anchor
+    `download` as `tacphone-markers.json`, desktop only) and **Show JSON** —
+    a read-only textarea with the JSON (pre-selected on open) plus a **Copy**
+    button (`navigator.clipboard.writeText` with a select-all + localized
+    "copy manually" fallback). The JSON box is the in-game way out.
+  - **Import**: a **Choose file…** button
+    (`<input type="file" accept=".json,.txt">` + `File.text()`, desktop
+    only) and a **paste textarea** (the in-game path) feed the same
+    `parseTacControlMarkers()` → per-marker checkbox list (markers whose name
+    already exists are unchecked and locked, like TacControl). The newest
+    input source wins: choosing a file supersedes stale paste-box text, and
+    the box re-parses only after the user edits it. The Import button
+    therefore parses on the first press and imports the checked markers on
+    the second, and is disabled while nothing is checked (e.g. every name
+    already exists). Each marker goes through the normal create path
+    (`MarkerModule.createMarker` → `MarkerApi.createMarker`), so game-side
+    defaults, dir/channel normalization and text clamping all apply.
+- File format: one JSON object keyed by marker id, each value
+  `{id, type, color, dir, pos:[x,y,z], text, shape, alpha, brush, size,
+  channel, polyline:[[x,y],…]}` — TacControl's exact schema (see
+  `plans/PLAN_MAP_COMPLETENESS.md` §2 for the origin and
+  `H:\TacControlDev\MarkerExportInsurgencyTakistan.txt` for a sample).
+  `size` is a **string** (`"1,1"`), not a number or tuple.
+- Field mapping (`MarkerTacControlSchema.ts`, pure and unit-tested in
+  `test/unit/marker-import-export.unit.mjs`): `id`→`name` (importing the same
+  file twice updates the same markers), `text`→`label`, `pos`→`position` (z
+  dropped), `size` parsed to a tuple, `channel` `-1`→`0` (TacControl's default
+  → Global), empty or TacControl's `Empty` `type` omitted so the game
+  applies its default icon (an unknown type would simply not apply in
+  setMarkerType), `dir`/
+  `alpha`/`color`/`brush` pass through, polyline pairs flattened.
+  `POLYLINE` (with points), `RECTANGLE` and `ELLIPSE` are sent as `shape`
+  (all valid `setMarkerShape` values); a bare `ICON` is omitted so the game
+  applies its default. Export writes the TacControl default brush `Solid`;
+  the game push tuple's 12th element carries the stored brush, which is
+  what the web UI uses for the shape fill pattern.
+- Open path: `openMarkerImportExport()` on the `MarkerOverlayHandle`
+  imperative handle (`markerUiRef` in `Map.tsx`), kept for future triggers
+  beyond the corner menu. Not on `MapApi` on purpose (like the create dialog).
+- In-game: the file picker and the download button are hidden entirely
+  (`SUPPORTS_FILES`, above); the paste box and the Show-JSON/copy box are
+  the in-game paths. On desktop both file controls stay available, and a
+  failed download shows a localized "not supported in this browser" line.
+  Live in-game verification (paste → create, show → copy round trip) is
+  still open (see `TODO.md`).
+- Test hooks: `data-testid="marker-tools-button"`, `marker-tools-menu`,
+  `marker-tools-new`, `marker-tools-import-export`,
+  `marker-import-export-dialog`, `marker-import-export-close`,
+  `marker-import-export-button`, `marker-import-export-show-json`,
+  `marker-import-export-json-view`, `marker-import-copy`,
+  `marker-import-choose-file`, `marker-import-file-input`,
+  `marker-import-paste`, `marker-import-submit`.
 
 ## Marker channels
 
@@ -423,6 +317,15 @@ player beside it, then plans the Web UI's road/water/road waypoints.
   it, and there is no channel selector or radio. The Web UI resolves the
   outgoing channel to 3 before sending; SQF does not re-check `isMultiplayer` or
   the channel type.
+- The initial load falls back to the singleplayer shape when
+  `gameInfo.whenReady()` takes longer than the marker request timeout (markers
+  must render either way). The manager keeps listening for the real game info:
+  a late arrival flips the multiplayer flag, reconfigures the channel layers and
+  reroutes markers to the channel their game data names (kept on the feature as
+  `rawChannel`, because the singleplayer fallback buckets everything into
+  channel 3). The apply is idempotent, so the normal load cannot double-
+  configure; if the channel list is still loading when the info lands, it is
+  deferred until `GetMarkerChannels` settles.
 
 ## Polyline drawing
 
@@ -461,15 +364,36 @@ for mouse, touch, and pen.
   text is data-only: Arma does not display it, and the Map never renders it.
 - Every client, including the creator, rebuilds the measurement overlay for a
   tagged polyline from its geometry and terrain heights. Heights are fetched
-  lazily once the polyline is visible.
+  lazily once the polyline is visible, through `resolveTerrainHeights`
+  (`TerrainHeightApi.ts`): a per-session whole-meter cache, duplicate
+  positions requested once, in-flight dedupe, and missing points split into
+  `GetTerrainHeight` sub-requests of 256. Direct `getTerrainHeights` callers
+  are capped at 1024 positions (the game rejects above that with
+  `too-many-positions`) and reject a non-array/non-finite reply.
+- A polyline height backfill applies all resolved heights through
+  `PolylineDrawing.setPointHeights`, one `pointsRevision` bump and one layer
+  change per batch instead of one per vertex.
 - `PolylineMeasurementLayer` only draws when the polyline's screen-space
   bounding box is large enough (`60_000 px²` area or a `320 px` span fallback).
   Height requests are skipped while zoomed out.
+- Persisted measurement labels of several visible polylines are decluttered
+  once per view change (and on feature/channel changes, including height
+  backfills): `MeasurementLabelLayout.layoutMeasurementLabels` runs a greedy
+  screen-space pass over the label descriptors of every visible polyline
+  (`createPolylineMeasurementLabels`), in marker-name order, nudging a colliding
+  label through a fixed vertical ladder (0, ±20, ±40 px) before dropping it.
+  The result is deterministic for a view, baked into the per-feature style
+  cache through a layout generation in the cache key, and re-resolved on
+  `moveend`. The drawing preview (a single line) is not decluttered.
 - The preview layer sits above markers and is not in the layer switcher; the
   persisted measurement overlay is also untitled and excluded from hit-testing.
-- Polyline markers are editable in the web UI: the context menu offers
-  **Edit polyline** (`STR_ACE_Tacphone_Map_ContextMenu_EditPolyline`) for
-  `_USER_DEFINED` polylines, which calls `MarkerModule.beginPolylineEdit(name)`.
+- Polyline markers are editable and deletable in the web UI: the context menu
+  (right-click, or a touch hold) offers **Edit polyline**
+  (`STR_ACE_Tacphone_Map_ContextMenu_EditPolyline`) and **Delete** for
+  `_USER_DEFINED` polylines, and a mouse double-click on the line opens the
+  editor as well. **Edit polyline** and the double-click both call
+  `MarkerModule.beginPolylineEdit(name)`; the menu **Delete** and the hover
+  `Delete` key both go through the name-based `DeleteMarker` request.
   The panel then shows `Editing polyline` / `Drag a point to move it` with `Save`
   and `Cancel` only; the color picker and click-per-point toggle are hidden.
   Only existing vertices can be moved (no adding/removing), a press within
@@ -500,6 +424,15 @@ local player's own marker (known limitation).
 
 Each mounted Map panel registers service `map`, version `1`, from `src/Map.tsx`:
 
+The Map panel also publishes the inter-app event **`markers.changed`** whenever
+its web marker state settles — game pushes (`Marker.Upsert`/`Marker.Delete`),
+queued operations, the initial snapshot, and the game's echoes of local UI
+edits (create, edit, drag, delete, channel change) all settle through
+`applyUpsert`/`removeMarkerFeature` in `MarkerLayers.ts`, which call the one
+`publishMarkersChanged()` helper. The payload is a ping: `{}`. Subscribers who
+need marker details re-query the `map` service's existing methods (for example
+`hasMarker`) — the marker list is never embedded in the payload.
+
 | Method | Meaning |
 | --- | --- |
 | `flyTo({ x, y, bbox?, resolution?, animate?, highlight? })` | Move the view. `bbox` is `[minX, minY, maxX, maxY]`; it overrides the center and fits the box to the viewport. Omit `resolution` to keep/fit the zoom; `animate: false` jumps. `highlight: true` draws the temporary glowing box/circle. Calls before the terrain layers are ready are queued. |
@@ -507,6 +440,7 @@ Each mounted Map panel registers service `map`, version `1`, from `src/Map.tsx`:
 | `isReady()` | True when the map and terrain view exist. |
 | `hasMarker(name)` | True while a marker with that internal name is on the marker layer. |
 | `focusMarker(name, options?)` | Flies to the marker and fits a default 800 m box for icon markers (or `options.bbox`); `options.highlight` shows a 48 px glow around an icon, or the geometry box for a polyline. If the marker is gone and `options.fallbackPosition` is set, it opens that position, shows the same highlight and a "Marker no longer exists" notification. Resolves `false` when there is neither a marker nor a fallback; it waits for the initial marker snapshot before deciding. |
+| `pickPosition(options?)` | Enters pick mode and resolves `{ kind: 'marker', marker, name, position }` when the user clicks an existing marker (only with `options.allowMarkers`), `{ kind: 'position', position }` for the tapped world position, or `null` on Esc, the banner cancel button, the 120 s safety timeout or panel unmount. `options.initial` jumps the view center there (no animation) before the user taps. One pick per panel; concurrent callers share the pending promise and the first caller's timeout clock. |
 
 A **GPS panel** additionally registers service `gps`, version `1`. Its API
 inherits every `MapApi` method and adds:
@@ -515,11 +449,31 @@ inherits every `MapApi` method and adds:
 | --- | --- |
 | `openSharedRoute(route)` | Opens a validated `map.gps_route` payload as a preview in that GPS panel. |
 | `startRouteTo(position, options?)` | Plans a route to `[x, y]` for the player's current detected mode and, by default, starts following it. `options.replace` defaults true; `options.start` defaults true. This is the "Show me how to get there" entry point for other apps. |
+| `subscribeRouteEvents(listener)` | Subscribes to `GpsRoutingEvent`s from the panel and returns an idempotent unsubscribe function. No events are produced while the GPS panel is not registered. |
+| `getRouteRevision()` | Revision of the active route, or `0` while no route is active. |
+
+`GpsRoutingEvent` is a discriminated union on `kind`; every event carries
+`revision` (the route it belongs to) and `at` (Unix ms). The events are:
+
+| `kind` | Payload |
+| --- | --- |
+| `waypointReached` | `waypointIndex`, `remainingWaypoints`, full route `distance`/`eta`, remaining `remainingDistance`/`remainingEta`. |
+| `routeCompleted` | Full `distance`/`eta` and the completion `at`. |
+| `routeReplanned` | `reason` (`offRoute`, `vehicleChange`, `manual`), `previousRevision` and `previous: { distance, eta }`, plus the new `distance`/`eta`. |
+| `junctionTaken` | The passed `junction` position and `legIndex`, the `turn` taken, and `next` (kind `left`/`right`/`straight`/`enter-road`/`leave-road`, `distance`, `eta`, optional `position`). Only real road junctions (three or more branches) are published. |
+
+Consumers compare `event.revision` with `getRouteRevision()` (or keep the latest
+seen revision) to ignore events from a route that was replaced.
 
 A regular Map panel **never** registers `gps`, so a GPS command can never be
 routed to a plain Map panel. `gps` is the GPS-as-a-superset-of-Map relation:
 resolve `gps` for route commands (and map commands on the same panel), or
-`map` for map-only commands.
+`map` for map-only commands. The spread is literal in
+`buildAndRegisterMapApi()` (`{ ...api, openSharedRoute, startRouteTo }`), so
+a new `MapApi` method such as `pickPosition` reaches GPS panels automatically.
+Picking works on the read-only GPS view too: the pick branches in
+`MarkerModule` run before the `isInteractive()` (GPS) gate, so empty-map and
+marker taps still resolve the pick while marker editing stays suspended.
 
 Coordinates are world/map units, not latitude/longitude. Consumers should
 `resolveAsync({ service: 'map', ... })` or `resolveAsync({ service: 'gps', ... })`
@@ -527,8 +481,10 @@ so the panel is opened if needed and brought to the front; a background tab is
 live but hidden. The generated
 `dist/ace_tacphone_map.d.ts` exports `MapApi`, `GpsApi`, `MapViewState`,
 `MapFlyToOptions`, `MapBoundingBox`, `MapFocusMarkerOptions`,
-`GpsStartRouteOptions`, `MAP_SERVICE`, `MAP_SERVICE_VERSION`, `GPS_SERVICE`, and
-`GPS_SERVICE_VERSION`.
+`MapPickPositionOptions`, `MapPickPositionResult`, `GpsStartRouteOptions`,
+`GpsReplanReason`, `GpsManeuverKind`, `GpsNextManeuver`, `GpsRoutingEvent`,
+`GpsRoutingEventListener`, the four event interfaces, `MAP_SERVICE`,
+`MAP_SERVICE_VERSION`, `GPS_SERVICE`, and `GPS_SERVICE_VERSION`.
 
 `MarkerLayerManager` backs those methods: `hasMarker()`, `whenMarkersLoaded()`
 (resolves after the initial snapshot, also on failure or destroy),
@@ -566,6 +522,16 @@ types (`MessengerApi`, `ChatObject`, `MessengerObjectRenderer`); it never import
   it only when no renderer is registered (for example the Map app is closed),
   opening the Map through `resolveAsync()`. Messenger has no map-specific code.
 
+- **Position messages**: the Messenger composer attaches a `map.position`
+  chat object (`{ position: [x, y] }`, version 1; the pure contract is
+  `src/MapGps/PositionChatObject.ts`, unit-tested). The object carries no
+  serialized action. While a GPS panel is mounted the bridge registers a
+  `map.position` renderer (refcounted together with the `map.gps_route` one):
+  its `describe()` returns the stored preview plus an `actionLabel` ("Show me
+  how to get there"), and its `activate()` resolves the `gps` service with
+  `openIfMissing` and calls `startRouteTo(position)`, planning and starting
+  the route with the panel's default Replace/Start behaviour. Without a GPS
+  panel the card is a plain, non-interactive position display.
 
 ## Options (`src/MapOptions.ts`)
 
@@ -580,87 +546,107 @@ The Map registers its schema from `init()` and reads it through
 | `pixelRatio` | select `device`/`1.5`/`1` | `device` | `Map.setPixelRatio()` cap |
 | `tilePreload` | select 0/1/2 | 0 | `TileLayer.preload` |
 | `smoothScaling` | boolean | true | canvas smoothing + `ImageTileSource.interpolate` |
+| `gpsRotateWithPlayer` | boolean | true | GPS camera follows the player heading |
+| `gpsAutoRepath` | boolean | false | recalculate the route after deviating |
+| `gpsSpeech` | boolean | true (final default undecided) | speak the voice guidance cues; off silences `speakGuidance()` entirely, visual turn indicator and route guidance unchanged |
+| `gpsUpdateRate` | select 10/30 | 10 | game-side `GPS.Update` push rate in Hz |
 
 Presets `weak`, `balanced` and `desktop` are stateless shortcuts rendered as
 buttons; they call `options.apply()` and write the individual values.
 
-`Map.tsx` keeps only the terrain metadata in `terrainSource`;
-`TerrainLayerPipeline` owns the decoded images, tile layers and per-layer
-statistics, and `rebuildTerrainLayers()` restarts it with a new tile grid while
-reusing cached images. `getViewState()` reports `ready`, `resolution`,
-`pendingLayers`, `terrainDataReady`, `terrainError`, the aggregate tile counters,
-`quietForMs`, `settled` (which now also requires `pendingLayers === 0` and the
-complete terrain data) and, per layer, `name`, `priority`, `pending`,
-`lodVisible`, `maxResolution`, `activatedAfterMs`, `firstTileStartMs`, `error`
-and the tile counters.
+`gpsUpdateRate` is game-side: `src/MapGps/GpsUpdateRateSync.ts` (started from
+`init()`) sends it to the game as a `SetGpsUpdateRate` request and marks the
+rate sent only when the request succeeds. The value is re-sent after `init()`
+because the saved layout (and its stored options) can arrive late, and a failed
+send is re-sent on the next Map option change (any option, not just a rate
+change); an already-sent value is not re-sent unless it changes.
 
-The terrain tile size is the `tileSize` Map option: 256, 512 or 1024 px. The
-default is 256 on a mobile device and 512 otherwise; `isMobileDevice()` uses a
-coarse pointer, or a small screen with touch. 1024 is never selected
-automatically: there is no reliable "performant computer" signal in the browser.
-A larger tile reduces the per-tile SVG replays but delays the first visible
-terrain and multiplies canvas memory; `test/benchmark/tile-size.mjs` measures the
-tradeoff (a 1280x900 viewport: ~98 ms at 128 px, ~35 ms at 256 px, ~16 ms at
-512 px, with the first tile crop within 1.3-2.2 ms for all three). On a real
-10-layer map, `map-terrain-live.mjs` measured 256 px ahead of 128 px (open 6.2 s
-vs 6.5-8.0 s, deep zoom 0.93-0.99 s vs 1.29-1.41 s) while a 512 px run stalled
-without completing. With the in-game terrain cache active, a repeated load opened
-in 3.47 s and the heavy layers were decoded at ~2.2 s, after the base tiles had
-finished. `effectiveTileCacheSize()` scales the `tileCacheSize` option by
-`(128 / tileSize)²` (floor 8) so changing the tile size keeps the memory
-footprint roughly flat. Terrain tile sources use `transition: 0`: a cross-fade
-would keep and rasterize both zoom levels during every zoom, doubling the tile
-canvases and the allocation/GC pressure. GPS mode forces `preload >= 2` even
-when the user option is 0, because rotating in place otherwise exposes unloaded
-corner tiles as black squares. Changing a tiling option disposes and rebuilds
-only the tile layers; the terrain SVG is not requested from the game again, and
-hidden layers stay hidden.
-`pixelRatio` is applied live with `Map.setPixelRatio()`. The view's zoom-out
-limit uses a fixed 256 px reference, so it stays independent of the tile size.
+The terrain/tile options in depth (defaults by device, cache scaling,
+`getViewState()`, why 1024 is never auto-selected):
+[`map-terrain.md`](map-terrain.md#tile-size-cache-and-pixel-ratio).
 
-## Data interest
+## Data interests
 
-The interest is `ACE_TacPhone_Map.markers` (`MAP_MARKERS_INTEREST` in
-`src/Map.tsx`, `INTEREST_MARKERS` in `../../apps/map/script_component.hpp`).
+- `ACE_TacPhone_Map.markers` — the panel acquires it before requesting
+  `GetAllMarkers` and releases it on unmount (including partial
+  map-creation failure), so the game is already pushing updates when the
+  snapshot arrives. The host reference-counts it per page; several Map panels
+  share one interest, and reconnect re-announces it.
+- `ACE_TacPhone_Map.gps` — the GPS panel holds it while mounted; the game
+  pushes `GPS.Update` at the `gpsUpdateRate` option's rate and
+  `GPS.VehicleChanged` on board/dismount. Per-frame data is never pushed
+  without the interest.
 
-- The panel acquires it before requesting `GetAllMarkers`, and releases it on
-  unmount (including partial map-creation failure). Request order guarantees the
-  game is already pushing updates when the snapshot arrives.
-- While nobody holds it, the game installs no marker event handlers and does no
-  marker work. The Map still shows its last snapshot.
-- The host reference-counts it per page; several Map panels share one interest,
-  and reconnect re-announces it.
+The game-side handler behaviour (no marker work while unheld, the respawn
+re-arm, the idempotency guards) is in
+[`map-sqf.md`](map-sqf.md#data-interests).
 
-The GPS panel uses a second interest, `ACE_TacPhone_Map.gps`
-(`INTEREST_GPS` in `../../apps/map/script_component.hpp`). While it is held, the
-game runs a `GPS_UPDATE_INTERVAL` (0.1 s) per-frame handler that pushes
-`GPS.Update` with the player position, camera view direction, heading, speed and
-velocity, and installs `GetInMan`/`GetOutMan` on the player to push
-`GPS.VehicleChanged`. Per-frame data is never pushed without the interest. The
-per-frame handler and the vehicle handlers have separate idempotency guards, so
-a `player` that is still null at activation does not stop the handlers from
-being installed later. Starting a shared-route preview joins the nearest point
-and confirms in the card before it replaces a running route; the in-game browser
-does not reliably show a native `confirm()` dialog, so the Map never uses one.
+## Tests
 
-## Game-side handlers (`../../apps/map/functions`)
+`test/` has game-free unit modules (`test/unit/`) and live scenarios. The unit
+runner needs no game: `gps-speed` pins the `legSpeed` speed model (maxSpeed caps,
+climb, slope/crawl, water and surface costs), `gps-splice` the route
+geometry/splice helpers and the shared-route codec, `gps-advisor` the
+transport-mode advisor state machine (injected clock, no timers), `gps-routing`
+the route metrics, turn instructions, deviation tracker, vehicle-change parsing
+and the road graph's 0.5 m node merge, `gps-payload` the `map.gps_route`
+contract plus the "do not import browser-only modules" guard, and
+`terrain-layer-priority` the layer rank/LOD table (exact/alias matching, unknown
+size classification, sort stability and the input array not being mutated),
+`gps-water-corridor` the foot coast split/water-run/corridor/detour helpers,
+`gps-leg-info` the hovered leg speed/time and next-waypoint span,
+`gps-update-rate-sync` the `gpsUpdateRate` option validation and the
+`SetGpsUpdateRate` game sync (marks the rate sent only on request success,
+re-sends a failed value on the next option change, dedupes identical values), and
+`map-pick` the `pickPosition()` state machine (shared pick, marker gate,
+cancel, 120 s clock-based timeout, unmount, joiners never reset the timeout
+clock; injected clock and timers, no real waiting), and
+`measurement-labels` the screen-space declutter of persisted measurement
+labels (greedy placement in id order, the fixed nudge ladder, dropping the
+label that does not fit, stable under reversed entry order, empty result
+without a usable view), and
+`marker-import-export` the TacControl marker file schema (parse of a
+TacControl-shaped file, per-entry skips, the size-string parser, the
+`id`/`text`/`pos`/`channel` field mapping, the RECTANGLE/ELLIPSE shape
+pass-through, the serializer's key order and z padding, and a
+serialize→parse→map round trip), and
+`shape-geometry` the shape-marker size parsing (array/number/string inputs,
+the `[100, 100]` invalid fallback) and the rectangle/ellipse vertex rings
+with the Arma `dir` convention (cardinal and 45-degree extents, the
+96-point ellipse, the `w == h` circle, unknown-shape fallback). Run them
+with `npm run test:unit -- --verbose`.
 
-| File | Role |
-| --- | --- |
-| `fnc_processBrowserRequest.sqf` | Handles the `GetAllMarkers`, `GetMarkerChannels`, `getTerrainHeight`, `GetPlayerTravelMode`, `CreateMarker`, `DeleteMarker`, and `GetMarkerTypes` requests. |
-| `fnc_createMarker.sqf` | Creates or updates a marker from request data. |
-| `fnc_assembleMarkerInfo.sqf` | Builds the marker array sent as `Marker.Upsert` / snapshot entries. |
-| `fnc_onMarkerCreated.sqf`, `fnc_onMarkerPosChanged.sqf`, `fnc_onMarkerDeleted.sqf` | Mission/CBA marker event handlers; push to interested clients. |
-| `fnc_onMarkerPlaced.sqf` | ACE marker-placed handler; forwards new markers to `onMarkerCreated`. |
-| `fnc_onInterestChanged.sqf` | Single interest transition handler (`[interest, active]`), one branch per interest: installs/removes exactly the marker event handlers or the GPS per-frame updater (idempotent). |
-| `fnc_onGpsUpdate.sqf` | Per-frame `GPS.Update` push (position, view, direction, speed, velocity) while a client holds `INTEREST_GPS`. |
-| `fnc_onGpsVehicleChanged.sqf` | Player `GetInMan`/`GetOutMan` handler; pushes `GPS.VehicleChanged` on the next frame. |
-| `fnc_getPlayerTravelMode.sqf` | Detects the local player's travel mode (`foot`/`ground`/`boat`/`air`), vehicle class, water capability and performance; also returned by the `GetPlayerTravelMode` request. |
-| `fnc_getVehiclePerformance.sqf` | Builds the vehicle config/PhysX snapshot (`maxSpeedKmh`, `enginePowerKw`, `massKg`, turning, water, bounding box) for the web speed model. |
-
-`XEH_postInit.sqf` registers the two CBA interest events. The app is registered
-in `../../apps/map/ace_tacphone_apps.hpp`; see [`sqf.md`](sqf.md#app-registration)
-for the config fields.
+The live Node scenario is `marker-protocol` (it also creates a `RECTANGLE`
+and an `ELLIPSE` and round-trips `dir`/`alpha`/`size` plus the 12th tuple
+element `brush`); Playwright runs `marker-channels`,
+`marker-ui`, `polyline-draw`, `polyline-edit`, `map-view`, `map-tiles` and the
+GPS scenarios — the GPS scenario details, the debug hooks and the GPS testing
+rules live in [`map-gps.md`](map-gps.md#scenarios-and-testing-rules). Set
+`TACPHONE_TEST_BROWSER=firefox` (after `npx playwright install firefox`) to run
+the same browser scenarios against Firefox; terrain-mask/rasterization changes
+must pass both engines. Browser scenarios create a new flexlayout tab, open the
+Map or GPS through the app chooser and wait for a quiet terrain-tile period
+before asserting. `map-tiles` checks the priority order through
+`getViewState().tiles` (`priority`, `activatedAfterMs`), that heavy layers are
+LOD-hidden at coarse zoom and still load after zooming in, and that every
+terrain row appears once in the layer switcher; it skips heavy-layer checks when
+the test map does not export them. `marker-channels`
+checks the singleplayer Group layer and custom colors in any session, and logs
+that the multiplayer-only checks (second channel, active-channel radio and
+inactive-channel dimming) were skipped when Arma reports singleplayer. In
+multiplayer it also covers layer visibility, active-channel dimming and custom
+RGBA colors. `polyline-draw` covers mouse clicks, touch taps and freehand
+strokes. `polyline-edit` opens the context menu on a created polyline, drags one
+vertex, saves, checks `GetAllMarkers`, then drags again and cancels; it uses
+`getMarkerPixels(name)` and `polyline.points` from the debug hook and compares
+menu/button text through `t('STR_...')` values, not English literals. All are
+deterministic and headless-capable and use DOM, attribute,
+geometry and `getComputedStyle()` assertions; canvas state is checked through
+`window.__TACPHONE_MAP_TEST__` (`getMapState()` plus the pure color helpers),
+not pixels. Local OCR/image analysis is allowed on the machine without a cloud
+service; AI image analysis only through `@LocalAgentHigh` on the maintainer's
+machine after asking the user.
+See [`../ACE_TacPhone_Map/test/README.md`](../ACE_TacPhone_Map/test/README.md).
 
 ## Build
 
@@ -670,8 +656,8 @@ Copy-Item dist\ace_tacphone_map.js ..\..\apps\map\data\ace_tacphone_map.js
 Copy-Item dist\ace_tacphone_ol.js ..\..\apps\map\data\ace_tacphone_ol.js
 ```
 
-The build runs `tsc -b`, Vite, `tacphone-build facade build`, `tacphone-build
-check-shared-imports`, and `bundle-api-types`, producing
+The build runs `tsc -b`, Vite, `tacphone-build facade build`,
+`tacphone-build check-shared-imports`, and `bundle-api-types`, producing
 `dist/ace_tacphone_map.js`, `dist/ace_tacphone_ol.js`, and
 `dist/ace_tacphone_map.d.ts`. The `.d.ts` is generated from `src/api.ts`; never
 hand-edit it or a synced copy. The copied JS files are git-ignored.
@@ -705,3 +691,19 @@ that the single-file plugin inlines. See
   canvas tile renderer snapshots the source uid when it enqueues tiles.
 - Keep terrain `zIndex` fractional (`documentIndex * 0.01`). Using the raw
   document index would put terrain above marker channel layers at `zIndex: 1`.
+
+## Styling
+
+- Chrome uses `--tp-*` tokens only (`styles.module.scss` and the marker/GPS
+  modules). Do not reintroduce the old light slate palette.
+- OpenLayers styles, canvas art and inline SVG resolve colours through
+  `window.TacPhone.theme.palette()` and `withAlpha()` from
+  [`MapTheme.ts`](../ACE_TacPhone_Map/src/MapTheme.ts). `GpsHud` reads the
+  palette once per render (it is frozen per variant).
+- Marker colours, user swatches and terrain art are game data, not chrome; they
+  stay app-authored and are allowlisted by `scripts/check-styles.mjs`. GPS route
+  leg colours follow the palette (`palette.ok/warn/text/accent/textMuted`), and
+  the shared preview uses `palette.text`/`palette.accent` through `withAlpha()`.
+- Keep the `gps-hud`, `gps-heading`, `gps-turn`, `gps-compass`,
+  `gps-route-summary` and `gps-route-panel` test hooks and the Map debug hooks
+  unchanged when restyling.

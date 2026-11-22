@@ -40,6 +40,7 @@ services), [`sqf.md`](sqf.md) (game-side requests), [`build.md`](build.md)
 | `Common` | Text shared by two or more areas (Cancel, Close, Done, Retry, …). |
 | `Host` | Host shell: app chooser, tab chrome, target chooser, notifications, error boundary, host log. |
 | `Options` | Host Options panel chrome. App option text stays with the app's own container. |
+| `Radio` | Radio app (TFAR SR/LR panel, PTT, notifications, frequency sharing). |
 | `RemoteAccess` | Remote Access panel and the remote pairing screen. |
 | `Map` | Map app, marker dialogs, polylines, layers, Map options. |
 | `Messenger` | Messenger app and its notifications. |
@@ -238,8 +239,11 @@ unreachable.
 - Before the game connects, the browser language selects the bundled language
   block.
 - `Localization.Info` supplies the game language; after it arrives, the page
-  selects that language block from the same bundled table. No XML file is read
-  while `LOAD_STRINGTABLE_FILE` is `false`.
+  selects that language block from the same bundled table. The selection waits
+  for the bundled decode to finish, so an early `Localization.Info` reply can
+  never pick a language from an empty table (that would force every string
+  through the on-demand fallback). No XML file is read while
+  `LOAD_STRINGTABLE_FILE` is `false`.
 - If a key is not in the bundled table (base-game keys, or keys from an app in
   another add-on), the page asks the game for it through `Localization.Get`, at
   most 100 per request.

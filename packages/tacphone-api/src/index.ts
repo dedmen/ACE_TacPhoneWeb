@@ -70,8 +70,61 @@ export interface TacPhoneHost {
     gameInfo: GameInfoApi;
     localization: LocalizationApi;
     options: AppOptionsApi;
+    /** Active display variant plus the JS palette for canvas/SVG renderers. */
+    theme: ThemeApi;
     utils: TacPhoneUtils;
     components: ComponentsApi;
+}
+
+// ---------------------------------------------------------------------------
+// Theme
+// ---------------------------------------------------------------------------
+
+/** Display variant of the whole terminal. One active variant per page. */
+export type ThemeVariant = 'field' | 'night' | 'day';
+
+/** Resolved colours of the active variant, for canvas/SVG/OpenLayers. */
+export interface ThemePalette {
+    black: string;
+    bg: string;
+    panel: string;
+    surface: string;
+    raised: string;
+    inset: string;
+    line: string;
+    lineStrong: string;
+    text: string;
+    textMuted: string;
+    textFaint: string;
+    accent: string;
+    accentStrong: string;
+    onAccent: string;
+    onDanger: string;
+    ok: string;
+    warn: string;
+    danger: string;
+    dangerText: string;
+    focus: string;
+    iconPlate: string;
+    iconInk: string;
+}
+
+/**
+ * `window.TacPhone.theme`.
+ *
+ * CSS consumers use the `--tp-*` tokens instead; this API exists for renderers
+ * that cannot read custom properties. `palette()` returns the same frozen
+ * object while the variant is unchanged, so calling it per frame is safe.
+ */
+export interface ThemeApi {
+    /** Active variant. */
+    variant(): ThemeVariant;
+    /** Frozen palette of the active variant. */
+    palette(): ThemePalette;
+    /** Frozen palette of one variant, for previews and fixed-mode renderers. */
+    paletteOf(variant: ThemeVariant): ThemePalette;
+    /** Fires when the active variant changes; returns the unsubscribe function. */
+    onDidChange(listener: (variant: ThemeVariant) => void): () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -134,17 +187,366 @@ export interface SelectMenuProps {
     emptyMessage?: string;
 }
 
+/** Icon names understood by the host `Icon` component. */
+export type IconName =
+    | 'map' | 'gps' | 'layers' | 'marker' | 'polyline' | 'search' | 'send'
+    | 'back' | 'close' | 'add' | 'remove' | 'settings' | 'signal' | 'link'
+    | 'warning' | 'check' | 'chevron-down' | 'clock' | 'user' | 'group'
+    | 'radio' | 'antenna' | 'volume' | 'speaker' | 'mic' | 'power'
+    | 'route' | 'battery' | 'lock' | 'copy' | 'qr'
+    | 'package' | 'truck' | 'clipboard' | 'pin' | 'filter' | 'refresh';
+
+/** Semantic tone shared by badges, notices and status dots. */
+export type UiTone = 'neutral' | 'accent' | 'ok' | 'warn' | 'danger' | 'muted';
+
+/** Props shared by every host primitive. */
+export interface UiCommonProps {
+    className?: string;
+    id?: string;
+    'data-testid'?: string;
+    'aria-label'?: string;
+}
+
+export interface ThemeRootProps extends UiCommonProps {
+    /** Defaults to "inherit" (the active page variant). */
+    variant?: ThemeVariant | 'inherit';
+    children?: ReactNode;
+}
+
+export interface IconProps extends UiCommonProps {
+    /** Shared host icon name. Omit when `path` supplies the geometry. */
+    name?: IconName;
+    /**
+     * App-owned SVG path data (24x24 viewBox, `currentColor`, 1.5 px stroke)
+     * for icons that belong to one app rather than the shared set. Takes
+     * precedence over `name`.
+     */
+    path?: string;
+    size?: 16 | 20 | 24;
+    /** Accessible name; omit for decorative icons. */
+    title?: string;
+}
+
+export interface AppIconProps extends UiCommonProps {
+    /** Icon URL/data URL. Missing or empty shows the monogram. */
+    src?: string;
+    /** Text used for the fallback monogram. */
+    name?: string;
+    size?: number;
+}
+
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+
+export interface ButtonProps extends UiCommonProps {
+    variant?: ButtonVariant;
+    size?: 'sm' | 'md' | 'lg';
+    icon?: IconName;
+    loading?: boolean;
+    disabled?: boolean;
+    type?: 'button' | 'submit';
+    title?: string;
+    onClick?: () => void;
+    children?: ReactNode;
+}
+
+export interface IconButtonProps extends UiCommonProps {
+    icon: IconName;
+    /** Required accessible name; also used as the title. */
+    label: string;
+    size?: 'sm' | 'md' | 'lg';
+    variant?: 'ghost' | 'secondary' | 'danger';
+    disabled?: boolean;
+    title?: string;
+    onClick?: () => void;
+}
+
+export interface TextInputProps extends UiCommonProps {
+    value: string;
+    onChange: (value: string) => void;
+    placeholder?: string;
+    disabled?: boolean;
+    mono?: boolean;
+    invalid?: boolean;
+    maxLength?: number;
+    type?: 'text' | 'search' | 'password' | 'email' | 'url';
+    inputMode?: 'text' | 'numeric' | 'decimal' | 'search';
+    autoFocus?: boolean;
+    name?: string;
+    title?: string;
+}
+
+export interface TextAreaProps extends UiCommonProps {
+    value: string;
+    onChange: (value: string) => void;
+    placeholder?: string;
+    disabled?: boolean;
+    invalid?: boolean;
+    rows?: number;
+    maxLength?: number;
+    autoFocus?: boolean;
+    name?: string;
+    title?: string;
+}
+
+export interface NumberInputProps extends UiCommonProps {
+    value: number | '';
+    onChange: (value: number | '') => void;
+    min?: number;
+    max?: number;
+    step?: number;
+    /** Unit suffix, e.g. "km" or "deg". Never translated. */
+    unit?: string;
+    disabled?: boolean;
+    invalid?: boolean;
+    placeholder?: string;
+    name?: string;
+    title?: string;
+}
+
+export interface FieldProps extends UiCommonProps {
+    label?: string;
+    hint?: string;
+    error?: string;
+    htmlFor?: string;
+    children?: ReactNode;
+}
+
+export interface CheckboxProps extends UiCommonProps {
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+    label?: ReactNode;
+    disabled?: boolean;
+    name?: string;
+}
+
+export interface UiOption {
+    value: string;
+    label: string;
+    disabled?: boolean;
+}
+
+export interface RadioGroupProps extends UiCommonProps {
+    value: string;
+    onChange: (value: string) => void;
+    options: ReadonlyArray<UiOption>;
+    /** Row layout for channel/filter chips; column by default. */
+    orientation?: 'horizontal' | 'vertical';
+    disabled?: boolean;
+    name?: string;
+}
+
+export interface SwitchProps extends UiCommonProps {
+    checked: boolean;
+    onChange: (checked: boolean) => void;
+    label?: ReactNode;
+    disabled?: boolean;
+}
+
+export interface SliderProps extends UiCommonProps {
+    value: number;
+    onChange: (value: number) => void;
+    min?: number;
+    max?: number;
+    step?: number;
+    label?: string;
+    /** Unit suffix next to the numeric value. */
+    unit?: string;
+    disabled?: boolean;
+}
+
+export interface SegmentedControlProps extends UiCommonProps {
+    value: string;
+    onChange: (value: string) => void;
+    options: ReadonlyArray<UiOption>;
+    size?: 'sm' | 'md' | 'lg';
+    disabled?: boolean;
+}
+
+export interface PanelProps extends UiCommonProps {
+    padded?: boolean;
+    children?: ReactNode;
+}
+
+export interface PanelHeaderProps extends UiCommonProps {
+    title: string;
+    subtitle?: string;
+    leading?: ReactNode;
+    trailing?: ReactNode;
+    onBack?: () => void;
+    /** Accessible name of the back button; required when `onBack` is set. */
+    backLabel?: string;
+}
+
+export interface ToolbarProps extends UiCommonProps {
+    sticky?: boolean;
+    children?: ReactNode;
+}
+
+export interface SectionProps extends UiCommonProps {
+    title: string;
+    actions?: ReactNode;
+    children?: ReactNode;
+}
+
+export interface CardProps extends UiCommonProps {
+    selected?: boolean;
+    interactive?: boolean;
+    onClick?: () => void;
+    children?: ReactNode;
+}
+
+export interface ListRowProps extends UiCommonProps {
+    title: ReactNode;
+    meta?: ReactNode;
+    leading?: ReactNode;
+    trailing?: ReactNode;
+    selected?: boolean;
+    disabled?: boolean;
+    onClick?: () => void;
+}
+
+export interface BadgeProps extends UiCommonProps {
+    tone?: UiTone;
+    icon?: IconName;
+    children?: ReactNode;
+}
+
+export interface StatusDotProps extends UiCommonProps {
+    tone?: UiTone;
+    label?: string;
+    /** Adds the optional 2 s pulse; reduced motion removes it. */
+    live?: boolean;
+}
+
+export interface StatusBadgeProps extends UiCommonProps {
+    tone?: UiTone;
+    /** Localized state word; always visible. */
+    label: string;
+    dot?: boolean;
+    live?: boolean;
+}
+
+export interface NoticeProps extends UiCommonProps {
+    tone?: 'info' | 'ok' | 'warn' | 'danger';
+    icon?: IconName;
+    onClose?: () => void;
+    /** Accessible name of the close button; defaults to the shared Close key. */
+    closeLabel?: string;
+    children?: ReactNode;
+}
+
+export interface EmptyStateProps extends UiCommonProps {
+    title: string;
+    hint?: string;
+    icon?: IconName;
+    children?: ReactNode;
+}
+
+export interface DialogProps extends UiCommonProps {
+    title: string;
+    children?: ReactNode;
+    footer?: ReactNode;
+    onClose: () => void;
+    /** Accessible name of the close button. */
+    closeLabel?: string;
+    wide?: boolean;
+}
+
+export interface SheetProps extends UiCommonProps {
+    title: string;
+    children?: ReactNode;
+    footer?: ReactNode;
+    onClose: () => void;
+    closeLabel?: string;
+    /** Bottom sheet at compact widths, side sheet when there is room. */
+    placement?: 'auto' | 'bottom' | 'side';
+}
+
+export interface MenuItem {
+    id: string;
+    label: string;
+    icon?: IconName;
+    disabled?: boolean;
+    danger?: boolean;
+}
+
+export interface MenuProps extends UiCommonProps {
+    /** Fixed viewport position of the menu's top-left corner. */
+    x: number;
+    y: number;
+    items: ReadonlyArray<MenuItem>;
+    onSelect: (id: string) => void;
+    onClose: () => void;
+}
+
+export interface ProgressBarProps extends UiCommonProps {
+    value: number;
+    max?: number;
+    label?: string;
+}
+
+export interface SpinnerProps extends UiCommonProps {
+    label?: string;
+}
+
+export interface KeyValueProps extends UiCommonProps {
+    label: string;
+    value: ReactNode;
+    mono?: boolean;
+}
+
 /** Reusable host UI components exposed to apps. */
 export interface ComponentsApi {
+    ThemeRoot: ComponentType<ThemeRootProps>;
+    Icon: ComponentType<IconProps>;
+    AppIcon: ComponentType<AppIconProps>;
+    Button: ComponentType<ButtonProps>;
+    IconButton: ComponentType<IconButtonProps>;
+    TextInput: ComponentType<TextInputProps>;
+    TextArea: ComponentType<TextAreaProps>;
+    NumberInput: ComponentType<NumberInputProps>;
+    Field: ComponentType<FieldProps>;
+    Checkbox: ComponentType<CheckboxProps>;
+    RadioGroup: ComponentType<RadioGroupProps>;
+    Switch: ComponentType<SwitchProps>;
+    Slider: ComponentType<SliderProps>;
+    SegmentedControl: ComponentType<SegmentedControlProps>;
     /** Listbox-style select. The opened menu is portaled to `document.body`. */
     SelectMenu: ComponentType<SelectMenuProps>;
+    Panel: ComponentType<PanelProps>;
+    PanelHeader: ComponentType<PanelHeaderProps>;
+    Toolbar: ComponentType<ToolbarProps>;
+    Section: ComponentType<SectionProps>;
+    Card: ComponentType<CardProps>;
+    ListRow: ComponentType<ListRowProps>;
+    Badge: ComponentType<BadgeProps>;
+    StatusDot: ComponentType<StatusDotProps>;
+    StatusBadge: ComponentType<StatusBadgeProps>;
+    Notice: ComponentType<NoticeProps>;
+    EmptyState: ComponentType<EmptyStateProps>;
+    Dialog: ComponentType<DialogProps>;
+    Sheet: ComponentType<SheetProps>;
+    Menu: ComponentType<MenuProps>;
+    ProgressBar: ComponentType<ProgressBarProps>;
+    Spinner: ComponentType<SpinnerProps>;
+    KeyValue: ComponentType<KeyValueProps>;
 }
 
 /** Mission-static game information, loaded once per phone page load. */
 export interface GameInfo {
     readonly multiplayer: boolean;
-    /** `getPlayerID player`; used by the Map for own-marker filtering. */
+    /**
+     * `getPlayerID player`; the session-local DirectPlay id ("0" in
+     * singleplayer). Used by the Map for own-marker filtering. Never a UID.
+     */
     readonly playerId: string;
+    /**
+     * `getPlayerUID player`; the stable per-account id (SteamID64,
+     * `"_SP_PLAYER_"` in singleplayer, `""` for non-players). This is the key
+     * the server uses for roles and request ownership; never fall back to
+     * `playerId` when it is empty.
+     */
+    readonly playerUid: string;
     readonly missionName: string;
     /** `worldName`. */
     readonly terrainName: string;
@@ -162,6 +564,13 @@ export interface GameInfoApi {
     whenReady(): Promise<GameInfo>;
     /** Loaded snapshot, or undefined before the first request finishes. */
     get(): GameInfo | undefined;
+    /**
+     * Drops the cached snapshot and requests it again (a load already in
+     * flight is shared). Never rejects: a failed retry settles on the
+     * fallback snapshot. Used after a transport reconnect when the first
+     * request failed and left an empty identity.
+     */
+    refresh(): Promise<GameInfo>;
     /** Convenience: get()?.debug === true. */
     isDebug(): boolean;
 }
@@ -361,6 +770,11 @@ export interface PanelDirectoryApi {
     activate(instanceId: string): boolean;
     /** Opens the given app panel as a docked tab or floating popup. */
     open(panelId: string, options?: OpenPanelOptions): OpenPanelResult | undefined;
+    /**
+     * Closes the tab of the given instance; a floating popup left without tabs
+     * is closed with it. Returns false for an unknown id instead of throwing.
+     */
+    close(instanceId: string): boolean;
     /** Subscribes to panel changes. Returns an unsubscribe function. */
     onDidChange(listener: (panels: PanelInfo[]) => void): () => void;
 }
@@ -580,6 +994,17 @@ export interface SpeechOptions {
 export interface AudioApi {
     /** Plays one built-in preset. Silent before the first user gesture or without Web Audio. */
     play(sound: NotificationSound): void;
+    /**
+     * Sets the master volume (0..100) applied to every synthesised sound.
+     * Values outside the range are clamped; without Web Audio this is a no-op.
+     */
+    setMasterVolume(volume: number): void;
+    /**
+     * Plays a short test beep through the master volume, so the user hears the
+     * current level. `volume` (0..100) also becomes the master volume; omit it to
+     * keep the current one. No-op without Web Audio.
+     */
+    playTestSound(volume?: number): void;
     /** Every audio output the browser exposes; an empty array when unsupported. */
     enumerateDevices(): Promise<AudioDeviceInfo[]>;
     /**
@@ -601,8 +1026,11 @@ export interface AudioApi {
 // App options
 // ---------------------------------------------------------------------------
 
-/** Widget kind the Options panel uses to edit one option. */
-export type AppOptionKind = 'boolean' | 'number' | 'select' | 'text';
+/**
+ * Widget kind the Options panel uses for one option. `action` is a button, not a
+ * value: it runs `onClick` and stores nothing.
+ */
+export type AppOptionKind = 'boolean' | 'number' | 'select' | 'text' | 'action';
 
 /** One choice of a select option. */
 export interface AppOptionChoice {
@@ -621,8 +1049,10 @@ export interface AppOptionDefinition {
     description?: string;
     /** Widget used to edit the value. */
     type: AppOptionKind;
-    /** Value used until the user changes the option. */
-    default: string | number | boolean;
+    /** Value used until the user changes the option; omitted for `action`. */
+    default?: string | number | boolean;
+    /** action only: runs when the row's button is pressed. */
+    onClick?: () => void;
     /** number only: lower bound; the value is clamped to it. */
     min?: number;
     /** number only: upper bound; the value is clamped to it. */
@@ -801,4 +1231,18 @@ export interface InterAppRegistry {
     setTargetChooser(chooser: TargetChooser | undefined): void;
     /** Subscribes to registration and panel changes. Returns an unsubscribe function. */
     onDidChange(listener: (services: AppServiceInfo[]) => void): () => void;
+    /**
+     * Publishes a named event to every current subscriber of that name,
+     * including the publisher's own panel. Delivery is synchronous; a publish
+     * with no subscribers is a cheap no-op.
+     */
+    publish(event: string, payload?: unknown): void;
+    /**
+     * Subscribes a handler to a named event. Returns an unsubscribe function;
+     * calling it removes the subscription (idempotent). A subscription is
+     * owned by the panel that is focused when it is created and is removed
+     * automatically when that panel unmounts; without a focused panel it is
+     * page-scoped.
+     */
+    subscribe(event: string, handler: (payload: unknown) => void): () => void;
 }
