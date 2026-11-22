@@ -2,7 +2,7 @@
 
 All incomplete work and code placeholders. Line numbers come from the 2026-10-28
 scan (`0536969` plus the uncommitted dev-app discovery refactor) and will drift.
-Completed entries are removed; the 2026-11-06 pass deleted 46 finished items.
+Completed entries are removed (last pass 2026-11-21; 46 items on 2026-11-06).
 
 Tags: **[bug]** breaks behaviour today, **[robustness]** failure path that hangs,
 spams, or leaks instead of reporting, **[cleanup]** quality only, **[decision]**
@@ -37,6 +37,17 @@ items below are therefore debug-only cleanup unless stated otherwise.
   so a global `Development` value exposes the developer exception page to LAN
   clients (`:138-141`) and picks up stray `appsettings.json`. Pin `Production`
   and an explicit content root (`WebApplicationOptions`).
+
+### Stability
+
+- [ ] **[bug]** The extension can die in-process without killing the game: after
+  certain SQF eval probes (observed twice on 2026-11-08 — first a probe
+  replying with the raw `[_code]` argument array, then the next probe closing
+  the socket with 1006), port 8001 stops listening and stays dead for the rest
+  of the mission while `Arma3` keeps running. Presumably a managed exception on
+  a Kestrel/WS thread that the export-level try/catch in `DllEntry.cs` does not
+  cover. Reproduce with a minimal probe payload, and add a top-level fault
+  handler (and/or a server restart on fault) so the port recovers.
 
 ### Security and TLS (needs a decision)
 
@@ -85,28 +96,17 @@ items below are therefore debug-only cleanup unless stated otherwise.
 - [ ] **[robustness]** The 2 s file timeout (`WebServer.cs:196`) races main-thread
   stalls (mission load), and `Networking.ts:339-346` has no retry. Allow a longer
   first-load budget or retry once.
-- [ ] **[cleanup]** `GVAR(AppInfo) getOrDefaultCall [_appTarget, {createHashMap}]`
-  followed by an `"UNKNOWN HANDLER"` default hides routing bugs
-  (`XEH_postInit.sqf:69-70`, `fnc_loadPhoneBackground.sqf:49-50`). Log and reply
-  with an error instead.
 
 ## Map app (`ACE_TacPhone_Map`)
 
+The 2026-11-15 marker/GPS fix pass was re-verified on 2026-11-16 (see `AUDIT_MAP.md`).
+
 ### Rendering correctness
 
-- [ ] **[bug]** Unvalidated marker `size`/`polyline` produce `NaN`
-  (`MarkerLayer.tsx:390, 398-402`): empty size yields `[0]`, odd-length polylines
-  pass the `parts[i + 1] !== ''` check with `undefined`.
-- [ ] **[cleanup]** Per-frame style allocation and deep clones
-  (`MarkerLayer.tsx:220-295`); the shadow `Style.clone()` also duplicates the
-  label with no displacement. Precompute per type/state.
-- [ ] **[cleanup]** `MarkerLayer.tsx:74` TODO: marker types/colors are fetched per
-  map instance; load once and share.
-- [ ] **[cleanup]** Icon offset and shadow displacement are hardcoded and wrong
-  for scaled markers (`MarkerLayer.tsx:262, 285`).
-- [ ] **[feature]** Render `RECTANGLE`/`ELLIPSE` markers, including
-  `CfgMarkerBrushes` pattern textures. `MarkerLayer.tsx` already stores `shape`
-  and `brush` from `Marker.Upsert`.
+- [ ] **[feature]** Render `RECTANGLE`/`ELLIPSE` markers. Designed in
+  [`plans/PLAN_MAP_MARKER_SHAPES.md`](plans/PLAN_MAP_MARKER_SHAPES.md);
+  phase 1 re-adds the removed `brush` payload (upsert tuple + `GetMarkerTypes`)
+  and renders shapes with a solid tint before the brush texture.
 
 ### Terrain tile loading
 
@@ -140,37 +140,14 @@ items below are therefore debug-only cleanup unless stated otherwise.
   stored in `missionNamespace` (or a random suffix) to the generated name. The
   `marker-protocol` test spaces its creates 50 ms apart as a temporary
   workaround.
-- [ ] **[bug]** `MarkerLayer.destroy()` only unregisters handlers
-  (`MarkerLayer.tsx:146-171`). In-flight `GetMarkerTypes`/`GetAllMarkers`/icon
-  loads still run and mutate an unmounted layer. Add a `destroyed` flag checked
-  after every `await`.
-- [ ] **[bug]** Initial marker load can hang forever behind a request with no
-  in-game timeout, while queued operations grow unbounded
-  (`MarkerLayer.tsx:146-162, 361-372`). Issue both requests in parallel, add a
-  timeout, bound the queue (drop-oldest + warn), and catch per item in the flush
-  loop (it currently runs in `.finally`, outside the try/catch).
-- [ ] **[robustness]** `destroy()` does not stop in-flight requests (same as
-  above) and there is no way to cancel an outstanding `Networking.Request` from
-  the app. Consider adding cancellation to the public API.
-- [ ] **[cleanup]** Duplicate icon cache: `MarkerCreateDialog.tsx:81-114`
-  duplicates `MarkerLayerManager.markerTextures`, doubling game requests and
-  risking divergence.
+- [ ] **[robustness]** There is no way to cancel an outstanding
+  `Networking.Request` from the app. Consider adding cancellation to the
+  public API.
 - [ ] **[cleanup]** `LayerSwitcher.tsx:27-62` only tracks add/remove; visibility
   and title changes made elsewhere leave the checkboxes stale.
 
-### App surface
-
-- [ ] **[cleanup]** `Map.tsx:96` `forceUpdate` hack; a state bump or ref-driven
-  redraw would be clearer.
-
 ### Polyline drawing (remaining)
 
-- [ ] **[decision]** Polyline markers cannot be edited or deleted from the map:
-  the context menu, `Delete` key, and drag/edit paths only handle point markers,
-  so a polyline created in the UI is display-only from the Web UI (it can still
-  be changed or deleted in-game).
-- [ ] **[cleanup]** Persisted measurement labels can overlap when several measured
-  polylines are visible at once; there is no label decluttering yet.
 - [ ] **[cleanup]** Measurement zoom thresholds are hardcoded
   (`PolylineMeasurementLayer.ts`); evaluate exposing them.
 - [ ] **[cleanup]** Custom channel definitions and labels are refreshed only when
@@ -193,12 +170,10 @@ items below are therefore debug-only cleanup unless stated otherwise.
 - [ ] **[cleanup]** No touch/pen pan gesture while freehand drawing: map panning
   during drawing mode is bound to the right mouse button, so touch and pen users
   have no way to move the map without ending the mode.
-- [ ] **[cleanup]** Measurement labels and the angle arcs are drawn from the raw
-  points with no collision avoidance, so distances, degree texts, the endpoint
-  height label (mountain symbol plus number) and the fixed 24 px vertex
-  semicircles overlap when vertices are close or the line folds back. The
-  `Total` label and the bearing label only have fixed offsets that keep them off
-  the endpoint/first-vertex height labels.
+- [ ] **[cleanup]** The angle arcs (fixed 24 px radius, vertex semicircles)
+  still overlap when vertices are close or the line folds back; the text labels
+  (distances, degree texts, `Total`, bearing, endpoint heights) now go through
+  the `MeasurementLabelLayout` screen-space collision pass.
 - [ ] **[decision]** The angle annotation is purely glyph-based: the arc radius
   (24 px) and the gap between the two semicircles are fixed in pixels regardless
   of zoom, and the arc does not visualise the angle magnitude, only the degrees
@@ -260,6 +235,26 @@ items below are therefore debug-only cleanup unless stated otherwise.
   resolved: engine-provided at runtime (verified live against `posATL`), read
   unconditionally by both payload builders, no capability flags.
 
+## SQF eval probe (test-only)
+
+- [ ] **[verify]** The original SQF eval handler block triggered a
+  load-time parser error in the RPT (`Error in expression ... Undefined
+  variable in expression: _value`, `fnc_processBrowserRequest.sqf` line 157
+  of the previous build, at `["result", _value]`) even though the function
+  worked at runtime. The handler was rewritten without the
+  `private _value = call compile _code;` chain (split into `compile` then
+  `call`), and a canary `diag_log` was added where the handler map is
+  built. After the next rebuild + mission start, confirm the RPT has no
+  "Error in expression" entry for this file and the canary appears after
+  the first browser request.
+- [ ] **[known issue]** The debug-only .NET `WebServerExtension` doubles
+  backslashes (and mangles quotes) in raw JSON string parameters. `Debug.Eval`
+  is no longer affected: the code travels base64-encoded (`codeB64`, decoded
+  in-game with `ctrlWebBrowserAction ["FromBase64", ...]`). Raw text
+  parameters of other commands (e.g. `GetFile`'s path) are still affected, so
+  keep them free of quotes/backslashes. A fix in the extension itself is
+  still open.
+
 ## Notifications
 
 ### Remaining work
@@ -271,39 +266,52 @@ items below are therefore debug-only cleanup unless stated otherwise.
 - [ ] the lightweight backup handler has no local player ID while the Map is closed,
   so it treats markers as non-player markers and can notify the local player's own
   marker; obtaining the ID without a MarkerLayerManager is deferred.
-
-## UI style system (military field terminal)
-
-- [ ] **[feature]** Redesign the host shell, host panels, Map/GPS, Messenger and
-  SampleApp to one military field-terminal visual language, and export the
-  tokens + React primitives through `window.TacPhone.theme` and
-  `window.TacPhone.components`. The design, file map and phases are in
-  [`plans/PLAN_MILITARY_UI.md`](plans/PLAN_MILITARY_UI.md). Settled up front: the game's
-  browser frame supplies the bezel (the page draws no bezel and no outer
-  padding) and only system fonts are used (no embedded WOFF/TTF, ever).
+- [ ] **[feature]** In-game (non-phone) notification stretch (phase 5 of
+  [`plans/PLAN_IN_GAME_NOTIFICATIONS.md`](plans/PLAN_IN_GAME_NOTIFICATIONS.md)):
+  custom `CfgSounds`/per-style notification sounds and a 3D-anchored variant
+  via `BIS_fnc_3Dcredits`.
 
 ## Host (`ACE_TacPhone_Main`)
 
-- [ ] **[bug]** `NetworkingA3.Request` has no timeout (`Networking.ts:306-346`),
+- [ ] **[bug]** `NetworkingA3.Request` has no timeout (`Networking.ts:61-68`),
   so a promise the game never resolves hangs the in-game UI forever. Add the same
   timeout the WebSocket path uses.
-- [ ] **[robustness]** `AppDirectory.fetchExternalModule` leaks blob URLs
-  (`AppDirectory.ts:59`) and has a TODO to log unknown app names (`:192`).
-- [ ] **[robustness]** `MessageRouter.routeMessage` warns when no subscriber
-  exists (`MessageRouter.ts:51`); with broadcasts this fills the release log when
-  a panel is closed. Buffer defensively or log at debug.
+- [ ] **[robustness]** A lost in-game terrain reply permanently breaks terrain for
+  the page's lifetime: `A3API.RequestTerrainSVG` has no timeout and pushes into
+  the fixed key `t:'k'`, so once the game stops replying, later same-config
+  requests are treated as stale by `TerrainRequestCache` (the 3 s pending-stale
+  check was meant to prevent exactly this) but their `_push('t:k')` is not a
+  first insert — no new `SendAlert` is sent and they wait on the dead pending
+  list. Give the `RequestTerrainSVG` pending entry a self-expiring timeout
+  (reject + delete) so the next caller re-requests from the game.
+- [ ] **[robustness]** Relay terrain generation keeps running after the
+  requesting client disconnects: `RelayManager.handleTerrainRequest`'s chunk
+  loop has no liveness check, so the in-game page keeps splitting, gzipping and
+  stringifying every remaining layer for a dead peer.
+- [ ] **[robustness]** `AppDirectory.fetchExternalModule` loads app files by the
+  packaged path only; `AppDirectory.ts:188` has the `//#TODO` for a global
+  module/app directory to look up the in-game path from the app classname.
+- [ ] **[tests]** `Notifications`, `InterApp` and `InterestRegistry` cannot be
+  unit-tested in the game-free tier: their import chains run `Networking`'s
+  module-scope transport selection (`window.location`) and `Audio`'s gesture
+  listeners, which the unit-tier rule forbids. Make those singletons lazy (or
+  inject the transport) so the stores import browser-free.
 - [ ] **[bug]** `IsLocalDev()` matches any `http://localhost` prefix
-  (`Networking.ts:394`), so `npm run preview` uses dev app URLs while the
+  (`Networking.ts:736`), so `npm run preview` uses dev app URLs while the
   `/devapps/` middleware is `apply: 'serve'` and 404s. Detect the dev server
   explicitly.
-- [ ] **[decision]** `App.tsx:316-317` TODO: keep the mobile screen awake and add
-  a fullscreen mode (Settings), relevant for the external-browser path.
-- [ ] **[feature]** Audio options in the Options panel: a configurable master
-  volume with a "play test sound" button so the user hears the new level, and a
-  choice of notification sounds per sound type (`message`, `alert`, `success`).
-  The engine already synthesises the presets in `Backend/Audio.ts`; expose the
-  selected volume/presets through `window.TacPhone.options` and the app-facing
-  `AudioApi`, localise the labels, and persist the choices with the layout.
+- [ ] **[tests]** Verify the host screen options (`Backend/ScreenMode.ts`,
+  Options panel group "TacPhone") on a real phone browser (the
+  external-browser path): the screen stays on while the page is visible and
+  the wake lock survives app switching / screen locks, and the fullscreen
+  option enters and exits without errors. The in-game path is a no-op by
+  design (feature-detected, nothing to verify beyond "no errors").
+- [ ] **[feature]** Notification-sound choice per sound type (`message`, `alert`,
+  `success`) in the Options panel: the host already shows `audioVolume` (0-100,
+  default 100) with a "play test sound" `action` row (`Backend/HostOptions.ts`,
+  `action` option kind in the options contract); extend it with the preset
+  selectors and expose them through the app-facing `AudioApi`, localise the
+  labels, and persist the choices with the layout.
 - [ ] **[decision]** Audio output device: `window.TacPhone.audio.setSinkId()` and
   `enumerateDevices()` already exist in `Backend/Audio.ts`, but the game cannot
   report Arma's selected output device, so the browser sink is not mapped to it.
@@ -316,27 +324,17 @@ items below are therefore debug-only cleanup unless stated otherwise.
   (`PanelDirectory.ts`, `isFloating`/`isPoppedOut` are filtered out) because areas
   from separate layouts are not comparable. Rank floats too, or expose a
   per-layout comparison, so a large popup can win routing.
-- [ ] **[feature]** GPS routing-event subscriptions for apps. The GPS service
-  currently exposes only method calls, so other apps cannot react to navigation
-  progress. Add a subscription API on the `gps` service (with an unsubscribe
-  handle, and no events while no GPS panel is registered) that publishes:
-  - `waypointReached` — waypoint index, remaining waypoints, route distance/ETA;
-  - `routeCompleted` — final distance/ETA and the completion timestamp;
-  - `routeReplanned` — reason (`offRoute`, `vehicleChange`, manual), old/new
-    distance and ETA;
-  - `junctionTaken` — the junction/leg just left, the next maneuver kind
-    (`left`/`right`/`straight`/road-offroad transition), and the distance and
-    estimated time to the next junction.
-  Events carry a route revision/id so consumers can ignore updates from a route
-  that was replaced, and should reuse the existing `window.TacPhone.interApp`
-  lifecycle rather than a new global.
-- [ ] **[decision]** Cross-app events/subscriptions beyond method calls (for
-  example "markers changed" notifications).
 - [ ] **[cleanup]** `interApp.waitFor(service, predicate)` lifecycle helper, so
   consumers can await a registration instead of choosing a `waitMs` budget.
 
 ## Tooling and dependencies
 
+- [ ] **[tests]** Re-run the live suites once the Radio `SetFrequency`, Map
+  `gps-protocol` and Vehicle sling-load work land: `test:host`, `test:host-ui`,
+  `test:map`, `test:messaging`, `test:messaging-ui`, `test:radio`,
+  `test:vehicle`, `test:vehicle-ui`, `test:logistics`, `test:logistics-ui`
+  were green on 2026-11-20 except those three (the military-UI redesign's
+  verification record is in `plans/PLAN_MILITARY_UI.md`).
 - [ ] **[cleanup]** rerun `npm audit`, both builds, and `check:importmap`.
 - [ ] **[enhancement]** Brotli app bundles. The container header already carries
   the codec (`TACPHONE-BUNDLE:<version>:<codec>:<base64>`), so the build only has
@@ -354,14 +352,6 @@ in-game registration. Behaviour references: `MessagingApp/README.md` and
 
 Remaining work:
 
-- [ ] **[feature]** Messenger position messages. The Map API is ready
-  (`map.startRouteTo([x, y])`, with a default Replace/Start behaviour), but the
-  Messenger side is not implemented: add a position message composer, a
-  `map.position` chat object, a preview, and a **Show me how to get there**
-  action that calls `resolveAsync({ service: 'gps', method: 'startRouteTo',
-  args: [position] })`. The `gps` service is registered only by GPS panels;
-  reuse the `map.gps_route` confirmation/activation path and do not grant the
-  action when no GPS panel is mounted.
 - [ ] **[decision]** Enable `missionProfileNamespace` persistence and choose the
   save triggers (round end, mission end, periodic), schema migration, size
   limits, and whether state survives mission switches.
@@ -381,6 +371,14 @@ Remaining work:
   into a new room without a correlated server result; a rejected join only
   surfaces later through `Error`/room pushes. Add a correlated result push
   (request id) or wait for the room/error push in those flows.
+- [ ] **[bug]** A participant added directly to a group room (not via the
+  group invite) is kicked from it when they later leave the tracked in-game
+  group: `fnc_serverGroupChanged.sqf` (`UnitLeft`) removes the uid without
+  checking the stored `groupId`, unlike `fnc_serverGroupDeleted.sqf`.
+- [ ] **[bug]** A tracked group that changes side leaks its tracking: the
+  stored id no longer resolves in the `allGroups` scan, so
+  `fnc_serverUntrackGroup` cannot remove the handlers/map entries and
+  re-tracking under the new id stacks another handler triple.
 - [ ] **[decision]** Cross-device presence: the in-game client is `"local"` and
   its presence is derived from the TacPhone display mode by the game, so
   `setClientPresence` from the page is informational only for that client.
@@ -431,8 +429,6 @@ Remaining work:
     key instead of relying on the language alone.
 - [ ] **[cleanup]** Measure the largest individual terrain layer/part on the
   biggest maps and record the margin under the future 10 MB SQF message limit.
-- [ ] **[cleanup]** Relay traffic is plaintext at the server (TLS ends in nginx).
-  Documented; app-level encryption is not planned.
 - [ ] **[robustness]** The in-game hub reconnects with 1–30 s backoff. Verify a
   long offline period does not produce unbounded tasks and that `Stop` cancels
   the timer.
@@ -457,9 +453,6 @@ Remaining work:
   after `Stop`).
 - [ ] **[tests]** `OPTIONS /ws` with `Origin: arma://ACE_TacPhone` echoes the
   origin and returns `GET, OPTIONS, UPGRADE, CONNECT`, `*` headers, max-age 600.
-- [ ] **[tests]** A large terrain chunk travels through the hub
-  (`LoadGameTerrain` → `encodeTerrainChunks` → `ReplyRequestTerrainSVG`) without
-  flooding the page→SQF bridge, and the client assembles it.
 - [ ] **[tests]** Every game→web message is broadcast to all relay and LAN
   clients, and no `targets` field is read or written in SQF.
 - [ ] **[tests]** Debug LAN: `WEBHOST_DISCONNECT:LOCAL_…` removes the client, drops
@@ -510,26 +503,11 @@ UI bundle.
 
 ## GPS / route planning
 
-- [ ] **[robustness]** The adaptive foot water-corridor pass is implemented: it
-  splits a foot path at the coast, replans each water run on a fine local raster
-  with a land-only A*, and only keeps the swim when the replacement is slower or
-  an absurd detour. `testRoom` now replans with zero water legs (9.3 km) instead
-  of the two avoidable coastal swims. The corridor margin (250–1500 m), fine
-  cell (5 m), 3 m water buffer, replacement caps (3× span + 5× water + 750 m,
-  1.1× ETA + 60 s), 10 m foot water-sliver fold, 10× weighted-water retry and
-  the 2x/alpha-8 mask supersample are first-pass constants; validate them on
-  more coastal and island fixtures. `gps-route` passes in Chrome and Firefox.
-  `ACE_TacPhone_Map/test/tools/replan-room.mjs --room <name>` is the repro tool.
 - [ ] **[feature]** Voice guidance is a test implementation: hardcoded English
   cues once at 500 m and once at 100 m for each road junction, plus one cue per
   road/off-road transition, all using the real distance. Add stringtable
-  keys/localization, a voice on/off option, and tune the cue thresholds and
-  cooldown against real driving before shipping.
-- [ ] **[feature]** Add a Map option to enable/disable the GPS text-to-speech
-  announcements. It must gate `GpsModule.speakGuidance()` (no speech, including
-  transition cues) while keeping the visual turn indicator and route guidance
-  unchanged, use the standard `window.TacPhone.options` mechanism, and default
-  to the current test behaviour until the final default is decided.
+  keys/localization and tune the cue thresholds and cooldown against real
+  driving before shipping.
 - [ ] **[decision]** Research how production GPS devices and navigation apps
   decide when to speak: speed-dependent announcement distances, junction vs.
   road-curve detection, the number of cues per maneuver, the minimum gap
@@ -538,19 +516,6 @@ UI bundle.
   `GpsModule.speakGuidance` (currently one advance cue at 500 m and one final cue
   at 100 m per junction, one cue per transition, 3 s global gap) and document
   the resulting rule before this goes beyond the test implementation.
-- [ ] **[cleanup]** `GpsOverlay.tsx` now contains the HUD/route-editor UI plus
-  the whole debug dialog, hover sampling, overlay-alpha state and debug effects.
-  Move the debug-only JSX, state and listeners into a separate
-  `MapGps/GpsDebugOverlay.tsx` component (the canvas painters stay in the
-  existing `GpsDebugOverlay.ts`). The production build should not carry debug
-  dialog code beyond the feature-flag check.
-- [ ] **[feature]** GPS update frequency option. `GPS.Update` currently runs at
-  `GPS_UPDATE_INTERVAL = 0.1` (10 Hz) while the GPS interest is held
-  (`fnc_onInterestChanged.sqf` starts the CBA PFH). Add a Map/GPS option for
-  **10 / 20 / 30 Hz**; when it changes, send a small `GPS.SetUpdateRate` (or
-  equivalent) command and restart the PFH with `1 / Hz` (clamp to a sane
-  minimum, e.g. 30 Hz). The HUD/follow code already tolerates faster fixes;
-  verify CPU cost and that a released interest still stops the PFH.
 - [ ] **[robustness]** Verify the slope model against real vehicles/maps: a
   heavy, low-power vehicle should be slower on a steep asphalt pass than a
   light, high-power one, and a longer flatter road should win over a short
@@ -607,15 +572,6 @@ questions belong to the plan files; [`AGENTS/plans.md`](AGENTS/plans.md) holds t
 rules and the fixed panel ids, addon names and interests. This list exists so a
 plan cannot be forgotten, not as a second copy of its checklist.
 
-- [ ] **[feature]** Vehicle controls and Air HUD —
-  [`plans/PLAN_VEHICLE_AIRHUD.md`](plans/PLAN_VEHICLE_AIRHUD.md). `ACE_TacPhone_Vehicle` plus
-  `addons/tacphone/apps/vehicle` (`ace_tacphone_vehicle`), two panels
-  (`ACE_TacPhone_Vehicle`, `ACE_TacPhone_Vehicle_Hud`) and two interests
-  (`ACE_TacPhone_Vehicle.anim` 5 Hz, `ACE_TacPhone_Vehicle.state` 20 Hz).
-  - Resolve first: which control actions are safe to expose per vehicle class
-    (`LandGear`/`autoHover`/`ActiveSensors*` exist only on some airframes), and
-    whether the 20 Hz state stream fits the relay's push budget on a full phone
-    layout.
 - [ ] **[feature]** ACE explosives remote detonation —
   [`plans/PLAN_EXPLOSIVES.md`](plans/PLAN_EXPLOSIVES.md). `ACE_TacPhone_Explosives` plus
   `addons/tacphone/apps/explosives` (`ace_tacphone_explosives`), interest
@@ -638,48 +594,23 @@ plan cannot be forgotten, not as a second copy of its checklist.
   - Resolve first: the `PersonalNotes.*` branches must never reach the relay (a
     branch placed after `relayToServer` would upload private notes); add the
     regression test before the first save path lands.
-  - Also still open: the `map.position` rich object is already a separate item in
-    the Messenger section above; the notes room does not cover it. Server-side
-    persistence and message retention stay there too.
-- [ ] **[feature]** Logistics request and tracking app —
-  [`plans/PLAN_LOGISTICS.md`](plans/PLAN_LOGISTICS.md).
-  `ACE_TacPhone_Logistics` plus `addons/tacphone/apps/logistics`
-  (`ace_tacphone_logistics`), interest `ACE_TacPhone_Logistics.requests`.
-  Server-authoritative queue and worker roles; every request gets a public
-  (empty invite key) Messenger group room with the workers auto-joined;
-  locations come from a map marker or a new `pickPosition()` method on the
-  `map` service.
-  - Resolve first: the room path calls Messenger server internals
-    (`ace_tacphone_Messaging_fnc_serverCreateRoom` / `_serverStoreRoom` /
-    `_serverBroadcastRoom`) and clears the room's generated `inviteKey`; both
-    are `Public: No` — verify they still behave as planned in phase 3.
-  - Follow-up (after v1): allow claiming requests — a "claim" button where a
-    worker marks themselves on the request (claim/assignment is a non-goal of
-    the plan).
-- [ ] **[feature]** Messenger public rooms —
-  [`plans/PLAN_PUBLIC_ROOMS.md`](plans/PLAN_PUBLIC_ROOMS.md). No new app or
-  addon: a public room is a `group` room with an empty `inviteKey` (the
-  formalized logistics trick); `CreateRoom` gains `room.public`, new
-  `SetRoomPublic` (creator only) and `GetPublicRooms` commands, a
-  side-filtered `PublicRooms.State` push, and the room list gains a "Public
-  rooms" section with one-tap join. Enemy-side players never see the rooms.
-  - Resolve first: the list predicate must stay exactly the `JoinRoom` group
-    side check (a listed room must always be joinable); keep the room record
-    itself unchanged so the persistence scaffolding format does not move.
-- [ ] **[feature]** In-game (non-phone) notifications —
-  [`plans/PLAN_IN_GAME_NOTIFICATIONS.md`](plans/PLAN_IN_GAME_NOTIFICATIONS.md).
-  Extends the built-in `main` app and the host: a `Notify.Show` request
-  renders a `BIS_fnc_showNotification` toast (TacPhone `CfgNotifications`
-  templates) on the owning player's screen while the phone is closed;
-  `notifications.show()` gains an `inGame` option; local-client only, with a
-  machine-wide rate limit. No new app, panel, interest or service.
-  - Resolve first: confirm the top-right BIS notification area does not
-    collide with mission task toasts on a busy mission, and that the
-    `GVAR(currentShowMode)` suppression never double-shows while the phone is
-    open.
-- [ ] **[decision]** Live GPS tracker entities — scope only, do not design or
-  implement yet: [`plans/PLAN_GPS_TRACKERS.md`](plans/PLAN_GPS_TRACKERS.md).
-- [ ] **[decision]** Map completeness (RECTANGLE/ELLIPSE markers, marker
-  import/export using TacControl's exact schema, per-channel solo, cursor grid
-  readout and live-rendered grid, marker owner on hover) — scope only, do not
-  design or implement yet: [`plans/PLAN_MAP_COMPLETENESS.md`](plans/PLAN_MAP_COMPLETENESS.md).
+  - Also still open: server-side persistence and message retention stay in the
+    Messenger section above.
+- [ ] **[feature]** Logistics: allow claiming requests — a "claim" button
+  where a worker marks themselves on a request (post-v1 follow-up of the
+  implemented [`plans/PLAN_LOGISTICS.md`](plans/PLAN_LOGISTICS.md);
+  claim/assignment was a non-goal of v1).
+- [ ] **[decision]** Live GPS tracker entities — plan ready:
+  [`plans/PLAN_GPS_TRACKERS.md`](plans/PLAN_GPS_TRACKERS.md) (open questions
+  resolved: TK-108 model, 5-min lost expiry with fade-out). Resolve first:
+  user review of the plan — phase 1 on hold until approved.
+- [ ] **[decision]** Map completeness (RECTANGLE/ELLIPSE markers, per-channel
+  solo, marker owner on hover) — scope only, do not design or implement yet:
+  [`plans/PLAN_MAP_COMPLETENESS.md`](plans/PLAN_MAP_COMPLETENESS.md). Marker
+  import/export with TacControl's exact schema is implemented (see
+  `AGENTS/map.md`); the in-game paste/copy round trip (paste → create,
+  Show JSON → copy out) still needs a live pass.
+- [ ] **[feature]** Cursor grid readout + live-rendered grid —
+  [`plans/PLAN_MAP_GRID.md`](plans/PLAN_MAP_GRID.md) (section 4 of
+  `PLAN_MAP_COMPLETENESS.md`). First phase: the cursor readout with the
+  existing SVG grid still in place.

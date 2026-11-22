@@ -247,7 +247,7 @@ export async function run({ client, log }) {
         const rectReply = await client.request('CreateMarker', {
             marker: {
                 shape: 'RECTANGLE',
-                type: 'mil_hq',
+                type: 'mil_dot',
                 color: 'Default',
                 position: [1000, 2000, 0],
                 label: 'Test rectangle',
@@ -263,7 +263,7 @@ export async function run({ client, log }) {
         const ellipseReply = await client.request('CreateMarker', {
             marker: {
                 shape: 'ELLIPSE',
-                type: 'mil_hq',
+                type: 'mil_dot',
                 color: 'Default',
                 position: [1400, 2000, 0],
                 label: 'Test ellipse',

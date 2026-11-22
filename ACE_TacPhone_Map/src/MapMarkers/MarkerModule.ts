@@ -462,6 +462,16 @@ export class MarkerModule {
     }
 
     public createMarker(marker: MarkerCreationData): void {
+        // A type outside the loaded marker list raises a config error in the
+        // game and freezes a debug client (see isKnownMarkerType); the create
+        // dialog already refuses such a selection, this catches the other
+        // callers (notably imports of marker files from other setups).
+        if (!this.manager.isKnownMarkerType(marker.type)) {
+            console.warn('Refusing to create a marker with an unknown type', marker.type);
+            this.notifyMarkerCreateFailed();
+            return;
+        }
+
         const channel = this.manager.getEffectiveChannelForRequest(marker.channel);
         createMarker({
             ...marker,

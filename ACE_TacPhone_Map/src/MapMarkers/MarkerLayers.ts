@@ -386,6 +386,21 @@ export class MarkerLayerManager {
     /** Brush config shared across every map instance (see module scope). */
     public markerBrushes: Map<string, MarkerBrush> = sharedMarkerBrushes;
 
+    /**
+     * A type/brush that is not in the loaded CfgMarkers/CfgMarkerBrushes list
+     * makes the game's setMarkerType/setMarkerBrush throw a config error; in
+     * a debug client that pops an error dialog and freezes the game, so the
+     * app must never send one. An empty value (the game applies its own
+     * default) and a not-yet-loaded list pass.
+     */
+    public isKnownMarkerType(type: string | undefined): boolean {
+        if (typeof type !== 'string' || type === '') {
+            return true;
+        }
+
+        return this.markerTypes.size === 0 || this.markerTypes.has(type);
+    }
+
     /** Icon textures shared across every map instance (see module scope). */
     public markerTextures: Map<string, string | Promise<string>> = sharedMarkerTextures;
 
@@ -1927,7 +1942,17 @@ export class MarkerLayerManager {
         }
 
         const label = changes.label ?? (feature.get('label') as string | undefined) ?? '';
-        const type = changes.type ?? (feature.get('type') as string | undefined) ?? '';
+        let type = changes.type ?? (feature.get('type') as string | undefined) ?? '';
+
+        // A type outside the loaded marker list raises a config error in the
+        // game (see isKnownMarkerType): keep the marker's own type when it is
+        // known, otherwise fall back to the game's default type, and never
+        // forward the unknown one (the rest of the edit still applies).
+        if (!this.isKnownMarkerType(type)) {
+            const currentType = (feature.get('type') as string | undefined) ?? '';
+            type = this.isKnownMarkerType(currentType) ? currentType : 'mil_dot';
+            changes = { ...changes, type: undefined };
+        }
         const color = changes.color ?? (feature.get('color') as string | undefined) ?? '';
         const dir = changes.dir ?? (feature.get('dir') as number | undefined) ?? 0;
         const size = changes.size !== undefined
