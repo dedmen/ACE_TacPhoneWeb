@@ -32,6 +32,24 @@ export type { OpenPanelOptions, OpenPanelResult, PanelInfo, PanelInstance, Panel
 /** Tab component used by the app chooser; such a tab has no app of its own. */
 const APP_CHOOSER_COMPONENT = "AppChooser";
 
+/**
+ * The only model actions that add or remove a sub-layout (float/window) or
+ * change its type: createSubLayout adds one, closePopout re-types a window as
+ * a float, the popouts create one, and delete/move can empty the layout's root
+ * row, which flexlayout then drops. Every other action (splitter drags fire
+ * one per frame) leaves the sub-layout set untouched, so the cached type map
+ * stays valid.
+ */
+const SUB_LAYOUT_AFFECTING_ACTIONS: ReadonlySet<string> = new Set<string>([
+    Actions.CREATE_SUBLAYOUT,
+    Actions.CLOSE_POPOUT,
+    Actions.POPOUT_TAB,
+    Actions.POPOUT_TABSET,
+    Actions.DELETE_TAB,
+    Actions.DELETE_TABSET,
+    Actions.MOVE_NODE,
+]);
+
 /** Config key the host stores the resolved tab icon under. */
 const TAB_ICON_KEY = "icon";
 
@@ -197,7 +215,9 @@ export class PanelDirectory implements PanelDirectoryApi {
 
     private readonly handleModelChange = (action: Action): void => {
         this.trackFocus(action);
-        this.invalidateSubLayouts();
+        if (SUB_LAYOUT_AFFECTING_ACTIONS.has(action.type))
+            this.invalidateSubLayouts();
+
         this.scheduleNotify();
     };
 
@@ -380,6 +400,52 @@ export class PanelDirectory implements PanelDirectoryApi {
         this.lastFocusedTabId = tab.getId();
         this.notifyChanged();
         return true;
+    }
+
+    /**
+     * Closes the tab of the given instance. A floating popup that is left
+     * without tabs is closed with it, so no empty popup window remains. Returns
+     * false for an unknown id instead of throwing; a tab id is accepted as a
+     * convenience when it has no instance yet.
+     */
+    close(instanceId: string): boolean {
+        const model = this.model;
+        if (!model)
+            return false;
+
+        const tab = this.resolveTab(model, instanceId);
+        if (!tab)
+            return false;
+
+        const layoutId = tab.getLayoutId();
+
+        try {
+            model.doAction(Actions.deleteTab(tab.getId()));
+
+            if (layoutId !== Model.MAIN_LAYOUT_ID && !this.layoutHasTabs(layoutId))
+                model.doAction(Actions.closePopout(layoutId));
+        } catch (error) {
+            console.error(`TacPhone failed to close panel "${instanceId}":`, error);
+            return false;
+        }
+
+        this.notifyChanged();
+        return true;
+    }
+
+    /** True when the given sub-layout still contains at least one tab. */
+    private layoutHasTabs(layoutId: string): boolean {
+        const model = this.model;
+        if (!model)
+            return false;
+
+        let hasTabs = false;
+        model.visitLayoutNodes(layoutId, (node) => {
+            if (node instanceof TabNode)
+                hasTabs = true;
+        });
+
+        return hasTabs;
     }
 
     /**
@@ -814,8 +880,10 @@ export class PanelDirectory implements PanelDirectoryApi {
 
     /**
      * Layout type per sub-layout id, keyed as in model.toJson().subLayouts.
-     * flexlayout has no public "get layout ids" call, so this is cached per model
-     * change instead of being recomputed for every list().
+     * flexlayout has no public "get layout ids" call, so the map is rebuilt from
+     * a full model serialization, and only then: on attach/detach and after the
+     * actions in SUB_LAYOUT_AFFECTING_ACTIONS. A splitter drag (one geometry
+     * action per frame) never rebuilds it.
      */
     private subLayouts(): Map<string, ILayoutType> {
         if (this.subLayoutTypes)

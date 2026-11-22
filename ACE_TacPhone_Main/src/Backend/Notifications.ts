@@ -39,9 +39,27 @@ const DEFAULT_DURATION = 15_000;
 const MAX_NOTIFICATIONS = 5;
 /** Exit animation length, after which a closing notification is removed. */
 const EXIT_ANIMATION_MS = 200;
+/** Largest delay setTimeout accepts (2^31-1 ms); bigger values clamp to an instant fire. */
+const MAX_DURATION_MS = 2_147_483_647;
 
 function errorMessage(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Normalises an app-supplied lifetime. A missing or NaN duration falls back to
+ * the default, `0` and negative values mean permanent (as before), and huge
+ * finite values are capped so the browser's setTimeout clamping cannot turn a
+ * long banner into an instantly dismissed one.
+ */
+function normalizeDuration(duration: unknown): number {
+    if (typeof duration !== "number" || Number.isNaN(duration))
+        return DEFAULT_DURATION;
+
+    if (duration <= 0)
+        return 0;
+
+    return Math.min(duration, MAX_DURATION_MS);
 }
 
 /**
@@ -77,7 +95,7 @@ export class NotificationCenter
     /** Shows a notification and returns its id. */
     show(options: NotificationOptions): string {
         const id = `notification-${this.nextId++}`;
-        const duration = typeof options.duration === "number" ? options.duration : DEFAULT_DURATION;
+        const duration = normalizeDuration(options.duration);
 
         const notification: TacPhoneNotification = {
             ...options,

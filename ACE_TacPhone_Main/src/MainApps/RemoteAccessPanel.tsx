@@ -40,6 +40,13 @@ const TTL_OPTIONS = [
     { key: 'STR_ACE_Tacphone_RemoteAccess_Ttl_24hours', seconds: 86400 },
 ];
 
+/**
+ * 1 s poll ticks between `Status` round-trips while the relay is idle. The
+ * relay normally only leaves "idle" through this panel, so a slow check is
+ * enough to notice an externally started session.
+ */
+const IDLE_STATUS_POLL_TICKS = 5;
+
 async function remoteCall(command: string, extra: object = {}): Promise<RemoteStatus> {
     // Start initializes the relay connection, so the file manifest is pulled at
     // that moment and travels with the request. No extra game round-trip.
@@ -220,13 +227,22 @@ export function RemoteAccessPanel(props: AppProps): React.ReactElement {
     return <RemoteAccessPanelInner {...props} />;
 }
 
-function RemoteAccessPanelInner(_props: AppProps): React.ReactElement {
+function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
     const [status, setStatus] = React.useState<RemoteStatus | null>(null);
     const [ttl, setTtl] = React.useState(3600);
     const [error, setError] = React.useState("");
     const [busy, setBusy] = React.useState(false);
     const [copied, setCopied] = React.useState<string | null>(null);
     const copyTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    // The poll interval must not re-run on every status change, so it reads
+    // the latest state through this mirror (updated in an effect, not during
+    // render).
+    const statusRef = React.useRef<RemoteStatus | null>(null);
+
+    React.useEffect(() => {
+        statusRef.current = status;
+    });
 
     React.useEffect(() => () => {
         if (copyTimer.current) clearTimeout(copyTimer.current);
@@ -244,6 +260,7 @@ function RemoteAccessPanelInner(_props: AppProps): React.ReactElement {
 
     React.useEffect(() => {
         let mounted = true;
+        let idleTicks = 0;
 
         // Opening the panel starts the relay connection for this session.
         void (async () => {
@@ -256,7 +273,34 @@ function RemoteAccessPanelInner(_props: AppProps): React.ReactElement {
         })();
 
         const timer = setInterval(() => {
-            if (mounted) void refresh();
+            if (!mounted)
+                return;
+
+            // A hidden document is not looking at the panel, and a background
+            // tab of a tabset stays mounted but is display:none; skip the
+            // per-second game round-trip in both cases.
+            if (document.visibilityState === "hidden")
+                return;
+
+            let visible = true;
+            try {
+                visible = props.panel.getInfo().isVisible;
+            } catch {
+                // No layout model attached yet; keep polling as before.
+            }
+
+            if (!visible)
+                return;
+
+            // While the relay is idle, poll slowly: one round-trip every few
+            // seconds is enough to notice an externally started session.
+            if (statusRef.current?.state === "idle") {
+                if (idleTicks++ < IDLE_STATUS_POLL_TICKS)
+                    return;
+                idleTicks = 0;
+            }
+
+            void refresh();
         }, 1000);
 
         return () => {

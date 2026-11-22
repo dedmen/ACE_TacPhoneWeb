@@ -525,6 +525,7 @@ export class TerrainTransferAssembler {
         const layerIndex = index as number;
         const layerParts = parts as number;
         const partIndex = part as number;
+        const layerCount = count as number;
         let layer = transfer.layers[layerIndex];
 
         if (!layer) {
@@ -541,7 +542,7 @@ export class TerrainTransferAssembler {
         layer.parts[partIndex] = chunk;
 
         console.log(
-            `[TacPhone terrain] chunk layer ${layerIndex + 1}/${count}`
+            `[TacPhone terrain] chunk layer ${layerIndex + 1}/${layerCount}`
             + ` part ${partIndex + 1}/${layerParts} (${chunk.length} chars)`,
         );
 
@@ -624,13 +625,18 @@ export class TerrainTransferAssembler {
 
             const notify = this.progress.get(key);
             if (notify) {
-                notify({
-                    layer: { name: entry.name, svg },
-                    index,
-                    count: transfer.count,
-                    width: transfer.width,
-                    height: transfer.height,
-                });
+                try {
+                    notify({
+                        layer: { name: entry.name, svg },
+                        index,
+                        count: transfer.count,
+                        width: transfer.width,
+                        height: transfer.height,
+                    });
+                } catch (error) {
+                    // A failing app listener must not abort the terrain transfer.
+                    console.error("TacPhone terrain layer listener failed:", error);
+                }
             }
 
             return svg;

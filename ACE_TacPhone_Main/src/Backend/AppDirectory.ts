@@ -200,6 +200,14 @@ export class AppDirectory implements AppCatalog {
         try {
             return await moduleRegistry.importApp(url, name);
         } finally {
+            // The module is loaded (or the load failed); the import map needed
+            // the URL only while it resolved. A debug build keeps the blob alive
+            // so the in-game console and stack traces can still read the source
+            // (the inline source map maps it back to the original files); a
+            // release build frees it so the object store does not grow for the
+            // page lifetime.
+            if (import.meta.env.MODE !== "debug")
+                URL.revokeObjectURL(url);
             // The manifest must be complete before the app reports itself loaded.
             await hashPromise;
         }

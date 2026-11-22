@@ -60,6 +60,7 @@ export class RemoteSession {
     private listeners = new Set<() => void>();
     private pendingAttach: RemoteAttach | null = null;
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
+    private socketGeneration = 0;
     private hostId = "";
 
     readonly api: RemoteSessionApi;
@@ -152,19 +153,28 @@ export class RemoteSession {
         this.transport.markNotReady();
         if (!silent) this.setState("attaching");
 
+        // A previous socket may still be connecting (a code submitted while a
+        // token attach is in flight). Close it and ignore its late events so
+        // they cannot act on the new socket.
+        const generation = ++this.socketGeneration;
+        this.transport.socket?.close();
+
         const socket = new WebSocket(`wss://${window.location.host}/ws`);
         socket.binaryType = "arraybuffer";
         this.transport.socket = socket;
 
         socket.onopen = () => {
+            if (generation !== this.socketGeneration) return;
             this.sendAttach();
         };
 
         socket.onmessage = (event) => {
+            if (generation !== this.socketGeneration) return;
             this.transport.deliverMessage(event.data);
         };
 
         socket.onclose = () => {
+            if (generation !== this.socketGeneration) return;
             this.transport.markNotReady();
             this.transport.clearTerrain();
             // Keep queued requests: they flush again after the next attach.

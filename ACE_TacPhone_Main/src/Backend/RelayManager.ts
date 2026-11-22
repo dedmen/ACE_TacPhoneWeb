@@ -613,34 +613,46 @@ export class RelayManager {
 
     /** Calls SQF `RemoteAccess.Start` and stores the browser base URL. */
     private async connect(): Promise<void> {
+        let result: Frame | null = null;
+        let failed: unknown = null;
+
         try {
-            const result = (await this.net.RequestDirect({
+            result = (await this.net.RequestDirect({
                 a: "main",
                 c: "RemoteAccess.Start",
             })) as Frame;
-
-            if (result && result.ok === false) {
-                this.state = "error";
-                this.error = asString(result.error) || "relay start failed";
-
-                if (this.reconnectAttempt > 0) this.scheduleReconnect();
-                else this.running = false;
-                return;
-            }
-
-            if (result) {
-                this.webBase = asString(result.webBase) || this.webBase;
-                this.hostId = asString(result.hostId) || this.hostId;
-            }
-
-            this.state = "connecting";
         } catch (error) {
+            failed = error;
+        }
+
+        // Stop may have raced the Start request; a dead session must not
+        // resurrect its state.
+        if (!this.running) return;
+
+        if (failed !== null) {
             this.state = "error";
-            this.error = String(error);
+            this.error = String(failed);
 
             if (this.reconnectAttempt > 0) this.scheduleReconnect();
             else this.running = false;
+            return;
         }
+
+        if (result && result.ok === false) {
+            this.state = "error";
+            this.error = asString(result.error) || "relay start failed";
+
+            if (this.reconnectAttempt > 0) this.scheduleReconnect();
+            else this.running = false;
+            return;
+        }
+
+        if (result) {
+            this.webBase = asString(result.webBase) || this.webBase;
+            this.hostId = asString(result.hostId) || this.hostId;
+        }
+
+        this.state = "connecting";
     }
 
     private stop(): Promise<object> {
@@ -650,6 +662,12 @@ export class RelayManager {
         this.reconnectAttempt = 0;
 
         const relayClients = new Set([...this.peers.relayPeerIds(), ...this.peers.remoteInterestClients()]);
+
+        // Stop only ends the relay session. LAN debug clients keep running,
+        // so they keep their hub interests and SQF-side identity.
+        for (const clientId of [...relayClients]) {
+            if (this.peers.hasLanClient(clientId)) relayClients.delete(clientId);
+        }
 
         this.state = "idle";
         this.error = "";
@@ -777,18 +795,19 @@ export class RelayManager {
             return;
         }
 
+        // The debug bridge is rejected in release (isDebug() is always false
+        // there). In a debug build a LAN debug client drives the relay through
+        // it — the stored live tests start the session and mint a share link
+        // from outside the game.
         if (command === "Debug.RemoteAccess") {
             if (!this.isDebug()) {
-                this.reply(transport, clientId, originalKey, {
-                    ok: false,
-                    error: "debug mode is disabled",
-                });
+                this.reply(transport, clientId, originalKey, { ok: false, error: "forbidden" });
                 return;
             }
 
             void this.handleDebugAction(request).then(
-                result => this.reply(transport, clientId, originalKey, result),
-                error => this.reply(transport, clientId, originalKey, {
+                (result) => this.reply(transport, clientId, originalKey, result),
+                (error: unknown) => this.reply(transport, clientId, originalKey, {
                     ok: false,
                     error: String(error),
                 }),
@@ -957,9 +976,18 @@ export class RelayManager {
     private removeWebhostClient(clientId: string): void {
         if (!clientId) return;
 
-        this.peers.removeLanClient(clientId);
+        if (!this.peers.removeLanClient(clientId)) return;
+
         this.dropPendingForClient("webhost", clientId);
         this.peers.clearClientInterests(clientId);
+
+        void this.net.RequestDirect({
+            a: "main",
+            c: "Client.Disconnected",
+            clientId,
+        }).catch((error) => {
+            console.warn("[TacPhone] Could not report a disconnected LAN client:", error);
+        });
     }
 
     private dropPendingForClient(transport: Transport, clientId: string): void {

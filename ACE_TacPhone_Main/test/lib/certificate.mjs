@@ -13,6 +13,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
 import os from 'node:os';
@@ -74,6 +75,30 @@ function fetchServedCertificate() {
             reject(error);
         });
     });
+}
+
+/**
+ * The PEM from the last successful run. The plain TLS probe in
+ * `fetchServedCertificate` intermittently fails even while the host serves
+ * fine, so a current stored PEM (the host's stable per-machine dev
+ * certificate, rewritten on every successful run) is the best available
+ * guess before falling back to the certificate store.
+ */
+function readStoredCertificate() {
+    if (!pemPath || !fs.existsSync(pemPath)) return null;
+
+    try {
+        const pem = fs.readFileSync(pemPath, 'utf8');
+        // Must still be a valid, unexpired certificate.
+        const certificate = new crypto.X509Certificate(pem);
+        if (new Date(certificate.validTo).getTime() <= Date.now()) return null;
+
+        const base64 = pem.match(/-----BEGIN CERTIFICATE-----(?:\r?\n(.*?)\r?\n)-----END CERTIFICATE-----/s)?.[1]
+            ?.replace(/\s+/g, '');
+        return base64 ? Buffer.from(base64, 'base64') : null;
+    } catch {
+        return null;
+    }
 }
 
 /** Newest valid `CN=localhost` dev certificate from CurrentUser\My. */
@@ -152,7 +177,13 @@ export async function ensureLocalCertificate() {
         raw = await fetchServedCertificate();
         source = `running host ${HOST}:${PORT}`;
     } catch {
-        // The host may not be running yet; fall back to the developer certificate.
+        // The host may not be running yet; fall back to the stored PEM, then
+        // to the developer certificate.
+    }
+
+    if (!raw) {
+        raw = readStoredCertificate();
+        source = 'stored PEM from a previous run';
     }
 
     if (!raw) {

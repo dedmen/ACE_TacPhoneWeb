@@ -6,6 +6,11 @@
  * functions. These tests use a fake `RelayNetworking`, so they exercise the
  * wire decode, request rewrite/reply correlation, broadcast fan-out, interest
  * aggregation and the forbidden-command guard without Arma or a browser.
+ *
+ * Timer-free by construction: the fast paths settle on microtasks, and the
+ * terrain path's Node compression stream settles through one event-loop yield
+ * per round (`setImmediate`, not a wall-clock timer), so `until()` needs no
+ * `setTimeout` and no polling against `Date.now()`.
  */
 
 import { assert, deepEqual, equal, includes, ok } from '../lib/assertions.mjs';
@@ -109,19 +114,36 @@ function forwardedFrames(direct) {
     return forwards(direct).map(entry => JSON.parse(entry.data));
 }
 
-async function waitFor(predicate, label, timeoutMs = 2000) {
-    const deadline = Date.now() + timeoutMs;
+async function flush(rounds = 32) {
+    for (let i = 0; i < rounds; i++)
+        await Promise.resolve();
+}
 
-    while (Date.now() < deadline) {
-        if (predicate()) return;
-        await new Promise(resolve => setTimeout(resolve, 10));
+/**
+ * Waits for `predicate` without wall-clock timers. The fast hub paths (the
+ * fake transport, the reply routing) settle on microtasks only, but the
+ * terrain path runs Node's real compression stream, which settles through
+ * the event loop. `until` therefore flushes the microtask queue first and,
+ * only when that is not enough, yields the event loop once per round
+ * (`setImmediate` is a loop yield, not a timer). The tick budget keeps the
+ * outcome deterministic: a broken path always fails, never stalls.
+ */
+async function until(predicate, label) {
+    for (let round = 0; round < 16; round++) {
+        if (predicate())
+            return;
+
+        await flush();
+
+        if (!predicate())
+            await new Promise(resolve => setImmediate(resolve));
     }
 
     throw new Error(`Timed out waiting for ${label}`);
 }
 
-async function onlineManager() {
-    const state = newManager();
+async function onlineManager(isDebug = true) {
+    const state = newManager(isDebug);
     const start = await state.manager.TryHandleLocalRequest({
         a: 'main',
         c: 'RemoteAccess.Start',
@@ -196,11 +218,43 @@ export async function run() {
 
         await manager.TryHandleLocalRequest({ a: 'main', c: 'RemoteAccess.Stop' });
 
-        await waitFor(
+        await until(
             () => direct.some(entry => entry.c === 'Client.Disconnected' && entry.clientId === 'p_stop'),
             'the stopped peer disconnect',
         );
         ok(direct.some(entry => entry.c === 'RemoteAccess.Stop'), 'stop reaches SQF');
+    }
+
+    // ------------------------------------------------------------------
+    // Stop keeps LAN clients; a LAN disconnect reports Client.Disconnected.
+    // ------------------------------------------------------------------
+    {
+        const { manager, direct } = await onlineManager();
+
+        manager.OnTransportMessage(webhostMessage(JSON.stringify({
+            s: 'LOCAL_9',
+            k: 'lan-key',
+            d: { a: 'main', c: 'Interest.Set', interest: 'ACE_TacPhone_Radio.radios', active: true },
+        })));
+
+        await until(
+            () => direct.some(entry => entry.c === 'Interest.Set' && entry.__sourceClient === 'LOCAL_9'),
+            'the mirrored LAN interest',
+        );
+
+        await manager.TryHandleLocalRequest({ a: 'main', c: 'RemoteAccess.Stop' });
+        await new Promise(resolve => setTimeout(resolve, 20));
+
+        assert(
+            !direct.some(entry => entry.c === 'Client.Disconnected' && entry.clientId === 'LOCAL_9'),
+            'stop does not disconnect the still-connected LAN client',
+        );
+
+        manager.OnTransportMessage('WEBHOST_DISCONNECT:LOCAL_9');
+        await until(
+            () => direct.some(entry => entry.c === 'Client.Disconnected' && entry.clientId === 'LOCAL_9'),
+            'the LAN disconnect report',
+        );
     }
 
     // ------------------------------------------------------------------
@@ -216,7 +270,7 @@ export async function run() {
             }),
         ));
 
-        await waitFor(() => tracked.length === 1, 'the forwarded request');
+        await until(() => tracked.length === 1, 'the forwarded request');
         const forwarded = tracked[0];
         // The hub overwrites a peer-supplied __sourceClient with the real id.
         deepEqual(forwarded.data, {
@@ -228,7 +282,7 @@ export async function run() {
         assert(!('__requestKey' in forwarded.data), 'the hub must not send __requestKey');
         assert(!('__silent' in forwarded.data), 'the hub must not send __silent');
 
-        await waitFor(
+        await until(
             () => forwardedFrames(direct).some(frame => frame.t === 'send'),
             'the routed reply',
         );
@@ -249,8 +303,8 @@ export async function run() {
             d: { a: 'main', c: 'GetGameInfo' },
         })));
 
-        await waitFor(() => tracked.length === 1, 'the LAN request');
-        await waitFor(
+        await until(() => tracked.length === 1, 'the LAN request');
+        await until(
             () => direct.some(entry => entry.c === 'WebHost.Send'),
             'the LAN reply',
         );
@@ -263,7 +317,7 @@ export async function run() {
         manager.OnTransportMessage('WEBHOST_DISCONNECT:LOCAL_1');
         const before = direct.filter(entry => entry.c === 'WebHost.Send').length;
         manager.BroadcastGameMessage({ a: 'main', c: 'Ping' });
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await flush();
         equal(
             direct.filter(entry => entry.c === 'WebHost.Send').length,
             before,
@@ -284,7 +338,7 @@ export async function run() {
         })));
 
         manager.BroadcastGameMessage({ a: 'main', c: 'GPS.Update', position: [1, 2, 3] });
-        await waitFor(
+        await until(
             () => forwardedFrames(direct).some(frame => frame.t === 'send' && frame.targets[0] === '*'),
             'the relay broadcast',
         );
@@ -351,7 +405,7 @@ export async function run() {
             ));
         }
 
-        await waitFor(
+        await until(
             () => forwardedFrames(direct).filter(frame => frame.t === 'send').length >= 4,
             'the forbidden replies',
         );
@@ -368,6 +422,51 @@ export async function run() {
     }
 
     // ------------------------------------------------------------------
+    // The debug bridge is debug-gated: a relay client may drive the relay
+    // through it in debug mode (the stored live tests do), and the same
+    // command is forbidden when debug is off.
+    // ------------------------------------------------------------------
+    {
+        const { manager, direct } = await onlineManager();
+
+        manager.OnTransportMessage(relayMessage(
+            'p_debug\n' + JSON.stringify({
+                k: 'Debug.RemoteAccess',
+                d: { a: 'main', c: 'Debug.RemoteAccess', action: 'status' },
+            }),
+        ));
+
+        await until(
+            () => forwardedFrames(direct).filter(frame => frame.t === 'send').length >= 1,
+            'the debug bridge reply',
+        );
+
+        const reply = JSON.parse(forwardedFrames(direct).find(frame => frame.t === 'send').data);
+        equal(reply.d.ok, true, 'the bridge answers in debug mode');
+        equal(reply.d.state, 'online', 'the bridge reports the live relay state');
+    }
+
+    {
+        const { manager, direct } = await onlineManager(false);
+
+        manager.OnTransportMessage(relayMessage(
+            'p_nodebug\n' + JSON.stringify({
+                k: 'Debug.RemoteAccess',
+                d: { a: 'main', c: 'Debug.RemoteAccess', action: 'status' },
+            }),
+        ));
+
+        await until(
+            () => forwardedFrames(direct).filter(frame => frame.t === 'send').length >= 1,
+            'the debug bridge rejection',
+        );
+
+        const reply = JSON.parse(forwardedFrames(direct).find(frame => frame.t === 'send').data);
+        equal(reply.d.ok, false);
+        equal(reply.d.error, 'forbidden');
+    }
+
+    // ------------------------------------------------------------------
     // Texture reply is the texture string, not a ReplyRequestTexture wrapper.
     // ------------------------------------------------------------------
     {
@@ -380,7 +479,7 @@ export async function run() {
             }),
         ));
 
-        await waitFor(
+        await until(
             () => forwardedFrames(direct).some(frame => frame.t === 'send'),
             'the texture reply',
         );
@@ -404,14 +503,13 @@ export async function run() {
             }),
         ));
 
-        await waitFor(
+        await until(
             () => forwardedFrames(direct).some(frame => {
                 if (frame.t !== 'send') return false;
                 const data = JSON.parse(frame.data);
                 return data.d?.c === 'ReplyRequestTerrainSVG';
             }),
             'the terrain chunk',
-            5000,
         );
 
         const frame = forwardedFrames(direct).find(item => {
