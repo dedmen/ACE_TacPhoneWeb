@@ -3,7 +3,9 @@
 // The host has no audio assets: every notification sound is synthesised with the
 // Web Audio API from short oscillator/gain note sequences. The engine owns one
 // lazily-created `AudioContext`, which is also the context used for output-device
-// selection, so a future `setSinkId()` applies to notification sounds too.
+// selection, so a future `setSinkId()` applies to notification sounds too. Every
+// tone routes through one master `GainNode`; the host `audioVolume` option
+// (0..100) sets it, and `playTestSound()` plays a short beep at that level.
 //
 // Browser autoplay policy: a context created without a user gesture starts
 // suspended, and a sound scheduled on a suspended context only fires on whatever
@@ -90,6 +92,14 @@ const PRESETS: Record<NotificationSound, readonly ToneSpec[]> = {
         { frequency: 1320, offset: 0.16, duration: 0.18, gain: 0.12, type: "sine" },
     ],
 };
+
+/**
+ * The Options-panel "play test sound": one short 440 Hz beep whose gain is the
+ * per-preset peak; the master gain below scales it with the volume option.
+ */
+const TEST_SOUND: readonly ToneSpec[] = [
+    { frequency: 440, offset: 0, duration: 0.15, gain: 0.25, type: "sine" },
+];
 
 /** The optional browser extensions this module tolerates. */
 interface WebAudioWindow {
@@ -213,6 +223,10 @@ export class AudioEngine implements AudioApi
     private lastPeak = 0;
     private peakTimer: number | undefined;
     private peakWindowEndsAt = 0;
+    /** Master volume, normalised 0..1; 1 is 100 %. */
+    private masterVolume = 1;
+    /** Master gain every tone routes through; created with the context. */
+    private masterGain: GainNode | undefined;
 
     /** Plays one built-in preset; throttled, dropped before the first gesture. */
     play(sound: NotificationSound): void {
@@ -248,6 +262,54 @@ export class AudioEngine implements AudioApi
 
         this.pending = sound;
         this.resumePending(context, sound);
+    }
+
+    /** Sets the master volume (0..100) for every synthesised sound. */
+    setMasterVolume(volume: number): void {
+        const clamped = Math.max(0, Math.min(100, Number.isFinite(volume) ? volume : 100));
+        this.masterVolume = clamped / 100;
+
+        const gain = this.masterGain?.gain;
+        if (!gain)
+            return;
+
+        gain.setTargetAtTime(this.masterVolume, this.context?.currentTime ?? 0, 0.01);
+    }
+
+    /**
+     * Plays a short 440 Hz test beep through the master gain, so the user hears
+     * the current level. `volume` (0..100) also becomes the master volume;
+     * omitted keeps the current one. This is the user-gesture path of the
+     * Options panel: it bypasses the gesture gate and the preset cooldown, but
+     * is a no-op without Web Audio.
+     */
+    playTestSound(volume?: number): void {
+        if (typeof volume === "number" && Number.isFinite(volume))
+            this.setMasterVolume(volume);
+
+        const context = this.ensureContext();
+        if (!context)
+            return;
+
+        const start = (): void => {
+            try {
+                schedulePreset(context, TEST_SOUND, this.outputNode(context));
+            } catch (error) {
+                console.warn(`TacPhone audio: failed to schedule the test sound: ${errorMessage(error)}`);
+            }
+        };
+
+        if (context.state === "running") {
+            start();
+            return;
+        }
+
+        void context.resume().then(
+            () => start(),
+            error => {
+                console.warn(`TacPhone audio: failed to resume the audio context for the test sound: ${errorMessage(error)}`);
+            },
+        );
     }
 
     /** Event devices the browser exposes as audio outputs; empty when unsupported. */
@@ -570,8 +632,16 @@ export class AudioEngine implements AudioApi
             return undefined;
         }
 
+        const master = this.context.createGain();
+        master.gain.value = this.masterVolume;
+        this.masterGain = master;
+
         if (this.debugTapEnabled)
             this.ensureAnalyser(this.context);
+
+        // ensureAnalyser() already routed the master gain into the tap.
+        if (!this.analyser)
+            master.connect(this.context.destination);
 
         return this.context;
     }
@@ -591,12 +661,23 @@ export class AudioEngine implements AudioApi
             this.analyser = analyser;
         } catch (error) {
             console.warn(`TacPhone audio: failed to install the analyser tap: ${errorMessage(error)}`);
+            return;
+        }
+
+        // The master gain feeds the tap instead of the sink.
+        if (this.masterGain) {
+            try {
+                this.masterGain.disconnect();
+                this.masterGain.connect(this.analyser);
+            } catch (error) {
+                console.warn(`TacPhone audio: failed to route the master gain into the analyser: ${errorMessage(error)}`);
+            }
         }
     }
 
-    /** Output node of the tone graph: the analyser tap in debug builds, else the sink. */
+    /** Output node of the tone graph: the master gain (into the analyser tap in debug builds, else the sink). */
     private outputNode(context: AudioContext): AudioNode {
-        return this.analyser ?? context.destination;
+        return this.masterGain ?? this.analyser ?? context.destination;
     }
 
     /**

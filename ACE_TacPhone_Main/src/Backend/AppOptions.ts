@@ -27,7 +27,7 @@ interface RegisteredApp {
     definitions: Map<string, AppOptionDefinition>;
 }
 
-const OPTION_KINDS: readonly AppOptionKind[] = ["boolean", "number", "select", "text"];
+const OPTION_KINDS: readonly AppOptionKind[] = ["boolean", "number", "select", "text", "action"];
 const NOOP = (): void => undefined;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -165,6 +165,13 @@ function normalizeDefinition(raw: unknown, app: string, index: number): AppOptio
 
         definition.choices = choices;
     }
+
+    if (typeof raw.onClick === "function")
+        definition.onClick = raw.onClick as () => void;
+
+    // An action has no value: it is a button that runs onClick.
+    if (definition.type === "action")
+        return definition;
 
     if (coerceValue(definition, definition.default) === undefined) {
         console.warn(`TacPhone app "${app}" option "${key}" has an invalid default value.`);
@@ -337,8 +344,15 @@ export class AppOptionsStore implements AppOptionsApi {
 
     apply(app: string, values: Readonly<Record<string, unknown>>): void {
         const registered = this.registrations.get(app);
-        if (!registered || !isPlainObject(values))
+        if (!registered) {
+            console.warn(`TacPhone options: apply() for app "${app}" was ignored, it registered no options.`);
             return;
+        }
+
+        if (!isPlainObject(values)) {
+            console.warn(`TacPhone options: apply() for app "${app}" was ignored, the values are not a plain object.`);
+            return;
+        }
 
         let changed = false;
 
