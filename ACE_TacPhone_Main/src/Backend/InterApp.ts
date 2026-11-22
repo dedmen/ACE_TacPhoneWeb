@@ -6,6 +6,12 @@
 // (routing) and call it. Because one app can be open in several panels, the
 // registry is keyed by panel instance and service, never by service alone.
 //
+// The registry also owns the page-wide cross-app event bus: `publish()`
+// delivers an event synchronously to every current subscriber, and
+// `subscribe()` returns an unsubscribe function. Subscriptions are tracked
+// per panel and dropped together with the registrations when their panel is
+// gone.
+//
 // This is page-local plumbing: it never goes through Networking/SQF, the game can
 // never reach it, and it is not a security boundary (every app in the page can
 // call every API).
@@ -41,6 +47,17 @@ interface RegistrationEntry {
     instanceId: string;
 }
 
+/** One event bus subscription. Identity is used to remove it on unsubscribe. */
+interface BusSubscription {
+    handler: (payload: unknown) => void;
+    /**
+     * The instanceId of the panel that was focused when the subscription was
+     * made, or undefined when no panel was focused (page-scoped subscription).
+     * Used to drop the subscription automatically when that panel unmounts.
+     */
+    owner: string | undefined;
+}
+
 /** Validated service name, or undefined for an empty/invalid one. */
 function normalizeService(service: string | undefined): string | undefined {
     if (typeof service !== "string")
@@ -74,11 +91,15 @@ function describeReason(reason: string | undefined): string {
 export class InterAppRegistry {
     /** Registrations per panel instance id, then per service name. */
     private readonly registrations = new Map<string, Map<string, RegistrationEntry>>();
+    /** Event bus: event name → current subscriptions, in registration order. */
+    private readonly subscriptions = new Map<string, Set<BusSubscription>>();
     private readonly listeners = new Set<(services: AppServiceInfo[]) => void>();
     private targetChooser: TargetChooser | undefined;
     private unsubscribePanels: (() => void) | undefined;
     private warnedSyncAsk = false;
     private notifying = false;
+    /** A change happened while a dispatch was in flight; one more pass is owed. */
+    private dirty = false;
 
     /** Drops registrations of closed panels and forwards the new panel snapshot. */
     private readonly handlePanelsChanged = (panels: PanelInfo[]): void => {
@@ -91,6 +112,18 @@ export class InterAppRegistry {
         for (const instanceId of [...this.registrations.keys()]) {
             if (!live.has(instanceId))
                 this.registrations.delete(instanceId);
+        }
+
+        // A panel that is gone also loses its event bus subscriptions, so a
+        // closed panel cannot keep receiving events through a stale handler.
+        for (const [name, subs] of this.subscriptions) {
+            for (const sub of [...subs]) {
+                if (sub.owner !== undefined && !live.has(sub.owner))
+                    subs.delete(sub);
+            }
+
+            if (subs.size === 0)
+                this.subscriptions.delete(name);
         }
 
         // Panel rects, focus and titles are part of AppServiceInfo.instance, so a
@@ -407,6 +440,70 @@ export class InterAppRegistry {
         };
     }
 
+    /**
+     * Synchronously delivers an event to every current subscriber of that name,
+     * including the publisher's own panel. A publish to a name with no
+     * subscribers is a cheap no-op. A handler that throws is contained: the
+     * other subscribers still run. Never throws.
+     */
+    publish(event: string, payload?: unknown): void {
+        const name = normalizeService(event);
+        if (!name) {
+            console.warn("TacPhone interApp: publish() needs a non-empty event name.");
+            return;
+        }
+
+        const subs = this.subscriptions.get(name);
+        if (!subs || subs.size === 0)
+            return;
+
+        // Copy first, so a handler that unsubscribes (or subscribes) mid-payload
+        // cannot disturb the rest of the delivery.
+        for (const sub of [...subs]) {
+            try {
+                sub.handler(payload);
+            } catch (error) {
+                console.error(`TacPhone interApp: subscriber of "${name}" failed:`, error);
+            }
+        }
+    }
+
+    /**
+     * Subscribes a handler to a named event. Returns an unsubscribe function;
+     * calling it removes the subscription (idempotent).
+     *
+     * The subscription is owned by the panel that is focused when it is made,
+     * and is dropped automatically when that panel unmounts (see
+     * handlePanelsChanged); with no focused panel it is page-scoped and lives
+     * until unsubscribed. Apps should still return the function from their
+     * effect cleanup, so the automatic drop is a safety net for leaked
+     * handlers, not the primary cleanup.
+     */
+    subscribe(event: string, handler: (payload: unknown) => void): () => void {
+        const name = normalizeService(event);
+        if (!name || typeof handler !== 'function') {
+            console.warn("TacPhone interApp: subscribe() needs a non-empty event name and a handler.");
+            return () => undefined;
+        }
+
+        this.ensurePanelSubscription();
+
+        let subs = this.subscriptions.get(name);
+        if (!subs) {
+            subs = new Set<BusSubscription>();
+            this.subscriptions.set(name, subs);
+        }
+
+        const sub: BusSubscription = { handler, owner: panelDirectory.focused()?.instanceId };
+        subs.add(sub);
+
+        return () => {
+            subs.delete(sub);
+            if (subs.size === 0)
+                this.subscriptions.delete(name);
+        };
+    }
+
     /** Removes one exact registration; stale or repeated calls do nothing. */
     private unregister(entry: RegistrationEntry): void {
         const byService = this.registrations.get(entry.instanceId);
@@ -422,24 +519,43 @@ export class InterAppRegistry {
 
     /** Forwards a fresh service list to the listeners; listener failures are contained. */
     private notifyChanged(): void {
-        // A listener may call back into the registry; one notification is enough.
-        if (this.listeners.size === 0 || this.notifying)
+        if (this.listeners.size === 0)
             return;
+
+        // A listener may call back into the registry (e.g. register() from an
+        // onDidChange handler). That change must still reach the other
+        // listeners, so instead of dropping it remember that one more pass is
+        // owed and run it after the current dispatch finishes.
+        if (this.notifying) {
+            this.dirty = true;
+            return;
+        }
 
         this.notifying = true;
 
         try {
-            const services = this.list();
+            // Bounded: a listener that registers on every pass is a bug, and a
+            // handful of passes already delivers every registration made during
+            // the dispatch instead of waiting for an unrelated change.
+            for (let pass = 0; ; pass++) {
+                const services = this.list();
 
-            for (const listener of [...this.listeners]) {
-                try {
-                    listener(services);
-                } catch (error) {
-                    console.error("TacPhone interApp listener failed:", error);
+                for (const listener of [...this.listeners]) {
+                    try {
+                        listener(services);
+                    } catch (error) {
+                        console.error("TacPhone interApp listener failed:", error);
+                    }
                 }
+
+                if (pass >= 3 || !this.dirty || this.listeners.size === 0)
+                    break;
+
+                this.dirty = false;
             }
         } finally {
             this.notifying = false;
+            this.dirty = false;
         }
     }
 
