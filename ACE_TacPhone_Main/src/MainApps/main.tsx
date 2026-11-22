@@ -1,14 +1,16 @@
 import React from "react";
-import { TACPHONE_API_VERSION } from "@ace-tacphone/api";
 import type { AppPanelInfo, AppProps, PanelInfo, TacPhoneHost } from "@ace-tacphone/api";
 import { RemoteAccessPanel } from "./RemoteAccessPanel";
 import { OptionsPanel } from "./OptionsPanel";
+import { UiKitPanel } from "./UiKitPanel";
 import { t } from "../Backend/i18n";
+import { showHostLog, type HostLogEntry } from "./mainApi";
 
 // These are apps included in TacPhone, even if no other apps are loaded. Core functionality like Notifications and Settings
-
-/** Contract version this app was built against; checked by the host. */
-export const apiVersion = TACPHONE_API_VERSION;
+//
+// The app contract surface that is not a panel (`apiVersion`, `init`) lives in
+// `./mainApi.ts` so this file only exports component-shaped bindings; the host
+// merges both modules into one namespace for the built-in app.
 
 export function GetTacPhoneApps(): Array<AppPanelInfo> {
   return [
@@ -134,82 +136,7 @@ const optionsPanel: AppPanelInfo = {
 };
 
 function devApps(): Array<AppPanelInfo> {
-  return import.meta.env.DEV ? [panelInspectorPanel] : [];
-}
-
-type HostLogEntry = {
-  level?: string;
-  message?: string;
-  time?: string;
-};
-
-/**
- * Emits one host-log entry to the page console and notifications.
- */
-function emitHostLog(entry: HostLogEntry): void {
-  const level = entry.level ?? "info";
-  const body = entry.message ?? "";
-  const prefix = entry.time ? `[${entry.time}] ` : "";
-  const text = `[TacPhone host] ${prefix}${body}`;
-
-  if (level === "error")
-    console.error(text);
-  else if (level === "warning")
-    console.warn(text);
-  else
-    console.log(text);
-
-  if ((level === "error" || level === "warning") && body) {
-    try {
-      window.TacPhone.notifications.show({
-        title: level === "error" ? t('STR_ACE_Tacphone_Host_Log_ErrorTitle') : t('STR_ACE_Tacphone_Host_Log_WarningTitle'),
-        body,
-        duration: level === "error" ? 0 : 20_000,
-      });
-    } catch (error) {
-      console.error("Could not show the TacPhone host log notification:", error);
-    }
-  }
-}
-
-/**
- * Host diagnostics arrive as `Host.Log` messages. Warnings (for example a
- * send to a browser connection that just closed) are only noisy in normal
- * play, so they are shown only while `GameInfo.debug` is true. This check is
- * in the web UI, so it also applies to a release web bundle running against a
- * debug game. Errors stay visible.
- */
-function showHostLog(entry: HostLogEntry): void {
-  if ((entry.level ?? "info") === "warning") {
-    void window.TacPhone.gameInfo.whenReady()
-      .then(info => {
-        if (info.debug)
-          emitHostLog(entry);
-      })
-      .catch(() => {
-        // No game info means no debug flag; keep normal play quiet.
-      });
-
-    return;
-  }
-
-  emitHostLog(entry);
-}
-
-export async function init(): Promise<void> {
-  // Replay diagnostics emitted before the page was ready. `GetHostLog` is
-  // local-only, so the hosted page gets a "forbidden" object and ignores it.
-  try {
-    const entries = await window.TacPhone.networking.Request({ a: "main", c: "GetHostLog" });
-    if (Array.isArray(entries)) {
-      for (const entry of entries) {
-        if (entry && typeof entry === "object")
-          showHostLog(entry as HostLogEntry);
-      }
-    }
-  } catch (error) {
-    console.log("TacPhone host log unavailable:", error);
-  }
+  return import.meta.env.DEV ? [panelInspectorPanel, uiKitPanel] : [];
 }
 
 export async function OnMessageFromGame(message: object): Promise<void> {

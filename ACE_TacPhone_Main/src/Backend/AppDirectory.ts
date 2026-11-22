@@ -227,7 +227,16 @@ export class AppDirectory implements AppCatalog {
         let modulePromise = this.moduleCache.get(cacheKey);
         if (!modulePromise) {
             modulePromise = (name === "main"
-                ? import('../MainApps/main')
+                ? (async () => {
+                    // The built-in entry keeps its component-shaped exports in
+                    // `MainApps/main`; the contract's `apiVersion`/`init` live
+                    // in `MainApps/mainApi`. Merge both into one namespace.
+                    const [entry, api] = await Promise.all([
+                        import('../MainApps/main'),
+                        import('../MainApps/mainApi'),
+                    ]);
+                    return { ...entry, ...api };
+                })()
                 : this.fetchExternalModule(name, appInfo)) as Promise<AppModule>;
 
             this.moduleCache.set(cacheKey, modulePromise);
