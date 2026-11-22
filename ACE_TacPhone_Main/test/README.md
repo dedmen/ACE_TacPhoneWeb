@@ -7,7 +7,7 @@ The options registry itself is page-local, so its UI and live Map behaviour are
 covered by the browser checklist in [`browser/options-checklist.md`](browser/options-checklist.md).
 The Node suite covers the game-facing half: the app catalog, the
 `SaveLayout`/`GetLayout` envelope that stores option values together with the
-flexlayout model, and the Remote Access relay.
+flexlayout model, the localized stringtable, and the Remote Access relay.
 
 ## Prerequisites
 
@@ -71,9 +71,12 @@ node ACE_TacPhone_Main/test/run-browser-tests.mjs --scenario audio --slow
 
 `npm run test:all` runs this suite together with the Messenger and Map suites
 and prints one summary; `-- --suite host` (or `-- --suite host-ui`) narrows it.
-`test:host-ui` is the host's Playwright suite (the audio unlock scenario and the
-background-tab mounting scenario) and uses the same prerequisites as the other
-browser suites: the game web host and the host dev page.
+`test:host-ui` is the host's Playwright suite (the audio unlock scenario, the
+background-tab mounting scenario, the stringtable preload check and the dev
+UI-kit theme/component assertions) and uses the same prerequisites as the other
+browser suites: the game web host and the host dev page. The UI-kit scenario
+needs the Vite dev page because `ACE_TacPhone_UiKit` is registered only when
+`import.meta.env.DEV`; a page without the dev panel skips it.
 
 Useful options:
 
@@ -109,8 +112,11 @@ test/
 │   ├── remote-access.test.mjs       # relay start, share link, remote clients, dead-peer cleanup
 │   ├── display-mode.test.mjs        # Debug.SetLocalDisplayMode CLOSED/HUD/DIALOG/HIDDEN
 │   ├── notify.test.mjs              # Notify.Show shown/suppression/rate limit/reset
+│   ├── localization.test.mjs        # Localization.Info/Get
 │   ├── audio.test.mjs               # Playwright: first-gesture unlock, keep-alive, pending sound
-│   └── background-tabs.test.mjs     # Playwright: a background tab keeps its panel instance
+│   ├── background-tabs.test.mjs     # Playwright: a background tab keeps its panel instance
+│   ├── localization-preload.test.mjs # Playwright: bundled stringtable is active before app load
+│   └── ui-kit.test.mjs              # Playwright: dev UI kit renders every primitive, tone, icon and token
 └── browser/
     └── options-checklist.md         # manual Options panel / Map settings checks
 ```

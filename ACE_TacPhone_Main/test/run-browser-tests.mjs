@@ -18,11 +18,20 @@
 import { DEFAULT_PAGE_URL } from './lib/browser.mjs';
 import { SkipError } from './lib/skip.mjs';
 import { ensureLocalCertificate } from './lib/certificate.mjs';
+import {
+    armScriptErrorGuard,
+    finishScriptErrorGuard,
+    openGuardClient,
+    reportScriptErrors,
+} from './lib/script-error-guard.mjs';
+import { armPlayerGuard, finishPlayerGuard } from './lib/player-guard.mjs';
 
 import * as audio from './scenarios/audio.test.mjs';
 import * as backgroundTabs from './scenarios/background-tabs.test.mjs';
+import * as localizationPreload from './scenarios/localization-preload.test.mjs';
+import * as uiKit from './scenarios/ui-kit.test.mjs';
 
-const ALL_SCENARIOS = [audio, backgroundTabs];
+const ALL_SCENARIOS = [audio, backgroundTabs, localizationPreload, uiKit];
 
 function printHelp() {
     console.log(`TacPhone host Playwright tests
@@ -46,7 +55,7 @@ Prerequisites:
   - The TacPhone web host is listening on port 8001.
   - The TacPhone host dev page is reachable (TACPHONE_TEST_URL or --page-url).
   - Playwright with the installed Chrome channel (no browser download).
-  - A dev/debug build for the audio debug hook.`);
+  - A dev/debug build for the audio debug hook and the dev-only UI kit panel.`);
 }
 
 function parseArgs(argv) {
@@ -180,6 +189,21 @@ async function main() {
     }
 
     const log = options.verbose ? (message) => console.log(`  . ${message}`) : undefined;
+
+    const guardClient = await openGuardClient();
+    const scriptErrorGuard = guardClient
+        ? await armScriptErrorGuard(guardClient)
+        : null;
+    if (scriptErrorGuard && !scriptErrorGuard.armed) {
+        console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
+    }
+    const playerGuard = guardClient
+        ? await armPlayerGuard(guardClient)
+        : null;
+    if (playerGuard && !playerGuard.armed) {
+        console.log(`Player guard: not armed (${playerGuard.reason})`);
+    }
+
     let passed = 0;
     let failed = 0;
     let skipped = 0;
@@ -207,8 +231,17 @@ async function main() {
         }
     }
 
+    const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
+    await finishPlayerGuard(playerGuard, { timeout: 5000 });
+    await guardClient?.close().catch(() => {});
+
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped, ${scenarios.length} total`);
     process.exitCode = failed > 0 ? 1 : 0;
+
+    if (guardResult?.errors?.length) {
+        reportScriptErrors(guardResult.errors);
+        process.exitCode = 1;
+    }
 }
 
 await ensureLocalCertificate();

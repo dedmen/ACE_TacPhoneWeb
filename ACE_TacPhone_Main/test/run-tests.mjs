@@ -15,6 +15,12 @@
 import { DEFAULT_URL, WsClient, openClient } from './lib/ws-client.mjs';
 import { runSuite } from './lib/assertions.mjs';
 import { ensureLocalCertificate } from './lib/certificate.mjs';
+import {
+    armScriptErrorGuard,
+    finishScriptErrorGuard,
+    reportScriptErrors,
+} from './lib/script-error-guard.mjs';
+import { armPlayerGuard, finishPlayerGuard } from './lib/player-guard.mjs';
 
 import * as apps from './scenarios/apps.test.mjs';
 import * as layoutOptions from './scenarios/layout-options.test.mjs';
@@ -237,6 +243,8 @@ async function main() {
     });
 
     let connected = false;
+    let scriptErrorGuard;
+    let playerGuard;
 
     try {
         await client.open();
@@ -252,6 +260,16 @@ async function main() {
             `Game: ${info.terrainName ?? '?'} / ${info.missionName ?? '?'} ` +
                 `(version ${info.gameVersion ?? '?'}, debug ${info.debug === true})`,
         );
+
+        scriptErrorGuard = await armScriptErrorGuard(client, { timeout: options.timeout });
+        if (!scriptErrorGuard.armed) {
+            console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
+        }
+
+        playerGuard = await armPlayerGuard(client, { timeout: options.timeout });
+        if (!playerGuard.armed) {
+            console.log(`Player guard: not armed (${playerGuard.reason})`);
+        }
 
         if (scenarios.some(scenario => scenario.requiresDebug)) {
             // Probe the generic debug command instead of a specific scenario
@@ -315,7 +333,14 @@ async function main() {
 
         process.exitCode = 1;
     } finally {
+        const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
+        await finishPlayerGuard(playerGuard, { timeout: 5000 });
         await client.close().catch(() => {});
+
+        if (guardResult?.errors?.length) {
+            reportScriptErrors(guardResult.errors);
+            process.exitCode = 1;
+        }
     }
 }
 
