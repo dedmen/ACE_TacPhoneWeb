@@ -398,6 +398,48 @@ function baseTolerance(kind: RouteLegKind): number {
     return 8;
 }
 
+/**
+ * Resampling interval in metres for legs that must not be geometrically
+ * simplified (walk/water/air), at pass multiplier 1. It grows with the pass,
+ * coarsening the resample until the payload fits the budget.
+ */
+const RESAMPLE_BASE_M = 5;
+
+/**
+ * Resamples a flat polyline, keeping a vertex once the arc length since the
+ * last kept vertex reaches `intervalM` (and always the last vertex).
+ *
+ * Unlike tolerance simplification it never shortcuts: it only drops original
+ * vertices, so a surface-safe walk or water leg stays on its planned surface,
+ * and it never adds points, so the result is never denser than the input.
+ */
+function resampleByDistance(flat: readonly number[], intervalM: number): number[] {
+    const count = flatPointCount(flat);
+    if (count < 2 || intervalM <= 0) {
+        return flat.slice();
+    }
+
+    const result: number[] = [flat[0], flat[1]];
+    let prevX = flat[0];
+    let prevY = flat[1];
+    let arc = 0;
+
+    for (let index = 1; index < count; index += 1) {
+        const x = flat[index * 2];
+        const y = flat[index * 2 + 1];
+        arc += distanceBetween(prevX, prevY, x, y);
+        prevX = x;
+        prevY = y;
+
+        if (index === count - 1 || arc >= intervalM) {
+            result.push(x, y);
+            arc = 0;
+        }
+    }
+
+    return result;
+}
+
 // ---------------------------------------------------------------------------
 // Encoding
 // ---------------------------------------------------------------------------
@@ -430,15 +472,32 @@ export function encodeSharedRoute(
 
     for (const pass of passes) {
         const legs: SharedRouteLeg[] = [];
+        // The payload must describe the geometry the receiver actually gets:
+        // distance is the length of the simplified legs and the ETA is scaled
+        // by how much of each leg's length the simplification removed.
+        let totalDistance = 0;
+        let totalEta = 0;
 
         for (const leg of route.legs) {
             const tolerance = baseTolerance(leg.kind) * pass;
-            const simplified = tolerance > 0 ? simplifyFlat(leg.points, tolerance) : leg.points.slice();
+            const simplified = tolerance > 0
+                ? simplifyFlat(leg.points, tolerance)
+                : resampleByDistance(leg.points, RESAMPLE_BASE_M * pass);
+            const points = toOffsetFlat(simplified, origin);
+
+            const originalLength = polylineLength(leg.points);
+            const sharedLength = polylineLength(points);
+            const ratio = originalLength > 0 ? sharedLength / originalLength : 1;
+            const legEta = Math.max(0, leg.eta) * ratio;
+
+            totalDistance += sharedLength;
+            totalEta += legEta;
+
             legs.push({
                 mode: leg.mode,
                 kind: leg.kind,
-                points: toOffsetFlat(simplified, origin),
-                eta: Math.max(0, Math.round(leg.eta)),
+                points,
+                eta: Math.max(0, Math.round(legEta)),
             });
         }
 
@@ -447,8 +506,8 @@ export function encodeSharedRoute(
             origin,
             waypoints,
             legs,
-            distance: Math.max(0, route.distance),
-            eta: route.eta === null ? null : Math.max(0, Math.round(route.eta)),
+            distance: Math.max(0, Math.round(totalDistance)),
+            eta: route.eta === null ? null : Math.max(0, Math.round(totalEta)),
             author: options.author,
             createdAt: options.createdAt,
         };
@@ -532,6 +591,20 @@ export function decodeSharedRoute(
         return { ok: false, reason: 'bad-legs' };
     }
 
+    // The payload is peer-supplied chat data, so cap the total point count
+    // before any per-point mapping: a hostile 6000+ point payload must not
+    // allocate a full route just to be rejected.
+    let pointCount = flatPointCount(candidate.waypoints);
+    for (const entry of candidate.legs) {
+        const leg = entry as Partial<SharedRouteLeg> | null;
+        if (leg && Array.isArray(leg.points)) {
+            pointCount += flatPointCount(leg.points);
+        }
+    }
+    if (pointCount > SHARED_ROUTE_MAX_POINTS) {
+        return { ok: false, reason: 'too-many-points' };
+    }
+
     const legs: SharedRouteLeg[] = [];
 
     for (const entry of candidate.legs) {
@@ -607,10 +680,6 @@ export function decodeSharedRoute(
     }
     if (candidate.vehicle && typeof candidate.vehicle === 'object') {
         data.vehicle = candidate.vehicle;
-    }
-
-    if (sharedRoutePointCount(data) > SHARED_ROUTE_MAX_POINTS) {
-        return { ok: false, reason: 'too-many-points' };
     }
 
     return { ok: true, data };

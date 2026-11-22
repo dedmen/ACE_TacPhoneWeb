@@ -21,14 +21,19 @@ import {
 import type OlMap from 'ol/Map';
 import type { TerrainData } from '@ace-tacphone/api';
 
-import type { GpsStartRouteOptions, MapFlyToOptions } from '../api';
+import type {
+    GpsRoutingEvent,
+    GpsRoutingEventListener,
+    GpsStartRouteOptions,
+    MapFlyToOptions,
+} from '../api';
 import { t } from '../i18n';
 import {
     isMessengerInstalled,
     registerGpsRouteObjectRenderer,
     shareGpsRouteToMessenger,
 } from '../MessagingBridge';
-import { DEBUG_OVERLAY_ALPHA, type DebugSample } from './GpsDebugOverlay';
+import { GpsDebugOverlay } from './GpsDebugOverlay.tsx';
 import { formatDistance, formatDuration, formatSharedSummary, formatSpeed } from './GpsFormat';
 import { GpsHud } from './GpsHud';
 import {
@@ -39,7 +44,6 @@ import {
 } from './GpsModule';
 import {
     createInitialGpsViewState,
-    type GpsDebugOverlayMode,
     type GpsStatus,
     type GpsViewState,
     type RouteLegKind,
@@ -61,6 +65,8 @@ export interface GpsOverlayProps {
 export interface GpsOverlayHandle {
     openSharedRoute(route: unknown): Promise<boolean>;
     startRouteTo(position: [number, number], options?: GpsStartRouteOptions): Promise<boolean>;
+    subscribeRouteEvents(listener: GpsRoutingEventListener): () => void;
+    getRouteRevision(): number;
     suspendFollow(): void;
 }
 
@@ -94,7 +100,7 @@ function legKindLabel(
         return t('STR_ACE_Tacphone_Map_Gps_LegInfo_Road');
     }
     if (surface === 'forest') {
-        return t('STR_ACE_Tacphone_Map_Gps_LegInfo_Forest');
+        return t('str_dn_forest');
     }
     if (surface === 'offroad') {
         return t('STR_ACE_Tacphone_Map_Gps_LegInfo_Offroad');
@@ -107,9 +113,9 @@ function legKindLabel(
         case 'water':
             return t('STR_ACE_Tacphone_Map_Gps_LegInfo_Swim');
         case 'air':
-            return t('STR_ACE_Tacphone_Map_Gps_LegInfo_Air');
+            return t('str_dn_air');
         default:
-            return t('STR_ACE_Tacphone_Map_Gps_LegInfo_Land');
+            return t('str_a3_showcase_faction_blufor_ground_title');
     }
 }
 
@@ -172,75 +178,19 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
     const [replacePending, setReplacePending] = useState(false);
     const [panelOpen, setPanelOpen] = useState(false);
     const [, setLocaleTick] = useState(0);
+    const Icon = window.TacPhone.components.Icon;
 
-    // Debug-only route-planning overlay. Everything below is inert in a normal
-    // build; the dialog labels are plain English on purpose.
+    // Debug-only route-planning overlay. In a normal build the flag stays
+    // false, `GpsDebugOverlay` is never mounted and nothing of the debug
+    // dialog code runs.
     const [debugEnabled, setDebugEnabled] = useState(false);
-    const [debugOpen, setDebugOpen] = useState(false);
-    const [costOverlay, setCostOverlay] = useState(false);
-    const [heightOverlay, setHeightOverlay] = useState(false);
-    const [ignoreSlope, setIgnoreSlope] = useState(false);
-    const [overlayAlpha, setOverlayAlpha] = useState(DEBUG_OVERLAY_ALPHA);
-    const [debugScanning, setDebugScanning] = useState(false);
-    const [debugSample, setDebugSample] = useState<DebugSample | null>(null);
 
     const moduleRef = useRef<GpsModule | null>(null);
+    /** Inter-app routing-event subscribers; survives a StrictMode remount. */
+    const routeListenersRef = useRef(new Set<GpsRoutingEventListener>());
     const flyToRef = useRef(flyTo);
     const terrainRef = useRef(terrain);
     const pendingSharedRef = useRef<SharedRouteData | null>(null);
-
-    const debugMode = useMemo<GpsDebugOverlayMode>(() => {
-        if (costOverlay && heightOverlay) {
-            return 'both';
-        }
-        if (costOverlay) {
-            return 'cost';
-        }
-        return heightOverlay ? 'height' : 'none';
-    }, [costOverlay, heightOverlay]);
-
-    // Read once: the debug flag cannot change while the panel is mounted. The
-    // ref lets the module be re-created by StrictMode without losing the
-    // current overlay choice.
-    const debugRef = useRef<{ mode: GpsDebugOverlayMode; slope: boolean; alpha: number }>({
-        mode: 'none',
-        slope: true,
-        alpha: DEBUG_OVERLAY_ALPHA,
-    });
-
-    const scanDebugViewport = useCallback(() => {
-        const mode: GpsDebugOverlayMode = costOverlay || heightOverlay ? debugMode : 'cost';
-        if (!costOverlay && !heightOverlay) {
-            setCostOverlay(true);
-        }
-        setDebugScanning(true);
-        const scan = moduleRef.current?.scanDebugViewport(mode) ?? Promise.resolve(false);
-        void scan.finally(() => {
-            setDebugScanning(false);
-        });
-    }, [costOverlay, heightOverlay, debugMode]);
-
-    useEffect(() => {
-        if (!map || !debugEnabled || !debugOpen || (!costOverlay && !heightOverlay)) {
-            return undefined;
-        }
-
-        const viewport = map.getViewport();
-        const onMove = (event: PointerEvent): void => {
-            const coordinate = map.getEventCoordinate(event);
-            setDebugSample(
-                moduleRef.current?.getDebugSampleAt([coordinate[0], coordinate[1]]) ?? null,
-            );
-        };
-        const onLeave = (): void => setDebugSample(null);
-
-        viewport.addEventListener('pointermove', onMove);
-        viewport.addEventListener('pointerleave', onLeave);
-        return () => {
-            viewport.removeEventListener('pointermove', onMove);
-            viewport.removeEventListener('pointerleave', onLeave);
-        };
-    }, [map, debugEnabled, debugOpen, costOverlay, heightOverlay]);
 
     // The latest `flyTo` is only needed from callbacks and effects, so it is
     // synced after the commit instead of written during render.
@@ -253,6 +203,16 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
     const callbacks = useMemo<GpsModuleCallbacks>(() => ({
         onStateChange: (next) => setState(next),
         flyTo: (options) => flyToRef.current(options),
+        onRouteEvent: (event: GpsRoutingEvent) => {
+            // Copy: a listener may unsubscribe while it is being notified.
+            for (const listener of [...routeListenersRef.current]) {
+                try {
+                    listener(event);
+                } catch (error) {
+                    console.warn('GPS: routing event listener failed', error);
+                }
+            }
+        },
     }), []);
 
     useLayoutEffect(() => {
@@ -267,21 +227,19 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
 
         moduleRef.current = module;
         module.setTerrain(terrainRef.current);
-        // Re-apply the debug overlay after a StrictMode remount; the module
-        // ignores this unless the game reports debug.
-        module.setDebugOverlay(
-            debugRef.current.mode,
-            debugRef.current.slope,
-            debugRef.current.alpha,
-        );
+        // A mounted GpsDebugOverlay re-applies its overlay choice to the
+        // fresh module through its own effect.
         setState(module.getState());
         setReady(true);
 
         const releaseRenderer = registerGpsRouteObjectRenderer();
 
+        // Re-apply a shared preview that arrived before the module existed.
+        // The ref is kept (not cleared) so a StrictMode remount re-applies it
+        // to the module that sticks; it is cleared when the preview is
+        // discarded, started or superseded by a new one.
         const pending = pendingSharedRef.current;
         if (pending) {
-            pendingSharedRef.current = null;
             module.showSharedRoutePreview(pending);
         }
 
@@ -321,13 +279,6 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
     }, []);
 
     useEffect(() => {
-        debugRef.current = { mode: debugMode, slope: !ignoreSlope, alpha: overlayAlpha };
-        if (ready) {
-            moduleRef.current?.setDebugOverlay(debugMode, !ignoreSlope, overlayAlpha);
-        }
-    }, [debugMode, ignoreSlope, overlayAlpha, ready]);
-
-    useEffect(() => {
         return window.TacPhone.localization.onDidChange(() => {
             setLocaleTick((value) => value + 1);
         });
@@ -363,6 +314,8 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
             return true;
         }
 
+        // A preview shown directly supersedes any still-pending one.
+        pendingSharedRef.current = null;
         return module.showSharedRoutePreview(decoded.data);
     }, []);
 
@@ -375,6 +328,8 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
             return false;
         }
 
+        // A new route discards any active shared preview.
+        pendingSharedRef.current = null;
         const started = await module.startRouteTo(position, options);
         if (!started) {
             setNotice('route-failed');
@@ -386,13 +341,41 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
         return true;
     }, []);
 
+    const subscribeRouteEvents = useCallback(
+        (listener: GpsRoutingEventListener): (() => void) => {
+            if (typeof listener !== 'function') {
+                return () => undefined;
+            }
+
+            const listeners = routeListenersRef.current;
+            listeners.add(listener);
+            let active = true;
+
+            return () => {
+                if (!active) {
+                    return;
+                }
+                active = false;
+                listeners.delete(listener);
+            };
+        },
+        [],
+    );
+
+    const getRouteRevision = useCallback(
+        (): number => moduleRef.current?.getRouteRevision() ?? 0,
+        [],
+    );
+
     useImperativeHandle(ref, () => ({
         openSharedRoute,
         startRouteTo,
+        subscribeRouteEvents,
+        getRouteRevision,
         suspendFollow(): void {
             moduleRef.current?.suspendFollow();
         },
-    }), [openSharedRoute, startRouteTo]);
+    }), [openSharedRoute, startRouteTo, subscribeRouteEvents, getRouteRevision]);
 
     const togglePlanning = useCallback(() => {
         const module = moduleRef.current;
@@ -424,11 +407,14 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
         const started = await module.startSharedRoute();
         if (!started) {
             setNotice('route-failed');
+        } else {
+            pendingSharedRef.current = null;
         }
     }, [replacePending]);
 
     const discardSharedRoute = useCallback(() => {
         setReplacePending(false);
+        pendingSharedRef.current = null;
         moduleRef.current?.discardSharedRoute();
     }, []);
 
@@ -530,7 +516,7 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
                         aria-pressed={state.planning}
                         onClick={togglePlanning}
                     >
-                        {t('STR_ACE_Tacphone_Map_Gps_Route_AddWaypoint')}
+                        {t('str_hc_menu_wpadd')}
                     </button>
                     <button
                         type="button"
@@ -559,7 +545,7 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
                                     aria-label={t('STR_ACE_Tacphone_Map_Gps_Route_RemoveWaypoint')}
                                     onClick={() => moduleRef.current?.removeWaypoint(index)}
                                 >
-                                    ×
+                                    <Icon name="close" size={16} />
                                 </button>
                             </li>
                         ))}
@@ -574,11 +560,6 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
                         {state.offRoute && (
                             <div className={styles.warning}>
                                 {t('STR_ACE_Tacphone_Map_Gps_Route_OffRoute')}
-                            </div>
-                        )}
-                        {state.stale && (
-                            <div className={styles.warning}>
-                                {t('STR_ACE_Tacphone_Map_Gps_Route_Stale')}
                             </div>
                         )}
                     </div>
@@ -770,95 +751,7 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
             </section>
             )}
 
-            {debugEnabled && (
-                <>
-                    <button
-                        type="button"
-                        className={styles.debugLauncher}
-                        aria-pressed={debugOpen}
-                        data-testid="gps-debug-toggle"
-                        onClick={() => setDebugOpen((open) => !open)}
-                    >
-                        DBG
-                    </button>
-
-                    {debugOpen && (
-                        <div className={styles.debugPanel} data-testid="gps-debug-panel">
-                            <div className={styles.debugTitle}>Route debug</div>
-                            <label className={styles.debugRow}>
-                                <input
-                                    type="checkbox"
-                                    checked={costOverlay}
-                                    onChange={(event) => setCostOverlay(event.target.checked)}
-                                />
-                                Cost overlay
-                            </label>
-                            <label className={styles.debugRow}>
-                                <input
-                                    type="checkbox"
-                                    checked={heightOverlay}
-                                    onChange={(event) => setHeightOverlay(event.target.checked)}
-                                />
-                                Height overlay
-                            </label>
-                            <label className={styles.debugRow}>
-                                <input
-                                    type="checkbox"
-                                    checked={ignoreSlope}
-                                    onChange={(event) => setIgnoreSlope(event.target.checked)}
-                                />
-                                Ignore slope influence
-                            </label>
-                            <label className={styles.debugRow}>
-                                <span>Alpha</span>
-                                <input
-                                    type="range"
-                                    min="5"
-                                    max="100"
-                                    step="5"
-                                    value={Math.round(overlayAlpha * 100)}
-                                    onChange={(event) => {
-                                        setOverlayAlpha(Number(event.target.value) / 100);
-                                    }}
-                                />
-                                <span>{Math.round(overlayAlpha * 100)}%</span>
-                            </label>
-                            <button
-                                type="button"
-                                className={styles.debugAction}
-                                data-testid="gps-debug-scan"
-                                disabled={debugScanning}
-                                onClick={scanDebugViewport}
-                            >
-                                {debugScanning ? 'Scanning…' : 'Scan current view'}
-                            </button>
-                            {debugSample && (costOverlay || heightOverlay) && (
-                                <div className={styles.debugReadout} data-testid="gps-debug-readout">
-                                    {heightOverlay && (
-                                        <div>
-                                            Height:{' '}
-                                            {debugSample.height === null
-                                                ? '--'
-                                                : `${debugSample.height.toFixed(1)} m`}
-                                        </div>
-                                    )}
-                                    {costOverlay && (
-                                        <div>
-                                            Cost:{' '}
-                                            {debugSample.cost === null
-                                                ? '--'
-                                                : `${debugSample.cost.toFixed(4)} s/m`}
-                                        </div>
-                                    )}
-                                    <div>Surface: {debugSample.surface ?? '--'}</div>
-                                    <div>Passable: {debugSample.passable ? 'yes' : 'no'}</div>
-                                    <div>Slope x{debugSample.slope.toFixed(2)}</div>
-                                </div>
-                            )}
-                        </div>
-                    )}
-                </>
-            )}
+            {debugEnabled && <GpsDebugOverlay map={map} module={moduleRef.current} />}
         </div>
     );
 });

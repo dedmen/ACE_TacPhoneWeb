@@ -246,7 +246,7 @@ export function requestMap(page, command, payload = {}) {
     return requestApp(page, MAP_APP, command, payload);
 }
 
-/** `GetAllMarkers` as the app sees it: [name, type, color, dir, pos, text, shape, alpha, brush, size, channel, polyline]. */
+/** `GetAllMarkers` as the app sees it: [name, type, color, dir, pos, text, shape, alpha, size, channel, polyline, brush]. */
 export async function getAllMarkers(page) {
     const reply = await requestMap(page, 'GetAllMarkers');
     assert(Array.isArray(reply?.markers), 'GetAllMarkers did not return a markers array');
@@ -301,8 +301,8 @@ export async function waitForNewPolyline(page, knownNames, timeout = 20000) {
         const found = markers.find((marker) => (
             Array.isArray(marker)
             && !knownNames.has(marker[0])
-            && typeof marker[11] === 'string'
-            && marker[11] !== ''
+            && typeof marker[10] === 'string'
+            && marker[10] !== ''
         ));
 
         if (found) {

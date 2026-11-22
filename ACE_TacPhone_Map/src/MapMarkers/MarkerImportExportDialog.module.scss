@@ -1,0 +1,244 @@
+/* Same language as the marker create dialog: opaque surface, no glass. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2000;
+  background: transparent;
+  font-family: var(--tp-font-ui);
+  pointer-events: auto;
+  animation: overlay_fade_in var(--tp-duration) var(--tp-ease);
+}
+
+.dialog {
+  position: absolute;
+  width: 280px;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px);
+  box-sizing: border-box;
+  overflow-y: auto;
+
+  display: flex;
+  flex-direction: column;
+  padding: var(--tp-space-2) var(--tp-space-3) var(--tp-space-3);
+
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-md);
+  color: var(--tp-text);
+  animation: dialog_pop_in var(--tp-duration) var(--tp-ease);
+}
+
+/* Unlike the headerless create dialog this dialog needs a title (two
+   unrelated sections) plus a close affordance. */
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--tp-space-2);
+  margin-bottom: var(--tp-space-2);
+}
+
+.header_title {
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header_close {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  background: transparent;
+  color: var(--tp-text-muted);
+  font-size: var(--tp-font-size);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.header_close:hover {
+  background: var(--tp-raised);
+  color: var(--tp-text);
+}
+
+.header_close:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
+}
+
+.section {
+  margin-bottom: var(--tp-space-3);
+}
+
+.section_heading {
+  font-size: var(--tp-font-size-label);
+  font-weight: 600;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
+  padding-bottom: var(--tp-space-1);
+  margin-bottom: var(--tp-space-2);
+  border-bottom: 1px solid var(--tp-line);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--tp-space-2);
+  margin-bottom: var(--tp-space-2);
+}
+
+.row > .button {
+  flex: 0 0 auto;
+}
+
+/* --- Text areas (export JSON view, import paste) --------------------------- */
+
+.textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 80px;
+  max-height: 160px;
+  padding: var(--tp-space-1) var(--tp-space-2);
+  margin-bottom: var(--tp-space-2);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-inset);
+  color: var(--tp-text);
+  font-family: var(--tp-font-data);
+  font-size: var(--tp-font-size-sm);
+  line-height: 1.4;
+  resize: vertical;
+}
+
+.textarea:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
+}
+
+.textarea::placeholder {
+  color: var(--tp-text-faint);
+}
+
+/* --- List ----------------------------------------------------------------- */
+
+.marker_row {
+  display: flex;
+  align-items: center;
+  gap: var(--tp-space-2);
+  min-height: var(--tp-touch);
+  padding: 0 var(--tp-space-1);
+  border-radius: var(--tp-radius-sm);
+  font-size: var(--tp-font-size-sm);
+}
+
+.marker_row:hover {
+  background: var(--tp-inset);
+}
+
+.marker_row input[type='checkbox'] {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--tp-accent);
+}
+
+.marker_row_label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.marker_row_note {
+  flex: 0 0 auto;
+  font-size: var(--tp-font-size-label);
+  color: var(--tp-text-faint);
+}
+
+/* --- Status lines ---------------------------------------------------------- */
+
+.status {
+  font-size: var(--tp-font-size-sm);
+  color: var(--tp-text-muted);
+  margin: 0 0 var(--tp-space-2);
+}
+
+.status_success {
+  color: var(--tp-accent);
+}
+
+.status_error {
+  color: var(--tp-danger-text);
+}
+
+/* --- Buttons --------------------------------------------------------------- */
+
+.button {
+  min-height: 28px;
+  padding: var(--tp-space-1) var(--tp-space-4);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-surface);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.button:hover {
+  background: var(--tp-raised);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
+}
+
+.button_primary {
+  border-color: var(--tp-accent);
+  background: var(--tp-accent);
+  color: var(--tp-on-accent);
+}
+
+.button_primary:hover {
+  border-color: var(--tp-accent-strong);
+  background: var(--tp-accent-strong);
+}
+
+.button_primary:disabled {
+  border-color: var(--tp-line);
+  background: var(--tp-inset);
+  color: var(--tp-text-faint);
+  cursor: not-allowed;
+}
+
+.button:disabled {
+  border-color: var(--tp-line);
+  background: var(--tp-inset);
+  color: var(--tp-text-faint);
+  cursor: not-allowed;
+}
+
+@keyframes overlay_fade_in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes dialog_pop_in {
+  from { opacity: 0; transform: translateY(-5px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

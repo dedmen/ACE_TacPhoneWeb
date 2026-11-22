@@ -13,6 +13,7 @@ import LineString from 'ol/geom/LineString';
 import { Style, Stroke } from 'ol/style';
 
 import { legSpeed } from '../routing/SpeedModel';
+import { withAlpha } from '../MapTheme';
 import { flattenToCoordinates } from './RouteSplice';
 import type { ActiveRoute, AdvisorPrompt, RouteLeg, TravelMode } from './GpsTypes';
 import type { GpsModule } from './GpsModule';
@@ -163,6 +164,7 @@ export class GpsAdvisor {
 
     private drawAdvisorAlternative(route: ActiveRoute, authoredMode: TravelMode): void {
         this.m.advisorSource.clear();
+        const palette = window.TacPhone.theme.palette();
 
         for (const leg of route.legs) {
             if (leg.points.length < 4) {
@@ -171,7 +173,7 @@ export class GpsAdvisor {
             const feature = new Feature(new LineString(flattenToCoordinates(leg.points)));
             feature.setStyle(new Style({
                 stroke: new Stroke({
-                    color: 'rgba(244, 114, 182, 0.95)',
+                    color: withAlpha(palette.warn, 0.95),
                     width: 3,
                     lineDash: [3, 5],
                 }),

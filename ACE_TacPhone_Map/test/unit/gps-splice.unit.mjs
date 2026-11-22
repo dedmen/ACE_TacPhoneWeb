@@ -59,7 +59,7 @@ export async function run() {
 
     deepEqual(geometry.points, [0, 0, 10, 0, 20, 0, 20, 10], 'shared vertices are de-duplicated');
     equal(geometry.legStarts.length, 2, 'one start index per leg');
-    deepEqual(geometry.legStarts, [0, 3], 'leg starts point at flat point indices');
+    deepEqual(geometry.legStarts, [0, 2], 'leg starts point at flat point indices');
     ok(
         geometry.total >= polylineLength(geometry.points),
         'the total is never below the polyline length',
@@ -89,12 +89,13 @@ export async function run() {
     const toWaypoint = leg('ground', 'road', [0, 10, 40, 10], 40, 4.8, 'shared');
     const destination = leg('boat', 'water', [40, 10, 40, 50], 40, 6.7, 'shared');
     const waypointGeometry = buildRouteGeometry([connector, toWaypoint, destination]);
-    deepEqual(waypointGeometry.legStarts, [0, 2, 3], 'three legs with the shared vertices dropped');
+    deepEqual(waypointGeometry.legStarts, [0, 1, 2], 'three legs with the shared vertices dropped');
 
+    // The waypoint sits at the end of segment 1 (toWaypoint's last edge).
     const waypointSlice = sliceLegsFrom(
         [connector, toWaypoint, destination],
         waypointGeometry,
-        2,
+        1,
         null,
     );
     equal(waypointSlice.length, 1, 'only the destination leg survives the waypoint cut');
@@ -108,7 +109,7 @@ export async function run() {
     const prepended = sliceLegsFrom(
         [connector, toWaypoint, destination],
         waypointGeometry,
-        2,
+        1,
         [40, 10],
     );
     equal(prepended.length, 2, 'the cut leg and the destination survive with a prepend');
@@ -151,12 +152,12 @@ export async function run() {
     const route = {
         source: 'planned',
         legs: [
-            leg('foot', 'walk', [100, 200, 150, 200, 160, 205], 51.1, 36.5, 'planned'),
+            leg('foot', 'walk', [100, 200, 150, 200, 160, 205], 61.18, 36.5, 'planned'),
             leg('ground', 'road', [160, 205, 300, 205], 140, 11.6, 'planned'),
             leg('boat', 'water', [300, 205, 300, 400], 195, 24.4, 'planned'),
         ],
         waypoints: [[160, 205], [300, 400]],
-        distance: 386.1,
+        distance: 396.18,
         eta: 72.5,
         createdAt: 1700000000,
     };
@@ -181,7 +182,8 @@ export async function run() {
     equal(data.legs[0].kind, 'walk', 'leg kinds are kept');
     equal(data.legs[2].kind, 'water', 'leg kinds are kept');
     equal(data.legs[0].eta, Math.round(36.5), 'leg etas are rounded');
-    equal(data.distance, 386.1, 'the distance is copied');
+    // 61.18 (walk) + 140 (road) + 195 (water), the length of the shared geometry.
+    equal(data.distance, 396, 'the distance is the length of the shared geometry');
     equal(data.eta, Math.round(72.5), 'the total eta is rounded');
     equal(data.author, 'Tester', 'the author is copied');
     equal(data.createdAt, 1700000001, 'createdAt is copied');

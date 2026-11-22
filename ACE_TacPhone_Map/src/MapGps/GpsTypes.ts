@@ -7,7 +7,7 @@
  * implementation.
  */
 
-import type { TravelMode, VehiclePerformance } from '../routing/RouteTypes';
+import type { TravelMode } from '../routing/RouteTypes';
 import type { RouteLegHoverInfo } from '../routing/RouteLegInfo';
 
 export type {
@@ -29,19 +29,6 @@ export {
     ROUTE_DEBUG_ROAD,
     ROUTE_DEBUG_WATER,
 } from '../routing/RouteTypes';
-
-/** Current and detected transport state. */
-export interface TravelModeState {
-    /** Mode used for planning (the player may override the detected mode). */
-    mode: TravelMode;
-    /** Mode derived from the player's vehicle by the game. */
-    detectedMode: TravelMode;
-    /** Vehicle class name reported by the game; empty on foot. */
-    vehicleClass: string;
-    /** True when a ground vehicle may cross water (`canFloat`). */
-    waterCapable: boolean;
-    performance: VehiclePerformance;
-}
 
 /** High-level status the overlay renders with a `t()` lookup. */
 export type GpsStatus =
@@ -104,6 +91,8 @@ export interface GpsViewState {
     speed: number;
     mode: TravelMode;
     detectedMode: TravelMode;
+    /** Vehicle config class name reported by the game; empty on foot. */
+    vehicleClass: string;
     waterCapable: boolean;
     /** Ground routing: allow long off-road sections when they are faster. */
     groundFastest: boolean;
@@ -118,7 +107,6 @@ export interface GpsViewState {
     /** Map rotation in degrees for the compass rose. */
     mapRotation: number;
     offRoute: boolean;
-    stale: boolean;
     arrived: boolean;
     waypointCount: number;
     /** Ordered world-space waypoints for the route panel list. */
@@ -146,6 +134,7 @@ export function createInitialGpsViewState(): GpsViewState {
         speed: 0,
         mode: 'foot',
         detectedMode: 'foot',
+        vehicleClass: '',
         waterCapable: false,
         groundFastest: false,
         planning: false,
@@ -154,7 +143,6 @@ export function createInitialGpsViewState(): GpsViewState {
         rotating: true,
         mapRotation: 0,
         offRoute: false,
-        stale: false,
         arrived: false,
         waypointCount: 0,
         waypoints: [],

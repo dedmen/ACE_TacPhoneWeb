@@ -123,7 +123,7 @@ async function waitForStoredPolyline(page, markerName, expected, timeout = 20000
     while (Date.now() - startedAt < timeout) {
         const marker = findMarker(await getAllMarkers(page), markerName);
         if (marker) {
-            last = toPoints(parsePolyline(marker[11]));
+            last = toPoints(parsePolyline(marker[10]));
             if (last.length === expected.length && last.every((point, index) => samePoint(point, expected[index]))) {
                 return marker;
             }
@@ -326,7 +326,7 @@ export async function run({ pageUrl, options, log }) {
         );
 
         const afterCancelMarker = findMarker(await getAllMarkers(page), created);
-        const afterCancelPoints = toPoints(parsePolyline(afterCancelMarker[11]));
+        const afterCancelPoints = toPoints(parsePolyline(afterCancelMarker[10]));
         assert(
             afterCancelPoints.length === draggedPoints.length
             && afterCancelPoints.every((point, index) => samePoint(point, draggedPoints[index])),

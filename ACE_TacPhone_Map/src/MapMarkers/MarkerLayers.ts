@@ -7,12 +7,15 @@
  */
 
 import type OlMap from 'ol/Map';
+import type { GameInfo } from '@ace-tacphone/api';
 import VectorLayer from 'ol/layer/Vector';
 import VectorSource from 'ol/source/Vector';
 import Feature, { type FeatureLike } from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import LineString from 'ol/geom/LineString';
+import Polygon from 'ol/geom/Polygon';
 import { Icon, type Style } from 'ol/style';
+import { isShapeMarker, parseShapeSize, shapeGeometry } from './ShapeGeometry';
 import { mapCommandRegistry } from '../CommandRegistry';
 import { markKnownMarkerNames, notifyMarkerUpsert, registerMarkerLayer } from './MarkerNotifications';
 import {
@@ -35,13 +38,14 @@ import {
 import { PolylineMeasurementLayer } from './PolylineMeasurementLayer';
 import { isPolylineMeasurementsText } from './PolylineMeasurements';
 import { markerLabelColor, resolveMarkerColor } from './MarkerColorUtils';
+import { t } from '../i18n';
 import type { MapDebugChannel, MapDebugMarker, MapDebugState } from './MapTestHooks';
 import { MarkerStyles, applyAlphaToColor, colorAlpha } from './MarkerStyles';
 import ImageState from 'ol/ImageState';
 
 
-// name, type, color, dir, pos, text, shape, alpha, brush, size, channel, polyline
-export type MarkerUpdate = [string, string, string, number, [number, number, number], string, string, number, string, string, number, string];
+// name, type, color, dir, pos, text, shape, alpha, size, channel, polyline, brush
+export type MarkerUpdate = [string, string, string, number, [number, number, number], string, string, number, [number, number], number, string, string];
 
 type PendingMarkerOperation =
     | { kind: 'upsert'; marker: MarkerUpdate }
@@ -49,6 +53,16 @@ type PendingMarkerOperation =
 
 const MAX_PENDING_MARKER_OPERATIONS = 512;
 const MARKER_REQUEST_TIMEOUT_MS = 10_000;
+/** Singleplayer-shape fallback when the host's game info never arrives. */
+const GAME_INFO_FALLBACK: GameInfo = {
+    multiplayer: false,
+    playerId: '',
+    playerUid: '',
+    missionName: '',
+    terrainName: '',
+    gameVersion: '',
+    debug: false,
+};
 const DEFAULT_MARKER_SIZE: [number, number] = [1, 1];
 // Minimum delay between two position updates sent to the game while a marker
 // is dragged. In-between positions are coalesced into one trailing update.
@@ -78,6 +92,16 @@ export interface MarkerColor {
     color: string;
 }
 
+/** One CfgMarkerBrushes class: the pattern fill of a shape marker. */
+export interface MarkerBrush {
+    className: string;
+    name: string;
+    /** Game texture path of the pattern tile; empty for the neutral brush. */
+    texture: string;
+    /** 1 when the shape gets a border stroke in the marker colour. */
+    drawBorder: number;
+}
+
 /** Everything the edit dialog needs to pre-fill itself. */
 export interface MarkerProperties {
     name: string;
@@ -88,6 +112,25 @@ export interface MarkerProperties {
     dir: number;
     size: [number, number];
     channel: number;
+}
+
+/**
+ * Everything the TacControl export needs for one registered marker, straight
+ * from the feature registry (see MarkerLayerManager.getAllMarkers()).
+ */
+export interface ExportableMarkerData {
+    name: string;
+    label: string;
+    type: string;
+    color: string;
+    position: [number, number];
+    dir: number;
+    alpha: number;
+    size: [number, number];
+    channel: number;
+    shape: 'ICON' | 'RECTANGLE' | 'ELLIPSE' | 'POLYLINE';
+    /** Polyline vertices; empty for point markers. */
+    polyline: Array<[number, number]>;
 }
 
 /** Live marker preview shown at the position the dialog will create at. */
@@ -105,6 +148,8 @@ interface ChannelLayerState {
     channel: MarkerChannel;
     layer: VectorLayer<VectorSource>;
     source: VectorSource;
+    /** The registered change:visible handler; must stay to unlisten on removal. */
+    onVisibleChange: () => void;
 }
 
 /**
@@ -136,15 +181,10 @@ interface MarkerMoveState {
     lastSentAt: number;
     /** Last position sent, so duplicate requests are dropped. */
     lastSentPosition: [number, number] | null;
+    /** Last position the game acknowledged; null until the first request settles. */
+    lastConfirmedPosition: [number, number] | null;
     /** Pending trailing update, at most one per marker. */
     pendingTimer: number | null;
-}
-
-interface MarkerBrush {
-    className: string;
-    name: string;
-    texture: string;
-    drawBorder: number;
 }
 
 function colorToHex(rgba: [number, number, number, number]): string {
@@ -162,8 +202,9 @@ function isFinitePosition(position: unknown): position is [number, number] {
 }
 
 /**
- * Marker sizes arrive either as a number or as a "width,height" string.
- * Invalid input falls back to the game's default uniform scale (1).
+ * Marker sizes arrive as a `[width, height]` array. Numbers and "width,height"
+ * strings are still accepted for robustness. Invalid input falls back to the
+ * game's default uniform scale (1).
  */
 function parseMarkerSize(size: unknown): [number, number] {
     if (Array.isArray(size) && size.length === 2) {
@@ -270,11 +311,54 @@ function requestWithTimeout<T>(request: Promise<T>, description: string): Promis
 }
 
 
+// Marker config and icon textures shared by every MarkerLayerManager
+// instance: the game's marker config is identical for all maps in the tab,
+// so it is requested once and each icon texture is loaded once.
+const sharedMarkerTypes: Map<string, MarkerType> = new Map();
+const sharedMarkerColors: Map<string, MarkerColor> = new Map();
+const sharedMarkerBrushes: Map<string, MarkerBrush> = new Map();
+const sharedMarkerTextures: Map<string, string | Promise<string>> = new Map();
+// Pre-tinted shape brush tiles (tint and effective alpha baked in), keyed by
+// texture|color|alpha: OpenLayers' pattern tint cannot carry alpha, so each
+// combination gets its own tile.
+const sharedShapeTiles: Map<string, string | Promise<string | null>> = new Map();
+let sharedMarkerConfigRequest: Promise<object | null> | null = null;
+
+// One notification per page when the marker config cannot be loaded: every
+// mounted map panel would otherwise raise its own, and the swatch grid and
+// the drawing fallback stay empty/white while the game renders `Default`.
+let markerConfigFailureNotified = false;
+
+function notifyMarkerConfigLoadFailed(): void {
+    if (markerConfigFailureNotified) {
+        return;
+    }
+    markerConfigFailureNotified = true;
+
+    try {
+        window.TacPhone.notifications.show({
+            title: t('STR_ACE_Tacphone_Map_Marker_TypesLoadFailed'),
+            app: 'ACE_TacPhone_Map',
+            sound: 'alert',
+        });
+    } catch (error) {
+        console.warn('Could not show the marker config failure notification', error);
+    }
+}
+
+
 export class MarkerLayerManager {
     private readonly map: OlMap;
     public readonly styles: MarkerStyles;
     // Registry to easily find features by ID without looping through the entire layer
-    private markerRegistry: Map<string, Feature<Point | LineString>> = new Map();
+    private markerRegistry: Map<string, Feature<Point | LineString | Polygon>> = new Map();
+
+    /**
+     * Marker name to the registry keys registered under it (each key is
+     * `channel:name`). Keeps name lookups on the pointer-move hot path away
+     * from scanning the whole registry.
+     */
+    private markerNameIndex: Map<string, Set<string>> = new Map();
 
     /** One marker layer per channel that is currently shown. */
     private channelLayers: Map<number, ChannelLayerState> = new Map();
@@ -282,6 +366,10 @@ export class MarkerLayerManager {
     private isMultiplayerFlag = false;
     public activeChannelId: number = SINGLEPLAYER_CHANNEL;
     private channelsLoaded = false;
+    /** True once the GetMarkerChannels request has settled, even on failure. */
+    private channelsSettled = false;
+    /** Late game info waiting for the channel list to settle. */
+    private pendingGameInfo: GameInfo | null = null;
     private channelsReady: Promise<void>;
     private resolveChannelsReady!: () => void;
 
@@ -292,13 +380,14 @@ export class MarkerLayerManager {
     /** Invalidates pending icon loads so only the newest preview style wins. */
     private previewStyleRevision = 0;
 
-    //#TODO store these globally, and only load them once, in case we have multiple maps
-    // In general if we have multiple maps, there should probably just be one MarkerLayerManager
-    public markerTypes: Map<string, MarkerType> = new Map();
-    private markerColors: Map<string, MarkerColor> = new Map();
-    private markerBrushes: Map<string, MarkerBrush> = new Map();
+    /** Marker config shared across every map instance (see module scope). */
+    public markerTypes: Map<string, MarkerType> = sharedMarkerTypes;
+    private markerColors: Map<string, MarkerColor> = sharedMarkerColors;
+    /** Brush config shared across every map instance (see module scope). */
+    public markerBrushes: Map<string, MarkerBrush> = sharedMarkerBrushes;
 
-    public markerTextures: Map<string, string | Promise<string>> = new Map();
+    /** Icon textures shared across every map instance (see module scope). */
+    public markerTextures: Map<string, string | Promise<string>> = sharedMarkerTextures;
 
     private markerConfigReady: Promise<void>;
     private resolveMarkerConfigReady!: () => void;
@@ -377,16 +466,45 @@ export class MarkerLayerManager {
         const markerConfigPromise = this.loadMarkerConfig();
         const initialMarkersPromise = this.loadInitialMarkers();
         const channelsPromise = this.loadMarkerChannels();
-        const gameInfoPromise = window.TacPhone.gameInfo.whenReady().catch((error: unknown) => {
-            console.warn('Failed to read global game info for markers', error);
-            return {
-                multiplayer: false,
-                playerId: '',
-                missionName: '',
-                terrainName: '',
-                gameVersion: '',
-                debug: false,
+        // gameInfo.whenReady() is the one readiness input without its own
+        // timeout; bound it the same way or a host that never reports game
+        // info blocks channel configuration and focusMarker() forever.
+        const gameInfoPromise = new Promise<GameInfo>((resolve) => {
+            let settled = false;
+            let timer: number | null = null;
+
+            const done = (info: GameInfo): void => {
+                if (settled) {
+                    return;
+                }
+                settled = true;
+                if (timer !== null) {
+                    window.clearTimeout(timer);
+                }
+                resolve(info);
             };
+
+            timer = window.setTimeout(() => {
+                console.warn(`gameInfo readiness timed out after ${MARKER_REQUEST_TIMEOUT_MS} ms`);
+                done(GAME_INFO_FALLBACK);
+            }, MARKER_REQUEST_TIMEOUT_MS);
+
+            window.TacPhone.gameInfo.whenReady().then(
+                (info) => done(info),
+                (error: unknown) => {
+                    console.warn('Failed to read global game info for markers', error);
+                    done(GAME_INFO_FALLBACK);
+                },
+            );
+        });
+
+        // The promise above may settle with the singleplayer fallback after
+        // MARKER_REQUEST_TIMEOUT_MS. Keep listening for the real game info so
+        // a late arrival can still unlock the multiplayer channels.
+        void window.TacPhone.gameInfo.whenReady().then((info) => {
+            this.applyGameInfo(info);
+        }).catch((error: unknown) => {
+            console.warn('Failed to read late game info for markers', error);
         });
 
         void Promise.all([markerConfigPromise, initialMarkersPromise, channelsPromise, gameInfoPromise]).then(([, markers, , info]) => {
@@ -580,12 +698,106 @@ export class MarkerLayerManager {
             style: this.styles.dynamicIconStyleFunction,
         });
         layer.setZIndex(1);
-        layer.on('change:visible', () => this.measurementLayer.refresh());
+        const onVisibleChange = (): void => this.measurementLayer.refresh();
+        layer.on('change:visible', onVisibleChange);
         this.map.addLayer(layer);
 
-        const state: ChannelLayerState = { channel: info, layer, source };
+        const state: ChannelLayerState = { channel: info, layer, source, onVisibleChange };
         this.channelLayers.set(channel, state);
         return state;
+    }
+
+    /**
+     * Applies game info that arrives after the initial load. The initial load
+     * falls back to the singleplayer shape when the host's info takes longer
+     * than MARKER_REQUEST_TIMEOUT_MS; this path unlocks the real channels
+     * once the info settles late. Idempotent: a no-op when the multiplayer
+     * flag and player id are unchanged, so the normal load cannot double-
+     * configure the layers.
+     */
+    private applyGameInfo(info: GameInfo): void {
+        if (this.destroyed) {
+            return;
+        }
+
+        const multiplayer = info.multiplayer === true;
+        const playerId = info.playerId || undefined;
+
+        if (multiplayer === this.isMultiplayerFlag && playerId === this.playerId) {
+            return;
+        }
+
+        // The channel list decides the default multiplayer channel; it must
+        // not be the fallback parsed from an empty or failed reply.
+        if (!this.channelsSettled) {
+            this.pendingGameInfo = info;
+            return;
+        }
+
+        this.isMultiplayerFlag = multiplayer;
+        this.playerId = playerId;
+        this.activeChannelId = multiplayer
+            ? this.getDefaultMultiplayerChannel()
+            : SINGLEPLAYER_CHANNEL;
+
+        // Reconfigure from scratch: the fallback configuration only created
+        // the singleplayer layer, and markers may sit on the wrong channel.
+        this.channelsLoaded = false;
+        this.configureChannelLayers();
+        this.rerouteMarkersToTheirChannels();
+        this.refreshChannelStyles();
+        this.measurementLayer.setActiveChannel();
+        this.refreshAllSources();
+    }
+
+    /** Applies the late game info once the channel list has settled. */
+    private settlePendingGameInfo(): void {
+        if (this.destroyed || this.pendingGameInfo === null) {
+            return;
+        }
+
+        const info = this.pendingGameInfo;
+        this.pendingGameInfo = null;
+        this.applyGameInfo(info);
+    }
+
+    /**
+     * Moves every registered marker to the channel its game data names.
+     * Under the singleplayer fallback every marker sits on the singleplayer
+     * channel, so the raw channel is kept on the feature for this reroute.
+     */
+    private rerouteMarkersToTheirChannels(): void {
+        const vacated = new Set<number>();
+
+        for (const [key, feature] of [...this.markerRegistry.entries()]) {
+            const currentChannel = Number(key.slice(0, key.indexOf(':')));
+            const rawChannel = feature.get('rawChannel') ?? feature.get('channel');
+            const targetChannel = this.resolveChannel(rawChannel);
+
+            if (targetChannel === currentChannel) {
+                continue;
+            }
+
+            vacated.add(currentChannel);
+
+            const state = this.ensureChannelLayer(targetChannel);
+            state.source.removeFeature(feature);
+            this.unregisterFeature(key);
+
+            const name = (feature.get('id') as string | undefined) ?? key.slice(key.indexOf(':') + 1);
+            feature.set('channel', targetChannel);
+            state.source.addFeature(feature);
+            this.registerFeature(this.markerKey(name, targetChannel), feature);
+
+            const geometry = feature.getGeometry();
+            if (geometry instanceof LineString &&
+                isPolylineMeasurementsText((feature.get('label') as string | undefined) ?? '')) {
+                this.measurementLayer.upsert(name, targetChannel, geometry.getCoordinates() as Array<[number, number]>);
+            }
+        }
+
+        vacated.forEach((channel) => this.removeChannelLayerIfEmpty(channel));
+        this.measurementLayer.refresh();
     }
 
     private removeChannelLayerIfEmpty(channel: number): void {
@@ -598,6 +810,9 @@ export class MarkerLayerManager {
             return;
         }
 
+        // Drop the change:visible listener first: the layer is gone, and the
+        // closure would otherwise keep this module referenced until GC.
+        state.layer.un('change:visible', state.onVisibleChange);
         this.map.removeLayer(state.layer);
         this.channelLayers.delete(channel);
         this.measurementLayer.refresh();
@@ -612,7 +827,7 @@ export class MarkerLayerManager {
     }
 
     private refreshChannelStyles(): void {
-        for (const [key, feature] of this.markerRegistry) {
+        for (const feature of this.markerRegistry.values()) {
             const geometry = feature.getGeometry();
             if (!(geometry instanceof LineString)) {
                 continue;
@@ -622,9 +837,8 @@ export class MarkerLayerManager {
             const type = (feature.get('type') as string | undefined) ?? '';
             const color = (feature.get('color') as string | undefined) ?? '';
             const alpha = (feature.get('alpha') as number | undefined) ?? 1;
-            feature.set('baseStyle', this.styles.createFeatureStyle(type, 'POLYLINE', color, '', '', alpha, channel));
+            feature.set('baseStyle', this.styles.createFeatureStyle(type, 'POLYLINE', color, '', alpha, channel));
             feature.set('channel', channel);
-            this.markerRegistry.set(key, feature);
         }
     }
 
@@ -645,18 +859,41 @@ export class MarkerLayerManager {
             }
 
             this.channels = parseMarkerChannels(value);
+            this.channelsSettled = true;
+            this.settlePendingGameInfo();
         }).catch((error: unknown) => {
             console.error('Failed to load marker channels', error);
             this.channels = parseMarkerChannels(null);
+            this.channelsSettled = true;
+
+            if (!this.destroyed) {
+                this.settlePendingGameInfo();
+            }
         });
     }
 
     private loadMarkerConfig(): Promise<void> {
-        return requestWithTimeout(
-            window.TacPhone.networking.Request({a: "ACE_TacPhone_Map", c: "GetMarkerTypes"}),
-            'GetMarkerTypes',
-        ).then((markerInfo: object | null) => {
-            if (this.destroyed || !markerInfo) {
+        // The config is identical for every map instance, so all managers
+        // share one GetMarkerTypes request. A failed or timed-out load is not
+        // cached, so a later instance gets a fresh chance.
+        if (sharedMarkerConfigRequest === null) {
+            sharedMarkerConfigRequest = requestWithTimeout(
+                window.TacPhone.networking.Request({a: "ACE_TacPhone_Map", c: "GetMarkerTypes"}),
+                'GetMarkerTypes',
+            ).then((markerInfo: object | null) => {
+                if (markerInfo === null) {
+                    sharedMarkerConfigRequest = null;
+                }
+                return markerInfo;
+            });
+        }
+
+        return sharedMarkerConfigRequest.then((markerInfo: object | null) => {
+            if (this.destroyed) {
+                return;
+            }
+            if (!markerInfo) {
+                notifyMarkerConfigLoadFailed();
                 return;
             }
 
@@ -684,13 +921,14 @@ export class MarkerLayerManager {
             }
 
             if (Array.isArray(brushes)) {
-                brushes.forEach(type => {
-                    const [className, name, texture, drawBorder] = type;
+                brushes.forEach(brush => {
+                    const [className, name, texture, drawBorder] = brush;
                     this.markerBrushes.set(className, {className, name, texture, drawBorder});
                 });
             }
         }).catch((error: unknown) => {
             console.error('Failed to load marker types', error);
+            notifyMarkerConfigLoadFailed();
         }).finally(() => {
             // Also resolves when the request timed out or this manager was destroyed.
             this.resolveMarkerConfigReady();
@@ -734,8 +972,8 @@ export class MarkerLayerManager {
         this.editingPolylineName = null;
 
         this.pendingMarkerOperations = [];
-        this.markerTextures.clear();
         this.markerRegistry.clear();
+        this.markerNameIndex.clear();
 
         this.measurementLayer.destroy();
         this.map.removeLayer(this.measurementLayer.layer);
@@ -745,6 +983,7 @@ export class MarkerLayerManager {
         this.previewSource.clear();
 
         for (const state of this.channelLayers.values()) {
+            state.layer.un('change:visible', state.onVisibleChange);
             this.map.removeLayer(state.layer);
             state.source.clear();
         }
@@ -917,7 +1156,7 @@ export class MarkerLayerManager {
         channels.sort((left, right) => left.id - right.id);
 
         const markers: MapDebugMarker[] = [];
-        const seen = new Set<Feature<Point | LineString>>();
+        const seen = new Set<Feature<Point | LineString | Polygon>>();
 
         for (const feature of this.markerRegistry.values()) {
             if (seen.has(feature)) {
@@ -929,12 +1168,19 @@ export class MarkerLayerManager {
             const channel = this.resolveChannel(feature.get('channel'));
             const type = (feature.get('type') as string | undefined) ?? '';
             const color = (feature.get('color') as string | undefined) ?? '';
+            const shape = (feature.get('shape') as string | undefined) ?? '';
             const rawAlpha = feature.get('alpha');
             const alpha = Number.isFinite(rawAlpha) ? Number(rawAlpha) : 1;
             const dim = this.getChannelDim(channel);
             const resolvedColor = this.resolveColorFor(type, color);
             const baseStyle = feature.get('baseStyle') as Style | undefined;
-            const iconOpacity = baseStyle?.getImage()?.getOpacity() ?? 1;
+            // The rendered opacity of the whole marker: for shapes it is
+            // baked into the fill and stroke colors (OL has no per-feature
+            // style opacity), for icons it is the icon image opacity.
+            const opacity = alpha * dim * colorAlpha(resolvedColor);
+            const iconOpacity = isShapeMarker(shape)
+                ? opacity
+                : baseStyle?.getImage()?.getOpacity() ?? 1;
             let geometryKind: MapDebugMarker['geometry'] = 'Other';
             let position: [number, number] | null = null;
 
@@ -950,18 +1196,41 @@ export class MarkerLayerManager {
                 if (isFinitePosition(first)) {
                     position = [first[0], first[1]];
                 }
+            } else if (geometry instanceof Polygon) {
+                geometryKind = 'Polygon';
+                const extent = geometry.getExtent();
+                if (extent.every((coordinate) => Number.isFinite(coordinate))) {
+                    position = [(extent[0] + extent[2]) / 2, (extent[1] + extent[3]) / 2];
+                }
             }
+
+            // What the fill actually is: a solid colour, or the brush's
+            // pattern descriptor once the texture load swapped it in.
+            const fillColor = baseStyle?.getFill()?.getColor() ?? null;
+            const fill: MapDebugMarker['fill'] = typeof fillColor === 'object'
+                && fillColor !== null
+                && !Array.isArray(fillColor)
+                ? 'pattern'
+                : 'solid';
+
+            const storedSize = feature.get('size');
+            const size: [number, number] = Array.isArray(storedSize) && storedSize.length === 2
+                ? [storedSize[0], storedSize[1]]
+                : [1, 1];
 
             markers.push({
                 name: (feature.get('id') as string | undefined) ?? '',
                 channel,
                 type,
                 color,
-                shape: (feature.get('shape') as string | undefined) ?? '',
+                shape,
+                brush: (feature.get('brush') as string | undefined) ?? '',
+                size,
+                fill,
                 alpha,
                 layerVisible: this.channelLayers.get(channel)?.layer.getVisible() ?? false,
                 dim,
-                opacity: alpha * dim * colorAlpha(resolvedColor),
+                opacity,
                 iconOpacity,
                 resolvedColor,
                 labelColor: markerLabelColor(resolvedColor),
@@ -1014,26 +1283,171 @@ export class MarkerLayerManager {
         }
 
         const texturePromise = window.TacPhone.networking.LoadGameFileTexture(iconPath, 64).then((iconData) => {
-            // The manager may have been destroyed while the texture was loading.
+            // Shared cache: keep the texture even when this manager is gone,
+            // so a later map instance doesn't load it again.
+            sharedMarkerTextures.set(iconPath, iconData); // Replace promise with real data, so that others won't wait on it
             if (!this.destroyed) {
-                this.markerTextures.set(iconPath, iconData); // Replace promise with real data, so that others won't wait on it
                 this.refreshAllSources(); // Notify every layer/feature that needs the new icon
             }
             return iconData;
         }).catch((error: unknown) => {
-            if (!this.destroyed) {
-                this.markerTextures.delete(iconPath);
-            }
+            // Drop the failed entry so a later load can retry.
+            sharedMarkerTextures.delete(iconPath);
             throw error;
         });
 
-        this.markerTextures.set(iconPath, texturePromise);
+        sharedMarkerTextures.set(iconPath, texturePromise);
 
         return texturePromise;
     }
 
+    /**
+     * Loads (and caches) the pattern texture of a marker brush. The tint is
+     * applied by the fill's pattern descriptor at draw time, never pre-baked,
+     * so one texture serves every marker colour.
+     */
+    public loadBrushTexture(brushClassName: string): Promise<string> {
+        if (this.destroyed) {
+            return Promise.reject(new Error('Marker layer manager was destroyed'));
+        }
+
+        const brush = this.markerBrushes.get(brushClassName);
+        if (!brush || !brush.texture) {
+            return Promise.reject(new Error(`Unknown marker brush "${brushClassName}"`));
+        }
+
+        const cachedTexture = this.markerTextures.get(brush.texture);
+
+        if (typeof cachedTexture === 'string') {
+            return Promise.resolve(cachedTexture);
+        }
+
+        if (cachedTexture) {
+            return cachedTexture;
+        }
+
+        // 128 px, not the icon's 64: brushes are pattern tiles and
+        // downscaling them blurs the repeat.
+        const texturePromise = window.TacPhone.networking.LoadGameFileTexture(brush.texture, 128).then((brushData) => {
+            // Shared cache: keep the texture even when this manager is gone,
+            // so a later map instance doesn't load it again.
+            sharedMarkerTextures.set(brush.texture, brushData); // Replace promise with real data, so that others won't wait on it
+            if (!this.destroyed) {
+                this.refreshAllSources(); // Repaint the shapes now the pattern tile is available
+            }
+            return brushData;
+        }).catch((error: unknown) => {
+            // Drop the failed entry so a later load can retry.
+            sharedMarkerTextures.delete(brush.texture);
+            throw error;
+        });
+
+        sharedMarkerTextures.set(brush.texture, texturePromise);
+
+        return texturePromise;
+    }
+
+    private shapeTileKey(texture: string, color: string, alpha: number): string {
+        return `${texture}|${color}|${Math.round(alpha * 100)}`;
+    }
+
+    /** The cached pre-tinted tile for a brush/color/alpha, or null while it is being built. */
+    public getCachedBrushTile(brushClassName: string, color: string, alpha: number): string | null {
+        const brush = this.markerBrushes.get(brushClassName);
+        if (!brush || !brush.texture) {
+            return null;
+        }
+
+        const value = sharedShapeTiles.get(this.shapeTileKey(brush.texture, color, alpha));
+        return typeof value === 'string' ? value : null;
+    }
+
+    /**
+     * Loads (and caches) a brush tile with the tint and the effective alpha
+     * baked in. A failed fetch rejects; the caller keeps the solid tint,
+     * which is the fallback look.
+     */
+    public loadBrushTile(brushClassName: string, color: string, alpha: number): Promise<string | null> {
+        if (this.destroyed) {
+            return Promise.resolve(null);
+        }
+
+        const brush = this.markerBrushes.get(brushClassName);
+        if (!brush || !brush.texture) {
+            return Promise.resolve(null);
+        }
+
+        const key = this.shapeTileKey(brush.texture, color, alpha);
+        const cached = sharedShapeTiles.get(key);
+        if (typeof cached === 'string') {
+            return Promise.resolve(cached);
+        }
+
+        if (cached) {
+            return cached;
+        }
+
+        const tilePromise = this.loadBrushTexture(brushClassName)
+            .then((base) => this.bakeBrushTile(base, color, alpha))
+            .then((url) => {
+                // A null bake (no 2d context) is a cache miss, not a tile.
+                if (url) {
+                    sharedShapeTiles.set(key, url);
+                } else {
+                    sharedShapeTiles.delete(key);
+                }
+                if (!this.destroyed) {
+                    this.refreshAllSources(); // Repaint the shapes with the new tile
+                }
+                return url;
+            })
+            .catch((error: unknown) => {
+                // Drop the failed entry so a later load can retry.
+                sharedShapeTiles.delete(key);
+                throw error;
+            });
+
+        sharedShapeTiles.set(key, tilePromise);
+
+        return tilePromise;
+    }
+
+    /**
+     * Bakes the tint and the alpha into a copy of the base tile: multiply
+     * the color, then keep only `alpha` of the coverage. Transparent holes
+     * in the tile stay transparent, mirroring TacControl's paint alpha.
+     */
+    private async bakeBrushTile(base: string, color: string, alpha: number): Promise<string | null> {
+        const image = new Image();
+        image.src = base;
+        await new Promise<void>((resolve, reject) => {
+            image.onload = () => resolve();
+            image.onerror = () => reject(new Error('Brush tile image failed to decode'));
+        });
+
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth || 128;
+        canvas.height = image.naturalHeight || 128;
+        const context = canvas.getContext('2d');
+        if (!context) {
+            return null;
+        }
+
+        context.drawImage(image, 0, 0);
+        context.globalCompositeOperation = 'multiply';
+        context.fillStyle = color;
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        if (alpha < 1) {
+            context.globalCompositeOperation = 'destination-in';
+            context.fillStyle = `rgba(0, 0, 0, ${alpha})`;
+            context.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        return canvas.toDataURL();
+    }
+
     private markerKey(name: string, channel: number): string {
-        return `${channel ?? 0}:${name}`;
+        return `${channel}:${name}`;
     }
 
     private getMarkerShadow(type: string): boolean {
@@ -1044,21 +1458,37 @@ export class MarkerLayerManager {
      * Finds the registered feature for a marker name. Registry keys are
      * channel-prefixed, and the game addresses markers by name only.
      */
-    private getRegisteredFeature(name: string): Feature<Point | LineString> | null {
-        const suffix = `:${name}`;
+    private getRegisteredFeature(name: string): Feature<Point | LineString | Polygon> | null {
+        const exact = this.markerRegistry.get(name);
+        if (exact) {
+            return exact;
+        }
 
-        for (const [key, feature] of this.markerRegistry) {
-            if (key === name || key.endsWith(suffix)) {
-                return feature;
+        const keys = this.markerNameIndex.get(name);
+        if (keys) {
+            for (const key of keys) {
+                const feature = this.markerRegistry.get(key);
+                if (feature) {
+                    return feature;
+                }
             }
         }
 
         return null;
     }
 
-    private isRegisteredFeature(feature: FeatureLike): boolean {
-        for (const registered of this.markerRegistry.values()) {
-            if (registered === feature) {
+    /**
+     * Whether `feature` is the registered feature for `name`, resolved
+     * through the name index instead of scanning every marker.
+     */
+    private isRegisteredFeature(name: string, feature: FeatureLike): boolean {
+        const keys = this.markerNameIndex.get(name);
+        if (!keys) {
+            return false;
+        }
+
+        for (const key of keys) {
+            if (this.markerRegistry.get(key) === feature) {
                 return true;
             }
         }
@@ -1080,7 +1510,7 @@ export class MarkerLayerManager {
             return null;
         }
 
-        return this.isRegisteredFeature(feature) ? name : null;
+        return this.isRegisteredFeature(name, feature) ? name : null;
     }
 
     /**
@@ -1159,6 +1589,90 @@ export class MarkerLayerManager {
                 (feature.get('label') as string | undefined) ?? '',
             ),
         };
+    }
+
+    /**
+     * Every registered marker with the fields the TacControl export needs.
+     * The registry is keyed by `channel:name` and can hold the same feature
+     * under more than one key, so features are visited once each.
+     */
+    public getAllMarkers(): ExportableMarkerData[] {
+        if (this.destroyed) {
+            return [];
+        }
+
+        const seen = new Set<Feature<Point | LineString | Polygon>>();
+        const markers: ExportableMarkerData[] = [];
+
+        for (const feature of this.markerRegistry.values()) {
+            if (seen.has(feature)) {
+                continue;
+            }
+            seen.add(feature);
+
+            const name = feature.get('id');
+            const geometry = feature.getGeometry();
+            if (typeof name !== 'string' || name === '' || !geometry) {
+                continue;
+            }
+
+            const isLine = geometry instanceof LineString;
+            const isPolygon = geometry instanceof Polygon;
+            const storedShape = feature.get('shape') as string | undefined;
+            const shape: ExportableMarkerData['shape'] = isLine
+                ? 'POLYLINE'
+                : storedShape === 'RECTANGLE' || storedShape === 'ELLIPSE'
+                    ? storedShape
+                    : 'ICON';
+
+            const polyline: Array<[number, number]> = [];
+            let position: [number, number];
+
+            if (isLine) {
+                const coordinates = geometry.getCoordinates();
+                if (coordinates.length === 0) {
+                    continue;
+                }
+
+                for (const coordinate of coordinates) {
+                    polyline.push([coordinate[0], coordinate[1]]);
+                }
+                position = [coordinates[0][0], coordinates[0][1]];
+            } else if (isPolygon) {
+                // A shape marker's position is the centre of its extent; the
+                // first vertex is a rotated corner, not the centre.
+                const extent = geometry.getExtent();
+                position = [(extent[0] + extent[2]) / 2, (extent[1] + extent[3]) / 2];
+            } else {
+                const coordinates = geometry.getCoordinates();
+                position = [coordinates[0], coordinates[1]];
+            }
+
+            markers.push({
+                name,
+                label: (feature.get('label') as string | undefined) ?? '',
+                type: (feature.get('type') as string | undefined) ?? '',
+                color: (feature.get('color') as string | undefined) ?? '',
+                position,
+                dir: (feature.get('dir') as number | undefined) ?? 0,
+                alpha: (feature.get('alpha') as number | undefined) ?? 1,
+                size: parseMarkerSize(feature.get('size')),
+                channel: this.resolveChannel(feature.get('channel')),
+                shape,
+                polyline,
+            });
+        }
+
+        return markers;
+    }
+
+    /** True for a registered line-geometry marker (a polyline), false otherwise. */
+    public isPolylineMarker(name: string): boolean {
+        if (this.destroyed) {
+            return false;
+        }
+
+        return this.getRegisteredFeature(name)?.getGeometry() instanceof LineString;
     }
 
     /**
@@ -1265,6 +1779,7 @@ export class MarkerLayerManager {
         this.movingMarkers.set(name, {
             lastSentAt: 0,
             lastSentPosition: null,
+            lastConfirmedPosition: null,
             pendingTimer: null,
         });
         feature.set('elevated', true);
@@ -1339,11 +1854,19 @@ export class MarkerLayerManager {
         if (move) {
             this.clearPendingMoveTimer(move);
 
-            if (point && isEditableMarkerName(name) && (position !== undefined || move.lastSentPosition !== null)) {
+            if (point && isEditableMarkerName(name) &&
+                (position !== undefined || move.lastSentPosition !== null || move.lastConfirmedPosition !== null)) {
                 // Flush the final position right away instead of waiting for
                 // the throttle window, so the game ends up on the released spot.
                 const finalPosition: [number, number] = position ?? point.getCoordinates() as [number, number];
-                this.sendMarkerPosition(name, move, finalPosition, Date.now());
+
+                // Force the send when the game never acknowledged this exact
+                // position: the duplicate check would drop a resend of a send
+                // that failed or is still in flight.
+                const lastConfirmed = move.lastConfirmedPosition;
+                const acknowledged = lastConfirmed !== null &&
+                    lastConfirmed[0] === finalPosition[0] && lastConfirmed[1] === finalPosition[1];
+                this.sendMarkerPosition(name, move, finalPosition, Date.now(), !acknowledged);
             }
         }
 
@@ -1429,7 +1952,6 @@ export class MarkerLayerManager {
 
             const coordinates = geometry.getCoordinates();
             const shape = (feature.get('shape') as string | undefined) ?? 'ICON';
-            const brush = (feature.get('brush') as string | undefined) ?? '';
 
             createMarker({
                 label,
@@ -1439,7 +1961,6 @@ export class MarkerLayerManager {
                 dir,
                 size,
                 shape: shape as MarkerCreationData['shape'],
-                brush,
                 alpha,
                 channel,
             }).then(() => deleteMarkerRequest(name))
@@ -1464,7 +1985,7 @@ export class MarkerLayerManager {
         feature.set('dir', dir);
         feature.set('size', size);
         feature.set('shadow', this.getMarkerShadow(type));
-        feature.set('baseStyle', this.styles.createFeatureStyle(type, 'ICON', color, '', '', alpha, channel));
+        feature.set('baseStyle', this.styles.createFeatureStyle(type, 'ICON', color, '', alpha, channel));
         const resolvedColor = this.resolveColorFor(type, color);
         feature.set('resolvedColor', resolvedColor);
         feature.set('colorAlpha', colorAlpha(resolvedColor));
@@ -1526,7 +2047,7 @@ export class MarkerLayerManager {
         // decoding. Swapping the style right away would blank the preview on
         // every step (the "blinking" marker). Keep the previous, already decoded
         // style visible and swap to the new one when its icon is ready.
-        const nextStyle = this.styles.createFeatureStyle(draft.type, 'ICON', draft.color, '', '', 1, channel);
+        const nextStyle = this.styles.createFeatureStyle(draft.type, 'ICON', draft.color, '', 1, channel);
         const applyStyle = (): void => {
             if (this.destroyed || revision !== this.previewStyleRevision || this.previewFeature !== feature) {
                 return;
@@ -1594,21 +2115,58 @@ export class MarkerLayerManager {
         move: MarkerMoveState,
         position: [number, number],
         sentAt: number,
+        /** Skip the duplicate check; used for the final flush of a drag. */
+        force = false,
     ): void {
         const lastPosition = move.lastSentPosition;
-        if (lastPosition && lastPosition[0] === position[0] && lastPosition[1] === position[1]) {
+        if (!force && lastPosition && lastPosition[0] === position[0] && lastPosition[1] === position[1]) {
             return;
         }
 
         move.lastSentAt = sentAt;
         move.lastSentPosition = [position[0], position[1]];
 
-        void updateMarkerPosition(name, position).catch((error: unknown) => {
+        void updateMarkerPosition(name, position).then(() => {
+            // Only the newest send may mark its position as confirmed, so a
+            // late response for an older position cannot undo it.
+            const sent = move.lastSentPosition;
+            if (sent && sent[0] === position[0] && sent[1] === position[1]) {
+                move.lastConfirmedPosition = [position[0], position[1]];
+            }
+        }).catch((error: unknown) => {
             if (this.destroyed) {
                 return;
             }
 
             console.error('Failed to move marker', error);
+
+            // A failed send must not look confirmed: drop it from the
+            // duplicate check so a later flush re-sends it.
+            const sent = move.lastSentPosition;
+            if (sent && sent[0] === position[0] && sent[1] === position[1]) {
+                move.lastSentPosition = null;
+            }
+
+            // One retry with a short backoff while the marker is still moving.
+            if (move.pendingTimer !== null || !this.movingMarkers.has(name)) {
+                return;
+            }
+
+            move.pendingTimer = window.setTimeout(() => {
+                move.pendingTimer = null;
+
+                if (this.destroyed || !this.movingMarkers.has(name)) {
+                    return;
+                }
+
+                // A newer position is already on its way; it supersedes this retry.
+                const sent = move.lastSentPosition;
+                if (sent && (sent[0] !== position[0] || sent[1] !== position[1])) {
+                    return;
+                }
+
+                this.sendMarkerPosition(name, move, position, Date.now());
+            }, MARKER_MOVE_THROTTLE_MS);
         });
     }
 
@@ -1652,6 +2210,17 @@ export class MarkerLayerManager {
     }
 
     /**
+     * The one place the web's marker state settles announces it cross-app:
+     * game pushes, queued operations, the initial snapshot and the game's
+     * echoes of local UI edits all settle through `applyUpsert` /
+     * `removeMarkerFeature`, which call this. The payload is a ping with no
+     * details; subscribers who need them re-query the `map` service.
+     */
+    private publishMarkersChanged(): void {
+        window.TacPhone.interApp.publish('markers.changed', {});
+    }
+
+    /**
      * Processes an incoming addition or position update
      */
     public handleUpsert(data: MarkerUpdate): void {
@@ -1669,36 +2238,38 @@ export class MarkerLayerManager {
     }
 
     private applyMarkerProperties(
-        feature: Feature<Point | LineString>,
+        feature: Feature<Point | LineString | Polygon>,
         props: {
             name: string;
             type: string;
             color: string;
             dir: number;
             alpha: number;
-            brush: string;
             size: [number, number];
             text: string;
             shape: string;
+            brush: string;
             shadow: boolean;
             channel: number;
+            rawChannel: number;
             baseStyle: Style;
         },
     ): void {
-        // Every property the game sends is kept on the feature. Shape/brush
-        // rendering (rectangle/ellipse pattern textures) is deliberately
-        // deferred, but the values are stored so that renderer can use them.
+        // Every property the game sends is kept on the feature. Shape rendering
+        // (rectangle/ellipse) is deliberately deferred, but the value is stored
+        // so that renderer can use it.
         feature.set('id', props.name);
         feature.set('label', props.text);
         feature.set('type', props.type);
         feature.set('color', props.color);
         feature.set('dir', props.dir);
         feature.set('alpha', props.alpha);
-        feature.set('brush', props.brush);
         feature.set('size', props.size);
         feature.set('shape', props.shape);
+        feature.set('brush', props.brush);
         feature.set('shadow', props.shadow);
         feature.set('channel', props.channel);
+        feature.set('rawChannel', props.rawChannel);
         feature.set('baseStyle', props.baseStyle);
         // The resolved CSS color drives the label text color; storing it here
         // keeps the style function independent of the OpenLayers Icon color type.
@@ -1708,7 +2279,7 @@ export class MarkerLayerManager {
     }
 
     private applyUpsert(data: MarkerUpdate): void {
-        const [name, type, color, dir, pos, text, shape, alpha, brush, size, channel, polyline] = data;
+        const [name, type, color, dir, pos, text, shape, alpha, size, channel, polyline, brush] = data;
         const effectiveChannel = this.resolveChannel(channel);
         const registryKey = this.markerKey(name, effectiveChannel);
 
@@ -1718,9 +2289,12 @@ export class MarkerLayerManager {
         // The polyline editor owns the geometry of its marker for the same
         // reason: an incoming update must not make the vertices jump.
         const isEditing = this.editingPolylineName === name;
+        const isShape = isShapeMarker(shape);
 
-        const sizeSplit = parseMarkerSize(size);
-        const featureStyle = this.styles.createFeatureStyle(type, shape, color, brush, size, alpha, effectiveChannel);
+        // Shapes carry half-extents in world units, not an icon scale, so an
+        // invalid size falls back to a visible area instead of a 2 m dot.
+        const sizeSplit = isShape ? parseShapeSize(size) : parseMarkerSize(size);
+        const featureStyle = this.styles.createFeatureStyle(type, shape, color, size, alpha, effectiveChannel, brush);
         const shadow = this.getMarkerShadow(type);
         const featureProps = {
             name,
@@ -1728,12 +2302,14 @@ export class MarkerLayerManager {
             color,
             dir,
             alpha,
-            brush,
             size: sizeSplit,
             text,
             shape,
+            brush,
             shadow,
             channel: effectiveChannel,
+            /** Channel the game data names; the effective channel collapses it in singleplayer. */
+            rawChannel: channel,
             baseStyle: featureStyle,
         };
 
@@ -1747,7 +2323,7 @@ export class MarkerLayerManager {
             // A channel change means the feature belongs in a different source.
             if (existingFeature && this.resolveChannel(existingFeature.get('channel')) !== effectiveChannel) {
                 this.removeFeatureFromLayer(existingFeature);
-                this.markerRegistry.delete(this.findRegistryKey(existingFeature));
+                this.unregisterFeature(this.findRegistryKey(existingFeature));
                 existingFeature = null;
             }
 
@@ -1760,11 +2336,12 @@ export class MarkerLayerManager {
                 } else if (isMoving || isEditing) {
                     // Do not swap the dragged/edited point for the incoming polyline.
                     this.applyMarkerProperties(existingFeature, featureProps);
+                    this.publishMarkersChanged();
                     return;
                 } else {
                     // Replace point with polyline.
                     this.removeFeatureFromLayer(existingFeature);
-                    this.markerRegistry.delete(this.findRegistryKey(existingFeature));
+                    this.unregisterFeature(this.findRegistryKey(existingFeature));
                     existingFeature = null;
                 }
             }
@@ -1780,7 +2357,7 @@ export class MarkerLayerManager {
                 });
                 this.applyMarkerProperties(newFeature, featureProps);
                 state.source.addFeature(newFeature);
-                this.markerRegistry.set(registryKey, newFeature);
+                this.registerFeature(registryKey, newFeature);
             }
 
             if (isPolylineMeasurementsText(text)) {
@@ -1795,6 +2372,7 @@ export class MarkerLayerManager {
             } else {
                 this.measurementLayer.remove(name);
             }
+            this.publishMarkersChanged();
             return;
         }
 
@@ -1808,20 +2386,34 @@ export class MarkerLayerManager {
 
         if (existingFeature && this.resolveChannel(existingFeature.get('channel')) !== effectiveChannel) {
             this.removeFeatureFromLayer(existingFeature);
-            this.markerRegistry.delete(this.findRegistryKey(existingFeature));
+            this.unregisterFeature(this.findRegistryKey(existingFeature));
             existingFeature = null;
         }
 
         if (existingFeature) {
             const geometry = existingFeature.getGeometry();
-            if (geometry instanceof Point) {
-                if (!isMoving) {
-                    geometry.setCoordinates(pos);
+            const existingIsShape = isShapeMarker(existingFeature.get('shape'));
+            if (geometry instanceof Point || geometry instanceof Polygon) {
+                if (existingIsShape !== isShape) {
+                    // Switching between icon and shape markers: the geometry
+                    // kinds (Point vs Polygon) cannot be converted in place.
+                    this.removeFeatureFromLayer(existingFeature);
+                    this.unregisterFeature(this.findRegistryKey(existingFeature));
+                    existingFeature = null;
+                } else if (!isMoving) {
+                    if (geometry instanceof Polygon) {
+                        // 4/96 vertices: rebuilding on every upsert is
+                        // negligible and keeps pos/dir/size changes in sync
+                        // without change detection.
+                        geometry.setCoordinates([shapeGeometry(shape, pos, sizeSplit, dir)]);
+                    } else {
+                        geometry.setCoordinates(pos);
+                    }
                 }
             } else if (geometry instanceof LineString && !isMoving) {
-                // Switching from polyline to point.
+                // Switching from polyline to point or shape.
                 this.removeFeatureFromLayer(existingFeature);
-                this.markerRegistry.delete(this.findRegistryKey(existingFeature));
+                this.unregisterFeature(this.findRegistryKey(existingFeature));
                 existingFeature = null;
             }
         }
@@ -1830,20 +2422,27 @@ export class MarkerLayerManager {
             this.applyMarkerProperties(existingFeature, featureProps);
             state.source.changed();
         } else {
-            const newFeature = new Feature({
-                geometry: new Point(pos),
-                id: name,
-                label: text,
-            });
+            const newFeature = isShape
+                ? new Feature({
+                    geometry: new Polygon([shapeGeometry(shape, pos, sizeSplit, dir)]),
+                    id: name,
+                    label: text,
+                })
+                : new Feature({
+                    geometry: new Point(pos),
+                    id: name,
+                    label: text,
+                });
             this.applyMarkerProperties(newFeature, featureProps);
             state.source.addFeature(newFeature);
-            this.markerRegistry.set(registryKey, newFeature);
+            this.registerFeature(registryKey, newFeature);
         }
 
         this.measurementLayer.remove(name);
+        this.publishMarkersChanged();
     }
 
-    private findRegistryKey(feature: Feature<Point | LineString>): string {
+    private findRegistryKey(feature: Feature<Point | LineString | Polygon>): string {
         for (const [key, registered] of this.markerRegistry) {
             if (registered === feature) {
                 return key;
@@ -1853,7 +2452,41 @@ export class MarkerLayerManager {
         return '';
     }
 
-    private removeFeatureFromLayer(feature: Feature<Point | LineString>): void {
+    /** Inserts the registry entry and keeps the name index in step. */
+    private registerFeature(key: string, feature: Feature<Point | LineString | Polygon>): void {
+        this.markerRegistry.set(key, feature);
+
+        const id = feature.get('id');
+        if (typeof id === 'string' && id !== '') {
+            let keys = this.markerNameIndex.get(id);
+            if (!keys) {
+                keys = new Set();
+                this.markerNameIndex.set(id, keys);
+            }
+            keys.add(key);
+        }
+    }
+
+    /** Removes the registry entry and prunes the name index. */
+    private unregisterFeature(key: string): void {
+        const feature = this.markerRegistry.get(key);
+        this.markerRegistry.delete(key);
+
+        if (feature) {
+            const id = feature.get('id');
+            if (typeof id === 'string' && id !== '') {
+                const keys = this.markerNameIndex.get(id);
+                if (keys) {
+                    keys.delete(key);
+                    if (keys.size === 0) {
+                        this.markerNameIndex.delete(id);
+                    }
+                }
+            }
+        }
+    }
+
+    private removeFeatureFromLayer(feature: Feature<Point | LineString | Polygon>): void {
         const channel = this.resolveChannel(feature.get('channel'));
         this.channelLayers.get(channel)?.source.removeFeature(feature);
     }
@@ -1861,6 +2494,7 @@ export class MarkerLayerManager {
     private removeMarkerFeature(name: string): void {
         const suffix = `:${name}`;
         const channelsToReconcile = new Set<number>();
+        let removed = false;
 
         // The game sends deletes by name only, so remove every channel entry
         // with that name. Marker names are normally unique anyway.
@@ -1873,12 +2507,18 @@ export class MarkerLayerManager {
             if (feature) {
                 channelsToReconcile.add(this.resolveChannel(feature.get('channel')));
                 this.removeFeatureFromLayer(feature);
-                this.markerRegistry.delete(key);
+                this.unregisterFeature(key);
+                removed = true;
             }
         });
 
         this.measurementLayer.remove(name);
         channelsToReconcile.forEach((channel) => this.removeChannelLayerIfEmpty(channel));
+
+        // Announce only a real removal, not a delete for an unknown name.
+        if (removed) {
+            this.publishMarkersChanged();
+        }
     }
 
     /**
@@ -1898,27 +2538,4 @@ export class MarkerLayerManager {
         this.removeMarkerFeature(id);
     }
 
-    /**
-     * Clear all markers at once
-     */
-    public clearAll(): void {
-        if (this.destroyed) {
-            return;
-        }
-
-        for (const [channel, state] of this.channelLayers) {
-            state.source.clear();
-            if (!this.isMultiplayerFlag || ALWAYS_VISIBLE_CHANNELS.has(channel)) {
-                continue;
-            }
-
-            this.map.removeLayer(state.layer);
-            this.channelLayers.delete(channel);
-        }
-
-        this.markerRegistry.clear();
-        this.measurementLayer.clear();
-        this.editingPolylineName = null;
-        this.hideMarkerPreview();
-    }
 }

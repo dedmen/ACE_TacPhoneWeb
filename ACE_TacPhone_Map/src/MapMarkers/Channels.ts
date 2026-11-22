@@ -19,7 +19,6 @@ export const INACTIVE_CHANNEL_ALPHA = 0.45;
 export interface MarkerChannel {
     id: number;
     label: string;
-    custom: boolean;
     mapMarkersEnabled: boolean;
 }
 
@@ -41,7 +40,6 @@ export function standardMarkerChannels(): readonly MarkerChannel[] {
         (label, id) => ({
             id,
             label,
-            custom: false,
             mapMarkersEnabled: true,
         }),
     );
@@ -54,7 +52,7 @@ export function fallbackMarkerChannels(): MarkerChannel[] {
 
 /**
  * Parses the `GetMarkerChannels` reply:
- * `[[id, label, custom, mapMarkersEnabled], ...]`.
+ * `[[id, label, mapMarkersEnabled], ...]`.
  *
  * Invalid entries are ignored, duplicate IDs keep the first entry, and empty or
  * malformed replies fall back to the standard channels.
@@ -80,11 +78,10 @@ export function parseMarkerChannels(value: unknown): MarkerChannel[] {
         const label = typeof entry[1] === 'string' && entry[1].trim() !== ''
             ? entry[1]
             : t('STR_ACE_Tacphone_Map_Channel_Number', id);
-        const custom = entry[2] === true || (typeof entry[2] === 'number' && entry[2] !== 0);
-        const mapMarkersEnabled = entry[3] !== false;
+        const mapMarkersEnabled = entry[2] !== false;
 
         seen.add(id);
-        channels.push({ id, label, custom, mapMarkersEnabled });
+        channels.push({ id, label, mapMarkersEnabled });
     }
 
     if (channels.length === 0) {

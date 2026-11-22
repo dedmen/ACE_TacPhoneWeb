@@ -41,6 +41,12 @@ export function buildRouteGeometry(legs: RouteLeg[]): RouteGeometry {
             const y = leg.points[index + 1];
             const count = flatPointCount(points);
             if (count > 0 && points[(count - 1) * 2] === x && points[(count - 1) * 2 + 1] === y) {
+                if (index === 0) {
+                    // The leg starts at the previous leg's last vertex: its
+                    // first edge is the previous flattened segment, so the
+                    // recorded start moves back one point.
+                    legStarts[legStarts.length - 1] = count - 1;
+                }
                 continue;
             }
             points.push(x, y);

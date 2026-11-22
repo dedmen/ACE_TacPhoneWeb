@@ -9,117 +9,149 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  font-family: sans-serif;
+  font-family: var(--tp-font-ui);
 }
 
-/* Floating Action Button Design */
+/* Square field button, same language as the polyline control. */
 .layer_switcher_btn {
   width: 40px;
   height: 40px;
-  border-radius: 50%;
-  background: #ffffff;
-  border: 1px solid #ccc;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  padding: 0;
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line);
+  color: var(--tp-text);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
-  transition: background-color 0.2s, transform 0.1s;
+  transition: background-color var(--tp-duration) var(--tp-ease),
+    border-color var(--tp-duration) var(--tp-ease);
 }
 
 .layer_switcher_btn:hover {
-  background-color: #f4f4f4;
+  background: var(--tp-raised);
+}
+
+.layer_switcher_btn:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
 }
 
 .layer_switcher_btn.active {
-  background-color: #e0e0e0;
-  transform: scale(0.95);
+  background: var(--tp-accent-soft);
+  border-color: var(--tp-line-strong);
+  color: var(--tp-accent);
 }
 
-/* Dropdown Menu Panel */
+/* Dropdown panel */
 .layer_switcher_dropdown {
-  margin-top: 8px;
-  background: rgba(255, 255, 255, 0.98);
-  padding: 12px;
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
-  min-width: 180px;
-  border: 1px solid #e2e8f0;
-  animation: fadeIn 0.15s ease-out;
+  margin-top: var(--tp-space-4);
+  min-width: 220px;
+  box-sizing: border-box;
+  padding: var(--tp-space-5);
+  background: var(--tp-panel);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-md);
+  box-shadow: var(--tp-shadow-float);
+  color: var(--tp-text);
+  animation: fadeIn var(--tp-duration) var(--tp-ease);
 }
 
 .layer_switcher_dropdown h4 {
-  margin: 0 0 8px 0;
-  padding-bottom: 6px;
-  font-size: 14px;
-  color: #333;
-  border-bottom: 1px solid #e2e8f0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--tp-space-4);
+  margin: 0 0 var(--tp-space-4);
+  padding-bottom: var(--tp-space-3);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
+  border-bottom: 1px solid var(--tp-line);
+}
+
+.layer_count {
+  font-family: var(--tp-font-data);
+  font-variant-numeric: tabular-nums;
+  color: var(--tp-text-faint);
 }
 
 .layer_row {
   display: flex;
   align-items: center;
-  margin: 8px 0;
+  gap: var(--tp-space-3);
+  min-height: 32px;
+  margin: 0;
 }
 
 .layer_row input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--tp-accent);
   cursor: pointer;
 }
 
 .layer_row label {
-  margin-left: 8px;
-  font-size: 13px;
-  color: #4a5568;
+  font-size: var(--tp-font-size);
+  color: var(--tp-text);
   cursor: pointer;
   user-select: none;
 }
 
 .marker_group {
-  margin-top: 10px;
-  padding-top: 8px;
-  border-top: 1px solid #e2e8f0;
+  margin-top: var(--tp-space-5);
+  padding-top: var(--tp-space-4);
+  border-top: 1px solid var(--tp-line);
 }
 
 .marker_group_header {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 4px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #334155;
+  gap: var(--tp-space-4);
+  margin-bottom: var(--tp-space-2);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
 }
 
 .marker_group_active {
-  font-size: 10px;
-  font-weight: 500;
-  color: #64748b;
+  font-family: var(--tp-font-data);
+  font-size: var(--tp-font-size-label);
+  font-weight: 400;
+  color: var(--tp-text-faint);
   white-space: nowrap;
 }
 
 .layer_row_channel {
   display: flex;
   align-items: center;
-  margin: 6px 0;
-  padding-left: 8px;
+  gap: var(--tp-space-3);
+  min-height: 32px;
+  margin: 0;
+  padding-left: var(--tp-space-2);
 }
 
 .layer_row_channel input[type="checkbox"],
 .layer_row_channel input[type="radio"] {
+  margin: 0;
+  accent-color: var(--tp-accent);
   cursor: pointer;
 }
 
 .channel_radio {
-  margin-left: 6px;
-  accent-color: #2563eb;
+  accent-color: var(--tp-accent);
 }
 
 .layer_row_channel label {
-  margin-left: 8px;
-  font-size: 13px;
-  color: #4a5568;
+  font-size: var(--tp-font-size);
+  color: var(--tp-text);
   cursor: pointer;
   user-select: none;
   overflow: hidden;

@@ -43,14 +43,29 @@ const MODULES = [
         file: path.join(APP_ROOT, 'test/unit/gps-payload.unit.mjs'),
     },
     {
+        name: 'position-chat-object',
+        description: 'map.position payload contract: kind, reader, card text',
+        file: path.join(APP_ROOT, 'test/unit/position-chat-object.unit.mjs'),
+    },
+    {
         name: 'gps-routing',
         description: 'route metrics, turn instructions, deviation and vehicle-change parsing',
         file: path.join(APP_ROOT, 'test/unit/gps-routing.unit.mjs'),
     },
     {
+        name: 'road-network',
+        description: 'road graph: A* level-speed heuristic, DDA crossing splits, node queries',
+        file: path.join(APP_ROOT, 'test/unit/road-network.unit.mjs'),
+    },
+    {
         name: 'gps-water-corridor',
         description: 'water runs, dry endpoints, corridor bounds and detour guard',
         file: path.join(APP_ROOT, 'test/unit/gps-water-corridor.unit.mjs'),
+    },
+    {
+        name: 'gps-coverage',
+        description: 'debouncer clock, formatters, height sampling, segment snap, limit paths',
+        file: path.join(APP_ROOT, 'test/unit/gps-coverage.unit.mjs'),
     },
     {
         name: 'gps-leg-info',
@@ -66,6 +81,26 @@ const MODULES = [
         name: 'terrain-layer-priority',
         description: 'terrain layer rank/LOD planning',
         file: path.join(APP_ROOT, 'test/unit/terrain-layer-priority.unit.mjs'),
+    },
+    {
+        name: 'map-pick',
+        description: 'pickPosition() state machine: shared pick, marker gate, cancel, 120 s timeout (injected clock)',
+        file: path.join(APP_ROOT, 'test/unit/map-pick.unit.mjs'),
+    },
+    {
+        name: 'measurement-labels',
+        description: 'screen-space declutter of persisted measurement labels (greedy, deterministic)',
+        file: path.join(APP_ROOT, 'test/unit/measurement-labels.unit.mjs'),
+    },
+    {
+        name: 'marker-import-export',
+        description: 'TacControl marker file schema: parse, field mapping, serialize, round trip',
+        file: path.join(APP_ROOT, 'test/unit/marker-import-export.unit.mjs'),
+    },
+    {
+        name: 'shape-geometry',
+        description: 'shape marker size parsing and rectangle/ellipse geometry with the Arma dir convention',
+        file: path.join(APP_ROOT, 'test/unit/shape-geometry.unit.mjs'),
     },
 ];
 

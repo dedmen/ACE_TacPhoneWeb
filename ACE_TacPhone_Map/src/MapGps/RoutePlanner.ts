@@ -223,6 +223,11 @@ export class RoutePlanner {
         this.masks.setTerrain(terrain);
         this.heights.clear();
         this.roadNetwork = null;
+        // Build the road graph now, once per snapshot, instead of on the
+        // first ground plan: plans need the same snapshot's masks, so any
+        // plan that runs later finds the graph already built and no plan
+        // (concurrent or not) pays the parse+build on its hot path.
+        this.getRoadNetwork();
     }
 
     /** Drops caches; in-flight work checks `disposed` and returns cancelled. */
@@ -558,7 +563,7 @@ export class RoutePlanner {
 
         if (mode === 'ground') {
             const fastest = request.groundFastest === true;
-            let roadLegs = await this.planRoadRoute(
+            const biasedPlan = await this.planRoadRoute(
                 start,
                 waypoints,
                 rasters,
@@ -570,12 +575,18 @@ export class RoutePlanner {
                 slopeAt,
                 !fastest,
             );
+            let roadLegs = biasedPlan.legs;
             let unbiasedRoadLegs: RouteLeg[] | null = null;
-            if (!fastest) {
+            // The unbiased re-search is a full A* per waypoint pair. It only
+            // matters when the biased path locked onto tracks: if every pair
+            // already ran on the main/road tier, the biased route is the
+            // optimal road route and the comparison cannot prefer the
+            // unbiased one.
+            if (!fastest && !(roadLegs && roadLegs.length > 0 && biasedPlan.roadsOnly)) {
                 // A biased search can lock onto a slightly shorter track path.
                 // If the unbiased graph route uses more actual road for a
                 // comparable ETA, prefer it: the user asked for road following.
-                unbiasedRoadLegs = await this.planRoadRoute(
+                unbiasedRoadLegs = (await this.planRoadRoute(
                     start,
                     waypoints,
                     rasters,
@@ -586,7 +597,7 @@ export class RoutePlanner {
                     isCancelled,
                     slopeAt,
                     false,
-                );
+                )).legs;
                 if ((!roadLegs || roadLegs.length === 0) && unbiasedRoadLegs) {
                     roadLegs = unbiasedRoadLegs;
                 } else if (roadLegs && unbiasedRoadLegs
@@ -751,6 +762,13 @@ export class RoutePlanner {
                 );
 
             if (!planned) {
+                // The straight fallback is a ground connector (it classifies
+                // the overland stretch as off-road). A boat has no such
+                // connector: when the water grid has no path, there is no
+                // boat route rather than a fabricated overland leg.
+                if (mode === 'boat') {
+                    return null;
+                }
                 const fallback = this.impassableStraightPair(
                     cursor,
                     waypoint,
@@ -851,6 +869,11 @@ export class RoutePlanner {
     // Pair planning
     // ---------------------------------------------------------------------
 
+    /**
+     * The parse+build below is one synchronous unit (no awaits), so the
+     * check-then-set cannot race: whichever caller runs it first builds the
+     * network for the snapshot and every other caller gets the cached graph.
+     */
     private getRoadNetwork(): RoadNetwork | null {
         if (this.roadNetwork) {
             return this.roadNetwork;
@@ -933,18 +956,21 @@ export class RoutePlanner {
         isCancelled: () => boolean,
         slopeAt?: (x: number, y: number) => number | null,
         preferRoads = false,
-    ): Promise<RouteLeg[] | null> {
+    ): Promise<{ legs: RouteLeg[] | null; roadsOnly: boolean }> {
         const network = this.getRoadNetwork();
         if (!network || network.nodeCount === 0) {
-            return null;
+            return { legs: null, roadsOnly: false };
         }
 
         const legs: RouteLeg[] = [];
+        // True while every pair solved on the main/road tier; the caller uses
+        // it to skip the unbiased re-search when it cannot win.
+        let roadsOnly = preferRoads;
         let cursor: [number, number] = [start[0], start[1]];
 
         for (const waypoint of waypoints) {
             if (isCancelled()) {
-                return null;
+                return { legs: null, roadsOnly: false };
             }
 
             const snapDistance = (node: number): number => {
@@ -973,7 +999,7 @@ export class RoutePlanner {
                 ? anyGoal
                 : mainGoal ?? anyGoal ?? network.nearestNode(waypoint, ROAD_MAX_SNAP_M);
             if (startNode === null || goalNode === null) {
-                return null;
+                return { legs: null, roadsOnly: false };
             }
 
             const speedFor = (kind: 'main' | 'road' | 'track' | 'rail' | 'trail',
@@ -985,28 +1011,59 @@ export class RoutePlanner {
                     waterCapable,
                     slopeAt?.((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) ?? null,
                 );
-                return preferRoads ? speed * roadPreferenceFactor(kind) : speed;
+                return preferRoads ? speed / roadPreferenceFactor(kind) : speed;
             };
             const roadOnly = (kind: 'main' | 'road' | 'track' | 'rail' | 'trail',
                 a: [number, number],
                 b: [number, number]): number => (
                 kind === 'main' || kind === 'road' ? speedFor(kind, a, b) : 0
             );
+            // Admissible heuristic speed: the fastest `speedFor` can return
+            // over the classes this search allows, on level ground (slope
+            // null), with the same preferRoads bias as the edge costs.
+            const levelSpeed = (kinds: ReadonlyArray<'main' | 'road' | 'track' | 'rail' | 'trail'>): number =>
+                Math.max(
+                    ...kinds.map((kind) => {
+                        const speed = roadSpeed(kind, performance, waterCapable, null);
+                        return preferRoads ? speed / roadPreferenceFactor(kind) : speed;
+                    }),
+                );
 
             let path = preferRoads
-                ? network.findPathNodes(startNode, goalNode, roadOnly, isCancelled)
+                ? network.findPathNodes(
+                    startNode,
+                    goalNode,
+                    roadOnly,
+                    isCancelled,
+                    levelSpeed(['main', 'road']),
+                )
                 : null;
             if (!path) {
                 // No fully road-connected path: allow tracks/trails as a second tier.
-                path = network.findPathNodes(startNode, goalNode, speedFor, isCancelled);
+                roadsOnly = false;
+                path = network.findPathNodes(
+                    startNode,
+                    goalNode,
+                    speedFor,
+                    isCancelled,
+                    levelSpeed(['main', 'road', 'track', 'rail', 'trail']),
+                );
             }
             if (!path) {
                 // The nearest main-road node can be an isolated stub; fall back
                 // to the connected graph from the nearest node of any class.
-                path = network.findPath(cursor, waypoint, speedFor, isCancelled, ROAD_MAX_SNAP_M);
+                roadsOnly = false;
+                path = network.findPath(
+                    cursor,
+                    waypoint,
+                    speedFor,
+                    isCancelled,
+                    ROAD_MAX_SNAP_M,
+                    levelSpeed(['main', 'road', 'track', 'rail', 'trail']),
+                );
             }
             if (!path || path.points.length < 2) {
-                return null;
+                return { legs: null, roadsOnly: false };
             }
 
             const first = path.points[0];
@@ -1027,7 +1084,7 @@ export class RoutePlanner {
                     const fallback = this.straightGroundFallback(cursor, first, performance, rasters)
                         ?? this.impassableStraightPair(cursor, first, rasters, cell, performance, waterCapable);
                     if (!fallback) {
-                        return null;
+                        return { legs: null, roadsOnly: false };
                     }
                     legs.push(...(Array.isArray(fallback) ? fallback : [fallback]));
                 } else {
@@ -1055,7 +1112,7 @@ export class RoutePlanner {
                     const fallback = this.straightGroundFallback(last, waypoint, performance, rasters)
                         ?? this.impassableStraightPair(last, waypoint, rasters, cell, performance, waterCapable);
                     if (!fallback) {
-                        return null;
+                        return { legs: null, roadsOnly: false };
                     }
                     legs.push(...(Array.isArray(fallback) ? fallback : [fallback]));
                 } else {
@@ -1066,7 +1123,7 @@ export class RoutePlanner {
             cursor = waypoint;
         }
 
-        return legs;
+        return { legs, roadsOnly };
     }
 
     /**

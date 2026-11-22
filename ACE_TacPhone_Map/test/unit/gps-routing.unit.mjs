@@ -12,6 +12,7 @@ import { buildRouteGeometry } from '../../src/MapGps/RouteSplice.ts';
 import { computeRouteMetrics, remainingEta, arrivalRadius } from '../../src/routing/RouteMetrics.ts';
 import {
     isRoadLeg,
+    legIndexAtDistance,
     legStartDistances,
     nextManeuver,
     nextSurfaceTransition,
@@ -20,6 +21,7 @@ import {
     spokenDistance,
     guidanceCue,
 } from '../../src/routing/TurnInstructions.ts';
+import { JunctionTracker, nextRoadJunction } from '../../src/routing/JunctionTracker.ts';
 import { DeviationTracker, OFF_ROUTE_THRESHOLD_M } from '../../src/routing/DeviationTracker.ts';
 import { followRadius, followResolution } from '../../src/routing/FollowZoom.ts';
 import { parseVehicleChange, readPerformance } from '../../src/routing/VehicleChange.ts';
@@ -119,6 +121,86 @@ export async function run() {
     equal(guidanceCue(50), 'near', 'the final cue covers the last stretch');
     equal(guidanceCue(Number.NaN), null, 'a missing distance has no cue');
 
+    // ---- junction lookahead and "junction taken" tracking -----------------
+    const junctionLegs = [
+        { mode: 'ground', kind: 'road', points: [0, 0, 100, 0], distance: 100, eta: 10 },
+        { mode: 'ground', kind: 'road', points: [100, 0, 100, -100], distance: 100, eta: 10 },
+    ];
+    const junctionGeometry = buildRouteGeometry(junctionLegs);
+    equal(
+        legIndexAtDistance(junctionGeometry, 50),
+        0,
+        'a distance inside the first leg reports leg 0',
+    );
+    equal(
+        legIndexAtDistance(junctionGeometry, 150),
+        1,
+        'a distance inside the second leg reports leg 1',
+    );
+
+    const junctionNode = [100, 0];
+    const nearJunction = (point) => (Math.hypot(
+        point[0] - junctionNode[0],
+        point[1] - junctionNode[1],
+    ) <= 20 ? junctionNode : null);
+    const found = nextRoadJunction(junctionGeometry, 0, nearJunction);
+    ok(found, 'a real junction ahead is found');
+    equal(found.turn, 'right', 'east -> south is a right turn at the junction');
+    equal(found.position[0], 100, 'the junction position is the graph node');
+    equal(found.position[1], 0, 'the junction position is the graph node');
+    equal(found.legIndex, 0, 'the leg just left is the first leg');
+    ok(found.distance > 90 && found.distance < 115, 'the distance follows the route');
+
+    // A bend is skipped and the real junction after it is found.
+    const bendThenJunction = buildRouteGeometry([
+        { mode: 'ground', kind: 'road', points: [0, 0, 100, 0], distance: 100, eta: 10 },
+        { mode: 'ground', kind: 'road', points: [100, 0, 100, 100], distance: 100, eta: 10 },
+        { mode: 'ground', kind: 'road', points: [100, 100, 200, 100], distance: 100, eta: 10 },
+    ]);
+    const secondNode = [100, 100];
+    const onlySecond = (point) => (Math.hypot(
+        point[0] - secondNode[0],
+        point[1] - secondNode[1],
+    ) <= 20 ? secondNode : null);
+    const afterBend = nextRoadJunction(bendThenJunction, 0, onlySecond);
+    ok(afterBend, 'the junction after a bend is found');
+    equal(afterBend.turn, 'right', 'north -> east is a right turn');
+    equal(afterBend.legIndex, 1, 'the bend leg is the leg just left');
+    ok(afterBend.distance > 180 && afterBend.distance < 220, 'the bend was skipped');
+
+    equal(nextRoadJunction(junctionGeometry, 0, () => null), null, 'a bend alone is no junction');
+
+    const junctionTracker = new JunctionTracker();
+    const pending = {
+        turn: 'right',
+        position: [100, 0],
+        along: 100,
+        distance: 100,
+        legIndex: 0,
+    };
+    equal(junctionTracker.update(0, pending), null, 'a junction ahead is not reported yet');
+    equal(junctionTracker.update(90, pending), null, 'the junction is not reported before it is reached');
+    const taken = junctionTracker.update(96, pending);
+    ok(taken, 'the junction is reported when it is passed');
+    equal(taken.position[0], 100, 'the event keeps the junction position');
+    equal(junctionTracker.update(100, pending), null, 'the same junction is never reported twice');
+    equal(junctionTracker.update(150, pending), null, 'the passed junction is not queued again');
+
+    const nextJunction = {
+        turn: 'left',
+        position: [250, 0],
+        along: 250,
+        distance: 100,
+        legIndex: 1,
+    };
+    equal(junctionTracker.update(150, nextJunction), null, 'the next junction becomes pending');
+    const secondTaken = junctionTracker.update(246, nextJunction);
+    ok(secondTaken, 'the next junction is reported too');
+    equal(secondTaken.position[0], 250, 'the second junction keeps its own position');
+
+    junctionTracker.reset();
+    equal(junctionTracker.update(246, nextJunction), null, 'a reset forgets the taken junctions');
+
     // ---- road/off-road surface transitions -------------------------------
     const transitionLegs = [
         { mode: 'ground', kind: 'offroad', points: [0, 0, 100, 0], distance: 100, eta: 10 },
@@ -136,12 +218,14 @@ export async function run() {
     equal(enter.enteringRoad, true, 'offroad -> road is entering');
     equal(enter.direction, 'left', 'the turn onto the road is left');
 
+    // The reversed legs are disconnected, so the flattened route bridges the
+    // gap; the boundary sits at the offroad leg's own first point (~241 m).
     const leaving = nextSurfaceTransition(
         [transitionLegs[1], transitionLegs[0]],
         buildRouteGeometry([transitionLegs[1], transitionLegs[0]]),
         0,
         0,
-        100,
+        300,
     );
     ok(leaving, 'leaving the road is detected');
     equal(leaving.enteringRoad, false, 'road -> offroad is leaving');
@@ -398,6 +482,44 @@ export async function run() {
     );
     ok(boatStart !== null, 'nearestPassable finds water more than 60 cells from an inland start');
     approx(boatStart[0], 505, 'the nearest water cell is returned');
+
+    // ---- a road cell over water is a bridge, not an obstacle (MAP-006) ----
+    const bridgeTerrain = new Uint8Array(100); // all water
+    const bridgeRoads = new Uint8Array(100);
+    bridgeRoads[55] = 1; // row 5, column 5 -> cell centre (55, 45)
+    const bridgeRasters = {
+        terrain: { bbox: [0, 0, 100, 100], cell: 10, width: 10, height: 10, data: bridgeTerrain },
+        roads: { bbox: [0, 0, 100, 100], cell: 10, width: 10, height: 10, data: bridgeRoads },
+        forests: null,
+        objects: null,
+        fences: null,
+    };
+    equal(masks.surfaceAt(55, 45, bridgeRasters), 'road', 'a road over water reads as a bridge');
+    equal(
+        masks.isPassable('ground', 55, 45, bridgeRasters, false),
+        true,
+        'ground can cross the bridge even when the vehicle is not water-capable',
+    );
+    equal(
+        masks.isPassable('ground', 25, 75, bridgeRasters, false),
+        false,
+        'water away from the road still blocks ground traffic',
+    );
+
+    // ---- an all-water bbox ends nearestPassable with null (MAP-007) -------
+    const openWater = new Uint8Array(200 * 200); // all water
+    const waterRasters = {
+        terrain: { bbox: [0, 0, 2000, 2000], cell: 10, width: 200, height: 200, data: openWater },
+        roads: null,
+        forests: null,
+        objects: null,
+        fences: null,
+    };
+    equal(
+        masks.nearestPassable('ground', [1000, 1000], waterRasters, [0, 0, 2000, 2000], 10, false),
+        null,
+        'an all-water bbox yields no passable ground cell',
+    );
 
     // ---- terrain raster rows are top-down, map Y is bottom-up ------------
     const rowData = new Uint8Array(100);

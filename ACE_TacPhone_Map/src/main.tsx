@@ -17,6 +17,9 @@ import './MapMarkers/MarkerNotifications.ts';
 /** Contract version this app was built against; checked by the host. */
 export const apiVersion = TACPHONE_API_VERSION;
 
+/** The schema listener registered by the previous `init()` call, if any. */
+let unregisterSchemaListener: (() => void) | null = null;
+
 /** Registers the Map options shown in the host Options panel. */
 export async function init(): Promise<void> {
     // Labels use some base-game keys that are not in the add-on stringtable;
@@ -27,8 +30,10 @@ export async function init(): Promise<void> {
 
     // Option labels are `t()` lookups resolved when the schema is built, so a
     // later table change (for example an on-demand key arriving) re-registers
-    // the schema; the host keeps the values the user already chose.
-    window.TacPhone.localization.onDidChange(() => {
+    // the schema; the host keeps the values the user already chose. A dev HMR
+    // re-init runs this again, so drop the previous subscription first.
+    unregisterSchemaListener?.();
+    unregisterSchemaListener = window.TacPhone.localization.onDidChange(() => {
         registerMapOptions();
     });
 

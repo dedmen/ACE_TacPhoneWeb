@@ -12,19 +12,26 @@
 
 import { MAP_APP, onGpsSettingsChanged, readGpsSettings } from '../MapOptions';
 
-/** Rate already sent to the game; avoids a duplicate send per change. */
+/** Last rate sent successfully; avoids a duplicate send per change. */
 let sentRate: number | undefined;
+/** Sequence of the newest send in flight, so a stale resolve cannot mark a newer rate as sent. */
+let seq = 0;
 
 function sendRate(hz: number): void {
-    sentRate = hz;
+    const s = ++seq;
 
     void window.TacPhone.networking.Request({
         a: MAP_APP,
         c: 'SetGpsUpdateRate',
         hz,
-    }).catch((error) => {
-        console.warn('GPS: could not set the update rate', error);
-    });
+    })
+        .then(() => {
+            if (s === seq)
+                sentRate = hz;
+        })
+        .catch((error) => {
+            console.warn('GPS: could not set the update rate', error);
+        });
 }
 
 /**

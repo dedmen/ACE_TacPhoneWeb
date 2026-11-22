@@ -25,6 +25,13 @@
 
 import { DEFAULT_PAGE_URL, browserChannel } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
+import {
+    armScriptErrorGuard,
+    finishScriptErrorGuard,
+    openGuardClient,
+    reportScriptErrors,
+} from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
+import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
 
 import * as gpsInteractive from './scenarios/gps-interactive.test.mjs';
 import * as gpsWaterInteractive from './scenarios/gps-water-interactive.test.mjs';
@@ -231,6 +238,21 @@ async function main() {
     }
 
     const log = options.verbose ? (message) => console.log(`  . ${message}`) : undefined;
+
+    const guardClient = await openGuardClient();
+    const scriptErrorGuard = guardClient
+        ? await armScriptErrorGuard(guardClient)
+        : null;
+    if (scriptErrorGuard && !scriptErrorGuard.armed) {
+        console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
+    }
+    const playerGuard = guardClient
+        ? await armPlayerGuard(guardClient)
+        : null;
+    if (playerGuard && !playerGuard.armed) {
+        console.log(`Player guard: not armed (${playerGuard.reason})`);
+    }
+
     const results = [];
 
     for (const scenario of scenarios) {
@@ -261,8 +283,17 @@ async function main() {
     const failed = results.filter((result) => result.status === 'fail').length;
     const skipped = results.filter((result) => result.status === 'skip').length;
 
+    const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
+    await finishPlayerGuard(playerGuard, { timeout: 5000 });
+    await guardClient?.close().catch(() => {});
+
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped, ${results.length} total`);
     process.exitCode = failed > 0 ? 1 : 0;
+
+    if (guardResult?.errors?.length) {
+        reportScriptErrors(guardResult.errors);
+        process.exitCode = 1;
+    }
 }
 
 await main();

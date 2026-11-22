@@ -1,7 +1,6 @@
 import React from 'react';
 import type { MarkerColor } from './MarkerLayer';
 import { ColorSwatchPicker } from './ColorSwatchPicker';
-import { parseMarkerColor } from './MarkerColorUtils';
 import PolylineStyle from './PolylineDrawControls.module.scss';
 import { t } from '../i18n';
 
@@ -49,6 +48,7 @@ export function PolylineDrawControls({
     onFinish,
     onSave,
 }: PolylineDrawControlsProps): React.JSX.Element {
+    const Icon = window.TacPhone.components.Icon;
     const canUndo = vertexCount > 0;
     const canFinish = vertexCount >= 2;
     const canSave = vertexCount >= 2;
@@ -63,7 +63,7 @@ export function PolylineDrawControls({
                 aria-pressed={isActive}
                 aria-label={t('STR_ACE_Tacphone_Map_Polyline_DrawTitle')}
             >
-                ✏️
+                <Icon name="polyline" size={20} />
             </button>
 
             {isActive && isEditing ? (
@@ -132,7 +132,6 @@ export function PolylineDrawControls({
                                 onSelect={onSelectColor}
                                 excludeClassName="Default"
                                 onCustomColorChange={onSelectColor}
-                                customColor={parseMarkerColor(selectedColor) ? selectedColor : undefined}
                                 testId="polyline-color-picker"
                                 swatchTestId="polyline-color-swatch"
                                 customTestId="polyline-color-custom"
@@ -168,7 +167,7 @@ export function PolylineDrawControls({
                             onClick={onFinish}
                             disabled={!canFinish}
                         >
-                            {t('STR_ACE_Tacphone_Common_Done')}
+                            {t('str_support_done')}
                         </button>
                     </div>
                 </div>

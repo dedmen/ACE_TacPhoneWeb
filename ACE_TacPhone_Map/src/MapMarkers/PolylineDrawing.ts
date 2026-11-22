@@ -271,13 +271,22 @@ export class PolylineDrawing {
         this.points.length = 0;
         this.heights.length = 0;
 
+        // Callers assume a 1:1 mapping with the vertex count they loaded, so a
+        // partially-invalid payload must not fail silently: fewer saved
+        // vertices than displayed would desync the edit session.
+        let dropped = 0;
         for (const [x, y] of points) {
             if (!Number.isFinite(x) || !Number.isFinite(y)) {
+                dropped += 1;
                 continue;
             }
 
             this.points.push([x, y]);
             this.heights.push(null);
+        }
+
+        if (dropped > 0) {
+            console.warn(`setPoints dropped ${dropped} non-finite point(s)`);
         }
 
         this.pointsRevision++;
@@ -358,6 +367,36 @@ export class PolylineDrawing {
         }
 
         this.heights[index] = height;
+        this.pointsRevision++;
+        this.layer.changed();
+    }
+
+    /**
+     * Sets the heights for many vertices at once, for example after a batched
+     * terrain-height fetch: invalid entries are skipped, and the revision and
+     * the layer change happen once for the whole batch, not once per vertex.
+     */
+    public setPointHeights(entries: ReadonlyArray<{ index: number; height: number | null }>): void {
+        let applied = 0;
+
+        for (const entry of entries) {
+            if (!Number.isInteger(entry.index) || entry.index < 0 || entry.index >= this.points.length) {
+                continue;
+            }
+
+            const { height } = entry;
+            if (height !== null && !Number.isFinite(height)) {
+                continue;
+            }
+
+            this.heights[entry.index] = height;
+            applied += 1;
+        }
+
+        if (applied === 0) {
+            return;
+        }
+
         this.pointsRevision++;
         this.layer.changed();
     }

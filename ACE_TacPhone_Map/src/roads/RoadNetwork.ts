@@ -170,39 +170,12 @@ export class RoadNetwork {
         let best: number | null = null;
         let bestDistance = maxDistance;
 
-        for (let index = 0; index < this.nodes.length; index += 1) {
+        for (const index of this.nodesWithin(point, maxDistance)) {
             const node = this.nodes[index].point;
             const current = distance(point[0], point[1], node[0], node[1]);
             if (current <= bestDistance) {
                 bestDistance = current;
                 best = index;
-            }
-        }
-
-        return best;
-    }
-
-    /** Nearest endpoint of a segment whose class is in `kinds`, or null. */
-    public nearestNodeOnRoad(
-        point: [number, number],
-        maxDistance: number,
-        kinds: readonly RoadKind[],
-    ): number | null {
-        const allowed = new Set(kinds);
-        let best: number | null = null;
-        let bestDistance = maxDistance;
-
-        for (const segment of this.segments) {
-            if (!allowed.has(segment.kind)) {
-                continue;
-            }
-            for (const nodeIndex of [segment.a, segment.b]) {
-                const node = this.nodes[nodeIndex].point;
-                const current = distance(point[0], point[1], node[0], node[1]);
-                if (current <= bestDistance) {
-                    bestDistance = current;
-                    best = nodeIndex;
-                }
             }
         }
 
@@ -338,6 +311,8 @@ export class RoadNetwork {
      * Finds a road path between two points.
      * `speed` returns metres per second for a road edge; 0 means unusable.
      * The endpoints are passed so the caller can apply the slope model.
+     * `levelSpeed` is the fastest speed `speed` can return on level ground;
+     * see {@link findPathNodes}.
      */
     public findPath(
         start: [number, number],
@@ -345,33 +320,44 @@ export class RoadNetwork {
         speed: (kind: RoadKind, a: [number, number], b: [number, number]) => number,
         cancelled?: () => boolean,
         maxSnapM = 500,
+        levelSpeed?: number,
     ): RoadPath | null {
         const startNode = this.nearestNode(start, maxSnapM);
         const goalNode = this.nearestNode(goal, maxSnapM);
         if (startNode === null || goalNode === null) {
             return null;
         }
-        return this.findPathNodes(startNode, goalNode, speed, cancelled);
+        return this.findPathNodes(startNode, goalNode, speed, cancelled, levelSpeed);
     }
 
-    /** A* between two graph nodes; the caller owns the snapping policy. */
+    /**
+     * A* between two graph nodes; the caller owns the snapping policy.
+     *
+     * `levelSpeed` is the upper bound of `speed` over the allowed classes on
+     * a level surface; the heuristic divides straight-line distance by it, so
+     * it must be admissible or the search can return a suboptimal path. When
+     * omitted it is estimated from `speed` at the map origin, which samples
+     * the origin's terrain slope and can overestimate.
+     */
     public findPathNodes(
         startNode: number,
         goalNode: number,
         speed: (kind: RoadKind, a: [number, number], b: [number, number]) => number,
         cancelled?: () => boolean,
+        levelSpeed?: number,
     ): RoadPath | null {
         const goalPoint = this.nodes[goalNode]?.point;
         if (!goalPoint) {
             return null;
         }
 
-        const level: [number, number] = [0, 0];
-        const maxSpeed = Math.max(
-            0.5,
-            ...(['main', 'road', 'track', 'rail', 'trail'] as RoadKind[])
-                .map((kind) => speed(kind, level, level)),
-        );
+        const maxSpeed = levelSpeed !== undefined
+            ? Math.max(0.5, levelSpeed)
+            : Math.max(
+                0.5,
+                ...(['main', 'road', 'track', 'rail', 'trail'] as RoadKind[])
+                    .map((kind) => speed(kind, [0, 0], [0, 0])),
+              );
         const graph: AStarGraph<number> = {
             neighbors: (node): Iterable<AStarEdge<number>> => {
                 const edges = this.adjacency.get(node) ?? [];
@@ -486,24 +472,57 @@ export class RoadNetwork {
     private splitCrossings(): void {
         const cellSize = 100;
         const grid = new Map<string, number[]>();
-        const bboxCells = (segment: RawSegment): string[] => {
+        /**
+         * Grid supercover: every cell the segment passes through
+         * (Amanatides–Woo), not the whole bounding box. A crossing lies on
+         * both segments, so both supercovers contain a cell with the hit.
+         */
+        const traversedCells = (segment: RawSegment): string[] => {
             const a = this.nodes[segment.a].point;
             const b = this.nodes[segment.b].point;
-            const minX = Math.floor(Math.min(a[0], b[0]) / cellSize);
-            const maxX = Math.floor(Math.max(a[0], b[0]) / cellSize);
-            const minY = Math.floor(Math.min(a[1], b[1]) / cellSize);
-            const maxY = Math.floor(Math.max(a[1], b[1]) / cellSize);
+            const endX = Math.floor(b[0] / cellSize);
+            const endY = Math.floor(b[1] / cellSize);
+            const dx = b[0] - a[0];
+            const dy = b[1] - a[1];
+            const stepX = dx > 0 ? 1 : -1;
+            const stepY = dy > 0 ? 1 : -1;
+            const tDeltaX = dx !== 0 ? cellSize / Math.abs(dx) : Infinity;
+            const tDeltaY = dy !== 0 ? cellSize / Math.abs(dy) : Infinity;
+            let cellX = Math.floor(a[0] / cellSize);
+            let cellY = Math.floor(a[1] / cellSize);
+            // t (0..1 over the segment) at which the next vertical/horizontal
+            // grid line is crossed; Infinity when the segment is axis-parallel.
+            let tMaxX = dx !== 0
+                ? ((dx > 0 ? cellX + 1 : cellX) * cellSize - a[0]) / dx
+                : Infinity;
+            let tMaxY = dy !== 0
+                ? ((dy > 0 ? cellY + 1 : cellY) * cellSize - a[1]) / dy
+                : Infinity;
+
             const keys: string[] = [];
-            for (let x = minX; x <= maxX; x += 1) {
-                for (let y = minY; y <= maxY; y += 1) {
-                    keys.push(`${x},${y}`);
+            for (;;) {
+                keys.push(`${cellX},${cellY}`);
+                if (cellX === endX && cellY === endY) {
+                    break;
+                }
+                // On a tie (exact grid corner) advance X first; either order
+                // keeps every real crossing in a shared cell.
+                if (tMaxX <= tMaxY) {
+                    cellX += stepX;
+                    tMaxX += tDeltaX;
+                } else {
+                    cellY += stepY;
+                    tMaxY += tDeltaY;
                 }
             }
             return keys;
         };
 
-        for (let index = 0; index < this.segments.length; index += 1) {
-            for (const key of bboxCells(this.segments[index])) {
+        // One traversal per segment, reused for the index and the queries.
+        const cells: string[][] = this.segments.map((segment) => traversedCells(segment));
+
+        for (let index = 0; index < cells.length; index += 1) {
+            for (const key of cells[index]) {
                 const bucket = grid.get(key) ?? [];
                 bucket.push(index);
                 grid.set(key, bucket);
@@ -524,7 +543,7 @@ export class RoadNetwork {
             const a = this.nodes[first.a].point;
             const b = this.nodes[first.b].point;
             const candidates = new Set<number>();
-            for (const key of bboxCells(first)) {
+            for (const key of cells[index]) {
                 for (const other of grid.get(key) ?? []) {
                     if (other > index) {
                         candidates.add(other);
@@ -603,12 +622,47 @@ export class RoadNetwork {
     }
 
     private snapEndpoints(endpoints: Array<{ node: number; kind: RoadKind; width: number }>): void {
-        // Endpoint to endpoint: cheap and covers most exported connection gaps.
+        this.snapEndpointPairs(endpoints);
+        this.snapEndpointToSegments(endpoints);
+    }
+
+    /**
+     * Endpoint to endpoint: cheap and covers most exported connection gaps.
+     * Candidates come from a spatial grid with `MAX_SNAP_M` cells instead of
+     * every endpoint pair; pairs are still processed in index order so the
+     * resulting segment order stays stable.
+     */
+    private snapEndpointPairs(endpoints: Array<{ node: number; kind: RoadKind; width: number }>): void {
+        const buckets = new Map<string, number[]>();
+        for (let i = 0; i < endpoints.length; i += 1) {
+            const point = this.nodes[endpoints[i].node].point;
+            const key = `${Math.floor(point[0] / MAX_SNAP_M)},${Math.floor(point[1] / MAX_SNAP_M)}`;
+            const bucket = buckets.get(key) ?? [];
+            bucket.push(i);
+            buckets.set(key, bucket);
+        }
+
         for (let i = 0; i < endpoints.length; i += 1) {
             const first = endpoints[i];
             const firstPoint = this.nodes[first.node].point;
+            const minX = Math.floor((firstPoint[0] - MAX_SNAP_M) / MAX_SNAP_M);
+            const maxX = Math.floor((firstPoint[0] + MAX_SNAP_M) / MAX_SNAP_M);
+            const minY = Math.floor((firstPoint[1] - MAX_SNAP_M) / MAX_SNAP_M);
+            const maxY = Math.floor((firstPoint[1] + MAX_SNAP_M) / MAX_SNAP_M);
 
-            for (let j = i + 1; j < endpoints.length; j += 1) {
+            const candidates: number[] = [];
+            for (let x = minX; x <= maxX; x += 1) {
+                for (let y = minY; y <= maxY; y += 1) {
+                    for (const j of buckets.get(`${x},${y}`) ?? []) {
+                        if (j > i) {
+                            candidates.push(j);
+                        }
+                    }
+                }
+            }
+            candidates.sort((a, b) => a - b);
+
+            for (const j of candidates) {
                 const second = endpoints[j];
                 if (first.node === second.node) {
                     continue;
@@ -629,12 +683,56 @@ export class RoadNetwork {
                 }
             }
         }
+    }
 
-        // Endpoint to segment: split the target at the projection point.
+    /**
+     * Endpoint to segment: split the target at the projection point. Segments
+     * are looked up in a spatial grid (cells of `MAX_SNAP_M`, bounding boxes
+     * grown by the snap tolerance) and tested in index order, so the first
+     * match is the one the historic linear scan would have taken.
+     */
+    private snapEndpointToSegments(endpoints: Array<{ node: number; kind: RoadKind; width: number }>): void {
+        const cell = MAX_SNAP_M;
+        const grid = new Map<string, number[]>();
+        const indexSegment = (index: number): void => {
+            const segment = this.segments[index];
+            const a = this.nodes[segment.a].point;
+            const b = this.nodes[segment.b].point;
+            const minX = Math.floor((Math.min(a[0], b[0]) - cell) / cell);
+            const maxX = Math.floor((Math.max(a[0], b[0]) + cell) / cell);
+            const minY = Math.floor((Math.min(a[1], b[1]) - cell) / cell);
+            const maxY = Math.floor((Math.max(a[1], b[1]) + cell) / cell);
+            for (let x = minX; x <= maxX; x += 1) {
+                for (let y = minY; y <= maxY; y += 1) {
+                    const key = `${x},${y}`;
+                    const bucket = grid.get(key) ?? [];
+                    bucket.push(index);
+                    grid.set(key, bucket);
+                }
+            }
+        };
+        for (let index = 0; index < this.segments.length; index += 1) {
+            indexSegment(index);
+        }
+
         for (const endpoint of endpoints) {
             const point = this.nodes[endpoint.node].point;
+            const minX = Math.floor((point[0] - cell) / cell);
+            const maxX = Math.floor((point[0] + cell) / cell);
+            const minY = Math.floor((point[1] - cell) / cell);
+            const maxY = Math.floor((point[1] + cell) / cell);
 
-            for (let index = 0; index < this.segments.length; index += 1) {
+            const candidates = new Set<number>();
+            for (let x = minX; x <= maxX; x += 1) {
+                for (let y = minY; y <= maxY; y += 1) {
+                    for (const index of grid.get(`${x},${y}`) ?? []) {
+                        candidates.add(index);
+                    }
+                }
+            }
+            const sorted = [...candidates].sort((a, b) => a - b);
+
+            for (const index of sorted) {
                 const segment = this.segments[index];
                 if (segment.a === endpoint.node || segment.b === endpoint.node) {
                     continue;
@@ -671,12 +769,20 @@ export class RoadNetwork {
                     width: segment.width,
                     length: distance(projection.x, projection.y, b[0], b[1]),
                 });
+                // Both halves stay snap targets for later endpoints.
+                indexSegment(index);
+                indexSegment(this.segments.length - 1);
+
+                const before = this.segments.length;
                 this.addSegment(
                     endpoint.node,
                     split,
                     endpoint.kind,
                     Math.max(endpoint.width, segment.width),
                 );
+                if (this.segments.length > before) {
+                    indexSegment(this.segments.length - 1);
+                }
                 break;
             }
         }
@@ -742,6 +848,8 @@ export class RoadNetwork {
     }
 
     private buildAdjacency(): void {
+        // Rebuilding after a segment split must not keep the pre-split edges.
+        this.adjacency.clear();
         for (const segment of this.segments) {
             if (segment.length <= 0) {
                 continue;

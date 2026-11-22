@@ -38,6 +38,12 @@ export class MarkerChannelStore {
     };
 
     public attach(module: MarkerModule): void {
+        // The overlay pairs attach/detach in one effect, so a live module here
+        // means a broken pairing: surface it instead of overwriting silently.
+        if (this.module !== null) {
+            console.warn('MarkerChannelStore.attach called while a module is still attached');
+        }
+
         this.module = module;
         this.update();
     }

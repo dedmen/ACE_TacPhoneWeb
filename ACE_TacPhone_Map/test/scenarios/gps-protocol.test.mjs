@@ -10,7 +10,11 @@
  * 2. `Interest.Set` acquiring `ACE_TacPhone_Map.gps` starts `GPS.Update` pushes
  *    with the documented shape and the ~10 Hz rate,
  * 3. releasing the interest silences the handler, re-acquiring resumes it,
- *    and `Debug.GetInterests` (when present) shows the acquire/release state,
+ *    and `Debug.GetInterests` (when present) shows the acquire/release state.
+ *    The silence check needs this client to be the sole holder: when the
+ *    in-game phone's GPS panel holds the interest it is closed in the page
+ *    through the debug bridge first; without a debug bridge (or with another
+ *    holder remaining) the silence check is skipped with a log note,
  * 4. a pre-encoded `map.gps_route` envelope (and a small plain object) is stored
  *    by the Messenger server byte-identically.
  *
@@ -25,6 +29,7 @@ import { gzipSync, gunzipSync } from 'node:zlib';
 import { assert, deepEqual, equal, isBoolean, isNumber, isObject, oneOf } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { skip } from '../../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { WsClient, WsTimeoutError } from '../../../ACE_TacPhone_Main/test/lib/ws-client.mjs';
+import { closeGamePhonePanels, waitForInterests } from '../../../ACE_TacPhone_Main/test/lib/game-phone.mjs';
 
 export const name = 'gps-protocol';
 export const kind = 'node';
@@ -34,6 +39,8 @@ const MAP_APP = 'ACE_TacPhone_Map';
 const MESSAGING_APP = 'Messaging';
 const GPS_INTEREST = 'ACE_TacPhone_Map.gps';
 const GPS_COMMAND = 'GPS.Update';
+/** Panel id of the Map GPS panel in the in-game phone. */
+const GAME_PHONE_GPS_PANEL = 'ACE_TacPhone_Map_GPS';
 
 /** Documented `GPS_UPDATE_INTERVAL` is 0.1 s; allow scheduling jitter. */
 const MIN_PUSH_INTERVAL_MS = 80;
@@ -42,7 +49,7 @@ const RATE_SAMPLES = 5;
 /** Silence window after releasing the interest (> 10 expected intervals). */
 const SILENCE_MS = 1200;
 /** Keys `GetPlayerTravelMode` promises for a vehicle. */
-const PERFORMANCE_KEYS = ['maxSpeedKmh', 'massKg', 'widthM', 'lengthM', 'simulation'];
+const PERFORMANCE_KEYS = ['maxSpeedKmh', 'massKg', 'engineHealth', 'widthM', 'lengthM', 'simulation'];
 /** Property that marks a compressed chat object on the wire. */
 const ENVELOPE_KEY = '__tacphoneObject';
 
@@ -309,7 +316,7 @@ async function debugInterests(client) {
     }
 }
 
-async function checkGpsInterest(client, log) {
+async function checkGpsInterest(client, log, { allowSilence = true } = {}) {
     const setInterest = (active) => client.request(
         'Interest.Set',
         { interest: GPS_INTEREST, active },
@@ -371,11 +378,15 @@ async function checkGpsInterest(client, log) {
             silence = error;
         }
 
-        assert(
-            silence instanceof WsTimeoutError,
-            'GPS.Update kept arriving after the interest was released (the per-frame handler is stuck)',
-        );
-        log?.(`No GPS.Update for ${SILENCE_MS} ms after releasing the interest`);
+        if (allowSilence) {
+            assert(
+                silence instanceof WsTimeoutError,
+                'GPS.Update kept arriving after the interest was released (the per-frame handler is stuck)',
+            );
+            log?.(`No GPS.Update for ${SILENCE_MS} ms after releasing the interest`);
+        } else {
+            log?.(`Another client still holds ${GPS_INTEREST}; the silence after release is not asserted`);
+        }
 
         if (beforeInterests) {
             const after = await debugInterests(client);
@@ -405,6 +416,50 @@ async function checkGpsInterest(client, log) {
     } finally {
         await setInterest(false).catch(() => undefined);
     }
+}
+
+/**
+ * §2/§3 orchestration: the silence check needs this client to be the sole
+ * holder of the GPS interest. The in-game phone's GPS panel (open in the
+ * phone's layout) holds it for the whole session, so close the panel in the
+ * page through the debug bridge before the check. Without a debug bridge, or
+ * when another holder remains, the check runs without the silence assertion.
+ */
+async function checkGpsInterestExclusively(client, log) {
+    const interests = (await debugInterests(client))?.interests ?? {};
+    const holders = interests[GPS_INTEREST];
+    const inGameHolds = Array.isArray(holders) && holders.includes('local');
+    const foreignHolds = Array.isArray(holders) && holders.some((id) => id !== 'local');
+
+    if (!inGameHolds) {
+        if (foreignHolds) {
+            log?.(`${GPS_INTEREST} is held by ${holders.join(', ')}; the release silence assertion is skipped`);
+        }
+
+        await checkGpsInterest(client, log, { allowSilence: !foreignHolds });
+        return;
+    }
+
+    try {
+        await closeGamePhonePanels(client, GAME_PHONE_GPS_PANEL);
+
+        const cleared = await waitForInterests(client, (current) => {
+            const remaining = current[GPS_INTEREST];
+            return !Array.isArray(remaining) || !remaining.includes('local');
+        });
+
+        log?.(cleared
+            ? 'In-game GPS panel closed for the check (the in-game client no longer holds the GPS interest)'
+            : 'In-game GPS panel closed, but the in-game client still holds the GPS interest');
+    } catch (error) {
+        log?.(`Could not close the in-game GPS panel (${error.message}); the release silence assertion is skipped`);
+    }
+
+    const after = await debugInterests(client);
+    const remaining = after?.interests?.[GPS_INTEREST];
+    const soleHolder = after !== null && (!Array.isArray(remaining) || remaining.length === 0);
+
+    await checkGpsInterest(client, log, { allowSilence: soleHolder });
 }
 
 /** §4: the `map.gps_route` object survives the Messenger server unchanged. */
@@ -504,6 +559,6 @@ export async function run(context) {
     await requireMapApp(client);
 
     await checkTravelMode(client, log);
-    await checkGpsInterest(client, log);
+    await checkGpsInterestExclusively(client, log);
     await checkRouteRoundTrip(url, options, log);
 }

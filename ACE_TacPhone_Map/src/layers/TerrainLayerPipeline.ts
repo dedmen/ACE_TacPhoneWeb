@@ -192,7 +192,8 @@ export class TerrainLayerPipeline {
 
     /**
      * Rebuilds the layers after a tiling option change. Decoded images are
-     * reused and the view is left untouched (the caller keeps it).
+     * reused. The map view is replaced by the caller before this runs (see
+     * Map.rebuildTerrainLayers), so this never touches it.
      */
     public restart(
         settings: TerrainTileSettings,

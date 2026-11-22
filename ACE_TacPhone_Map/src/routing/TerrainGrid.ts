@@ -15,7 +15,6 @@ import { ROUTE_DEBUG_FOREST, ROUTE_DEBUG_OFFROAD, ROUTE_DEBUG_ROAD, ROUTE_DEBUG_
 import type {
     RouteDebugGrid,
     RouteDebugHeights,
-    RoutePlanRequest,
     TravelMode,
     VehiclePerformance,
 } from './RouteTypes';
@@ -26,6 +25,12 @@ import { MinHeap } from './AStar';
 function distanceBetween(ax: number, ay: number, bx: number, by: number): number {
     return Math.hypot(bx - ax, by - ay);
 }
+
+/** 8-neighbor offsets, module scope so the hot loop allocates nothing. */
+const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
+    [-1, 0], [1, 0], [0, -1], [0, 1],
+    [-1, -1], [1, -1], [-1, 1], [1, 1],
+];
 
 export interface GridContext {
     mode: TravelMode;
@@ -197,19 +202,19 @@ export function searchGrid(context: GridContext, start: [number, number], goal: 
     cameFrom.fill(-1);
     const closed = new Uint8Array(total);
 
+    // Inline center math: the loop below touches ~11 points per expanded cell,
+    // and a fresh [x, y] array per call turned that into steady GC pressure.
     const heuristic = (index: number): number => {
-        const center = cellCenter(index);
-        return distanceBetween(center[0], center[1], goal[0], goal[1]) / heuristicSpeed;
+        const column = index % columns;
+        const row = (index - column) / columns;
+        const x = bbox[0] + (column + 0.5) * cell;
+        const y = bbox[1] + (row + 0.5) * cell;
+        return distanceBetween(x, y, goal[0], goal[1]) / heuristicSpeed;
     };
 
     const open = new MinHeap<number>();
     gScore[startCell] = 0;
     open.push(startCell, heuristic(startCell));
-
-    const neighbors = [
-        [-1, 0], [1, 0], [0, -1], [0, 1],
-        [-1, -1], [1, -1], [-1, 1], [1, 1],
-    ] as const;
 
     let expanded = 0;
 
@@ -232,10 +237,11 @@ export function searchGrid(context: GridContext, start: [number, number], goal: 
         }
 
         const column = current % columns;
-        const row = Math.floor(current / columns);
-        const center = cellCenter(current);
+        const row = (current - column) / columns;
+        const centerX = bbox[0] + (column + 0.5) * cell;
+        const centerY = bbox[1] + (row + 0.5) * cell;
 
-        for (const [dx, dy] of neighbors) {
+        for (const [dx, dy] of NEIGHBORS) {
             const nextColumn = column + dx;
             const nextRow = row + dy;
             if (nextColumn < 0 || nextRow < 0 || nextColumn >= columns || nextRow >= rows) {
@@ -247,29 +253,30 @@ export function searchGrid(context: GridContext, start: [number, number], goal: 
                 continue;
             }
 
-            const nextCenter = cellCenter(next);
+            const nextX = centerX + dx * cell;
+            const nextY = centerY + dy * cell;
             const diagonal = dx !== 0 && dy !== 0;
 
             if (diagonal) {
                 // Do not cut through blocked corners.
-                const sideA = row * columns + nextColumn;
-                const sideB = nextRow * columns + column;
-                const a = cellCenter(sideA);
-                const b = cellCenter(sideB);
+                const sideAx = centerX + dx * cell;
+                const sideAy = centerY;
+                const sideBx = centerX;
+                const sideBy = centerY + dy * cell;
                 if (
-                    !isPassableAt(context, a[0], a[1])
-                    || !isPassableAt(context, b[0], b[1])
+                    !isPassableAt(context, sideAx, sideAy)
+                    || !isPassableAt(context, sideBx, sideBy)
                 ) {
                     continue;
                 }
             }
 
-            if (!isPassableAt(context, nextCenter[0], nextCenter[1])) {
+            if (!isPassableAt(context, nextX, nextY)) {
                 continue;
             }
 
-            const midX = (center[0] + nextCenter[0]) / 2;
-            const midY = (center[1] + nextCenter[1]) / 2;
+            const midX = (centerX + nextX) / 2;
+            const midY = (centerY + nextY) / 2;
             const surface = masks.surfaceAt(midX, midY, rasters);
             const slope = context.slopeAt?.(midX, midY) ?? null;
             let speed = edgeSpeed(mode, surface, performance, waterCapable, slope);
@@ -375,7 +382,9 @@ export function segmentCost(context: GridContext, ax: number, ay: number, bx: nu
     const stepDistance = distance / steps;
     let cost = 0;
 
-    for (let step = 0; step <= steps; step += 1) {
+    // `step < steps` integrates exactly `steps * stepDistance = distance`;
+    // sampling the end point too would bill the segment 1 + 1/steps times.
+    for (let step = 0; step < steps; step += 1) {
         const t = step / steps;
         const x = ax + (bx - ax) * t;
         const y = ay + (by - ay) * t;
@@ -645,10 +654,4 @@ function sampleBilinear(
     const d = grid[nextRow * width + nextColumn];
 
     return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy;
-}
-
-/** Debug only: a request-shaped helper for callers that already have one. */
-export function debugGridFor(request: RoutePlanRequest, context: GridContext): Promise<RouteDebugGrid | null> {
-    void request;
-    return buildDebugGrid(context);
 }

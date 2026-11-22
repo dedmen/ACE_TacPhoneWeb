@@ -241,9 +241,10 @@ export function legSpeed(
             speed = Math.min(speed, climb);
         }
 
-        // A climb that cannot beat the crawl speed is not drivable.
+        // A climb that cannot beat the crawl speed is at the edge of
+        // drivability: crawl at the surface-adjusted crawl speed.
         if (slope !== null && slope > 0 && speed < CRAWL_SPEED) {
-            return CRAWL_SPEED;
+            return CRAWL_SPEED * surfaceMultiplier(kind);
         }
     }
 

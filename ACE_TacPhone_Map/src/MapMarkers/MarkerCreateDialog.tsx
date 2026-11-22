@@ -7,6 +7,7 @@ import { ColorSwatchPicker } from './ColorSwatchPicker';
 import {
     DEFAULT_MARKER_COLOR,
     MAX_MARKER_TEXT_LENGTH,
+    NAMED_CSS_COLORS,
     clampMarkerText,
     isDefaultMarkerColor,
     parseMarkerColor,
@@ -52,9 +53,18 @@ interface MarkerCreateDialogProps {
     submitLabel?: string;
 }
 
-// Icons are cached module wide, so reopening the menu is instant.
-const markerIconCache = new Map<string, string>();
+// The tinted preview PNGs are cached module wide (per icon + color), so
+// reopening the menu is instant. The base texture itself comes from the
+// MarkerLayerManager's shared cache through `loadMarkerIcon`, so it is only
+// requested from the game once per page.
 const tintedIconCache = new Map<string, string>();
+
+/**
+ * Dragging the custom color input creates one tinted PNG per intermediate
+ * color; bound the cache like the OpenLayers icon cache next door. Entries are
+ * evicted in insertion order (a Map iterates in insertion order).
+ */
+const TINTED_ICON_CACHE_LIMIT = 64;
 
 /** Parses the small CSS color subset used by marker colors. */
 function parsePreviewColor(value: string): [number, number, number, number] {
@@ -71,6 +81,14 @@ function parsePreviewColor(value: string): [number, number, number, number] {
     const rgb = /^rgba?\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/i.exec(value.trim());
     if (rgb) {
         return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3]), rgb[4] === undefined ? 1 : Number(rgb[4])];
+    }
+
+    // Named CSS colors (e.g. a marker type's black `color[]`); the map renders
+    // them natively, so the preview must resolve the same channels instead of
+    // falling back to white.
+    const named = NAMED_CSS_COLORS[value.trim().toLowerCase()];
+    if (named) {
+        return [named[0], named[1], named[2], 1];
     }
 
     return [255, 255, 255, 1];
@@ -116,6 +134,12 @@ function tintMarkerIcon(imageUrl: string, color: string): Promise<string> {
 
                 context.putImageData(pixels, 0, 0);
                 const tinted = canvas.toDataURL('image/png');
+                if (tintedIconCache.size >= TINTED_ICON_CACHE_LIMIT) {
+                    const oldest = tintedIconCache.keys().next().value;
+                    if (oldest !== undefined) {
+                        tintedIconCache.delete(oldest);
+                    }
+                }
                 tintedIconCache.set(cacheKey, tinted);
                 resolve(tinted);
             } catch {
@@ -139,7 +163,7 @@ interface MarkerIconPreviewProps {
 function MarkerIconPreview({ icon, color, loadMarkerIcon, lazy = false }: MarkerIconPreviewProps): React.JSX.Element {
     const hostRef = useRef<HTMLSpanElement>(null);
     const [isVisible, setIsVisible] = useState(!lazy);
-    const [imageUrl, setImageUrl] = useState<string | null>(() => (icon ? markerIconCache.get(icon) ?? null : null));
+    const [imageUrl, setImageUrl] = useState<string | null>(null);
     const [tintedUrl, setTintedUrl] = useState<string | null>(null);
 
     useEffect(() => {
@@ -180,17 +204,12 @@ function MarkerIconPreview({ icon, color, loadMarkerIcon, lazy = false }: Marker
             return;
         }
 
-        const cached = markerIconCache.get(icon);
-        if (cached) {
-            setImageUrl(cached);
-            return;
-        }
-
         let cancelled = false;
         setImageUrl(null);
 
+        // The base texture is cached page-wide by the marker layer manager;
+        // this only awaits that shared entry, never re-requests the game.
         loadMarkerIcon(icon).then((url) => {
-            markerIconCache.set(icon, url);
             if (!cancelled) {
                 setImageUrl(url);
             }
@@ -288,10 +307,17 @@ export function MarkerCreateDialog({
     }, []);
 
     useEffect(() => {
+        // Edit mode keeps the marker's own type: swapping it to the first list
+        // entry (e.g. when the list arrives late) would change the marker's
+        // type on submit without user input.
+        if (mode !== 'create') {
+            return;
+        }
+
         if (markerTypes.length > 0 && !markerTypes.some((type) => type.className === selectedType)) {
             setSelectedType(markerTypes[0].className);
         }
-    }, [markerTypes, selectedType]);
+    }, [markerTypes, mode, selectedType]);
 
     useEffect(() => {
         if (markerColors.length === 0) {
@@ -325,10 +351,17 @@ export function MarkerCreateDialog({
     useEffect(() => {
         const handleKeyDown = (event: KeyboardEvent): void => {
             if (event.key === 'Escape') {
-                // An open SelectMenu owns Escape: it must close the menu without
-                // also closing the dialog that contains the trigger.
-                if (document.querySelector('[data-dropdown-menu]'))
-                    return;
+                // A SelectMenu opened by this dialog owns Escape: it must close
+                // the menu without also closing the dialog. Menus portal to
+                // document.body, so match each open menu to its trigger and
+                // only suppress when the trigger is in this dialog; menus from
+                // other panels stay out of scope.
+                for (const menu of document.querySelectorAll('[data-dropdown-menu]')) {
+                    const trigger = document.querySelector(`[aria-controls="${menu.id}"]`);
+                    if (trigger && dialogRef.current?.contains(trigger)) {
+                        return;
+                    }
+                }
 
                 onCancel();
             }
@@ -401,13 +434,16 @@ export function MarkerCreateDialog({
         typeDefaultColor,
     );
 
-    const canSubmit = selectedType !== '';
+    // A loaded type list that does not contain the selected type cannot be
+    // validated (reachable in edit mode, where the marker's own type is kept
+    // even when the list omits it): hold submit until it does.
+    const typeInList = markerTypes.length === 0 || selectedTypeInfo !== null;
+    const canSubmit = selectedType !== '' && typeInList;
     const channelOptions: MarkerChannel[] = channels.slice();
     if (!channelOptions.some((channel) => channel.id === selectedChannel)) {
         channelOptions.unshift({
             id: selectedChannel,
             label: t('STR_ACE_Tacphone_Map_Channel_Number', selectedChannel),
-            custom: true,
             mapMarkersEnabled: true,
         });
     }
@@ -562,9 +598,6 @@ export function MarkerCreateDialog({
                         ariaLabel={t('STR_ACE_Tacphone_Map_MarkerDialog_TypeAria')}
                         emptyMessage={t('STR_ACE_Tacphone_Map_MarkerDialog_NoTypesMatch')}
                         className={DialogStyle.select_control}
-                        buttonClassName={DialogStyle.select_trigger}
-                        menuClassName={DialogStyle.select_menu}
-                        optionClassName={DialogStyle.select_option}
                         renderOption={renderTypeOption}
                         renderValue={renderTypeValue}
                     />
@@ -580,7 +613,6 @@ export function MarkerCreateDialog({
                         leadingDefault={{ color: typeDefaultColor, label: t('STR_ACE_Tacphone_Map_MarkerDialog_DefaultColor') }}
                         excludeClassName="Default"
                         onCustomColorChange={selectColor}
-                        customColor={parseMarkerColor(selectedColor) ? selectedColor : undefined}
                         testId="marker-color-picker"
                         swatchTestId="marker-color-swatch"
                         customTestId="marker-color-custom"
@@ -604,9 +636,6 @@ export function MarkerCreateDialog({
                             testId="marker-channel-select"
                             ariaLabel={t('str_a3_cfgvehicles_modulechat_f_arguments_channel_0')}
                             className={DialogStyle.select_control}
-                            buttonClassName={DialogStyle.select_trigger}
-                            menuClassName={DialogStyle.select_menu}
-                            optionClassName={DialogStyle.select_option}
                         />
                     </div>
                 )}
@@ -614,7 +643,7 @@ export function MarkerCreateDialog({
                 <label className={DialogStyle.field}>
                     <span className={DialogStyle.field_label}>
                         {t('str_a3_rscdisplayarcademodules_direction')}
-                        <span className={DialogStyle.field_value}>{dir}°</span>
+                        <span className={DialogStyle.field_value}>{dir}{'\u00b0'}</span>
                     </span>
                     <input
                         className={DialogStyle.slider}
@@ -630,7 +659,7 @@ export function MarkerCreateDialog({
                 <label className={DialogStyle.field}>
                     <span className={DialogStyle.field_label}>
                         {t('str_usract_buld_scale')}
-                        <span className={DialogStyle.field_value}>{scale.toFixed(2)}×</span>
+                        <span className={DialogStyle.field_value}>{scale.toFixed(2)}x</span>
                     </span>
                     <input
                         className={DialogStyle.slider}

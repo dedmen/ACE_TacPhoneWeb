@@ -9,14 +9,17 @@
  * ones through the module as well.
  */
 
+import type { ThemePalette } from '@ace-tacphone/api';
 import type MapBrowserEvent from 'ol/MapBrowserEvent';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
 import LineString from 'ol/geom/LineString';
 import { Circle as CircleStyle, Fill, Stroke, Style, Text } from 'ol/style';
 
+import type { GpsReplanReason } from '../api';
+import { withAlpha } from '../MapTheme';
 import { legSpeed } from '../routing/SpeedModel';
-import { getTerrainHeights } from '../MapMarkers/TerrainHeightApi';
+import { resolveTerrainHeights } from '../MapMarkers/TerrainHeightApi';
 import type {
     ActiveRoute,
     RouteLeg,
@@ -101,7 +104,7 @@ export class GpsRoutes {
         const token = ++this.m.measurementToken;
         this.m.measurementTimer = window.setTimeout(() => {
             this.m.measurementTimer = null;
-            void getTerrainHeights(this.m.waypoints)
+            void resolveTerrainHeights(this.m.waypoints)
                 .catch(() => null)
                 .then((heights) => {
                     if (this.m.destroyed || token !== this.m.measurementToken) {
@@ -112,26 +115,30 @@ export class GpsRoutes {
         }, 250);
     }
 
-    private drawMeasurements(heights: number[] | null): void {
+    private drawMeasurements(heights: Array<number | null> | null): void {
         this.m.measurementSource.clear();
+
+        const palette = window.TacPhone.theme.palette();
 
         for (let index = 0; index + 1 < this.m.waypoints.length; index += 1) {
             const a = this.m.waypoints[index];
             const b = this.m.waypoints[index + 1];
             const distance = distanceBetween(a[0], a[1], b[0], b[1]);
-            const heightA = heights?.[index];
-            const heightB = heights?.[index + 1];
+            // `null` means the height is unknown, not zero: a missing value
+            // must not become `0` in the Δh calculation.
+            const heightA = heights?.[index] ?? undefined;
+            const heightB = heights?.[index + 1] ?? undefined;
             const heightText = heightA !== undefined && heightB !== undefined
-                ? `  Δh ${heightB - heightA >= 0 ? '+' : ''}${Math.round(heightB - heightA)} m`
+                ? `  \u0394h ${heightB - heightA >= 0 ? '+' : ''}${Math.round(heightB - heightA)} m`
                 : '';
             const feature = new Feature(new Point([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]));
             feature.setStyle(new Style({
                 text: new Text({
                     text: `${Math.round(distance)} m${heightText}`,
-                    font: 'bold 11px sans-serif',
-                    fill: new Fill({ color: '#0f172a' }),
-                    stroke: new Stroke({ color: '#ffffff', width: 3 }),
-                    backgroundFill: new Fill({ color: 'rgba(255,255,255,0.82)' }),
+                    font: 'bold 11px monospace',
+                    fill: new Fill({ color: palette.text }),
+                    stroke: new Stroke({ color: palette.panel, width: 3 }),
+                    backgroundFill: new Fill({ color: withAlpha(palette.panel, 0.82) }),
                     padding: [2, 5, 2, 5],
                 }),
             }));
@@ -196,16 +203,17 @@ export class GpsRoutes {
             return cached;
         }
 
+        const palette = window.TacPhone.theme.palette();
         const style = new Style({
             image: new CircleStyle({
                 radius: 8,
-                fill: new Fill({ color: '#0ea5e9' }),
-                stroke: new Stroke({ color: '#ffffff', width: 2 }),
+                fill: new Fill({ color: palette.accent }),
+                stroke: new Stroke({ color: palette.inset, width: 2 }),
             }),
             text: new Text({
                 text: String(index + 1),
-                font: 'bold 11px sans-serif',
-                fill: new Fill({ color: '#ffffff' }),
+                font: 'bold 11px monospace',
+                fill: new Fill({ color: palette.onAccent }),
             }),
         });
         this.m.waypointStyles[index] = style;
@@ -216,6 +224,7 @@ export class GpsRoutes {
         start: [number, number],
         waypoints: Array<[number, number]>,
         validate = false,
+        replanReason: GpsReplanReason = 'manual',
     ): Promise<void> {
         if (this.m.previewTimer !== null) {
             window.clearTimeout(this.m.previewTimer);
@@ -258,15 +267,18 @@ export class GpsRoutes {
 
         if (result.ok && result.route) {
             this.m.status = null;
-            this.m.stale = false;
             this.m.arrived = false;
             this.m.deviation.reset();
             this.m.advisor.reset();
-            this.setActiveRoute(result.route);
+            this.setActiveRoute(result.route, replanReason);
         } else if (result.reason === 'cancelled') {
             return;
         } else {
-            this.m.status = { kind: result.reason === 'no-terrain' ? 'no-terrain' : 'no-path' };
+            // A planner exception is a real failure, not "no path exists".
+            const kind = result.reason === 'no-terrain' ? 'no-terrain'
+                : result.reason === 'error' ? 'route-failed'
+                : 'no-path';
+            this.m.status = { kind };
             this.setActiveRoute(null);
         }
 
@@ -275,57 +287,72 @@ export class GpsRoutes {
 
     async recalculateRemaining(
         start: [number, number],
-        reason: 'manual' | 'auto' = 'manual',
+        reason: GpsReplanReason = 'manual',
     ): Promise<void> {
         if (!this.m.activeRoute || this.m.calculating) {
             return;
         }
 
-        const generation = this.m.generation;
-
         if (this.m.activeRoute.source === 'shared' && this.m.routeGeometry) {
-            const projection = projectPointToPolyline(start[0], start[1], this.m.routeGeometry.points);
-            const segment = projection?.segment ?? 0;
-            const aheadIndex = Math.min(
-                flatPointCount(this.m.routeGeometry.points) - 1,
-                segment + 1,
-            );
-            const ahead = this.m.routeGeometry.points.slice(aheadIndex * 2, aheadIndex * 2 + 2);
-            const target: [number, number] = ahead.length >= 2
-                ? [ahead[0], ahead[1]]
-                : this.m.activeRoute.waypoints[this.m.activeRoute.waypoints.length - 1];
+            // Serialize shared connector repaths the same way `planRoute` does:
+            // bump the generation and hold `calculating` across the awaited
+            // connector plan, so two overlapping plans cannot both apply.
+            const generation = ++this.m.generation;
+            const isCancelled = (): boolean => this.m.destroyed || generation !== this.m.generation;
+            this.m.calculating = true;
+            this.m.emitState(true);
 
-            const connector = await this.planConnector(start, target);
-            if (this.m.destroyed || generation !== this.m.generation) {
-                // A manual Recalculate (or a newer auto repath) owns the route.
-                return;
-            }
-            if (!connector) {
-                this.m.status = { kind: 'route-failed' };
-                this.m.emitState(true);
-                return;
+            try {
+                const projection = projectPointToPolyline(start[0], start[1], this.m.routeGeometry.points);
+                const segment = projection?.segment ?? 0;
+                const aheadIndex = Math.min(
+                    flatPointCount(this.m.routeGeometry.points) - 1,
+                    segment + 1,
+                );
+                const ahead = this.m.routeGeometry.points.slice(aheadIndex * 2, aheadIndex * 2 + 2);
+                const target: [number, number] = ahead.length >= 2
+                    ? [ahead[0], ahead[1]]
+                    : this.m.activeRoute.waypoints[this.m.activeRoute.waypoints.length - 1];
+
+                const connector = await this.planConnector(start, target, isCancelled);
+                if (isCancelled()) {
+                    // A manual Recalculate (or a newer auto repath) owns the route.
+                    return;
+                }
+                if (!connector) {
+                    this.m.status = { kind: 'route-failed' };
+                    this.m.emitState(true);
+                    return;
+                }
+
+                const remaining = sliceLegsFrom(
+                    this.m.activeRoute.legs,
+                    this.m.routeGeometry,
+                    segment,
+                    target,
+                );
+                const legs = [...connector, ...remaining].filter((leg) => leg.points.length >= 4);
+                const distance = legs.reduce((total, leg) => total + leg.distance, 0);
+                const eta = legs.reduce((total, leg) => total + leg.eta, 0);
+
+                this.setActiveRoute({
+                    ...this.m.activeRoute,
+                    legs,
+                    distance,
+                    eta: Number.isFinite(eta) ? eta : null,
+                }, reason);
+                if (reason === 'offRoute') {
+                    this.m.repathCount += 1;
+                }
+            } finally {
+                // Only the plan that still owns the generation may release the
+                // flag; a newer plan (manual Recalculate, preview) may be
+                // running and keep it set.
+                if (generation === this.m.generation) {
+                    this.m.calculating = false;
+                }
             }
 
-            const remaining = sliceLegsFrom(
-                this.m.activeRoute.legs,
-                this.m.routeGeometry,
-                segment,
-                target,
-            );
-            const legs = [...connector, ...remaining].filter((leg) => leg.points.length >= 4);
-            const distance = legs.reduce((total, leg) => total + leg.distance, 0);
-            const eta = legs.reduce((total, leg) => total + leg.eta, 0);
-
-            this.setActiveRoute({
-                ...this.m.activeRoute,
-                legs,
-                distance,
-                eta: Number.isFinite(eta) ? eta : null,
-            });
-            this.m.stale = false;
-            if (reason === 'auto') {
-                this.m.repathCount += 1;
-            }
             this.m.emitState(true);
             return;
         }
@@ -344,11 +371,12 @@ export class GpsRoutes {
         }
 
         const before = this.m.activeRoute;
-        await this.planRoute(start, remaining, true);
+        await this.planRoute(start, remaining, true, reason);
 
-        // `planRoute` keeps the previous route on failure, so only a new route
+        // `planRoute` replaces the route on success, clears it on failure and
+        // leaves it untouched when the plan is cancelled, so only a new route
         // object counts as a replacement.
-        if (reason === 'auto' && this.m.activeRoute !== null && this.m.activeRoute !== before) {
+        if (reason === 'offRoute' && this.m.activeRoute !== null && this.m.activeRoute !== before) {
             this.m.repathCount += 1;
         }
     }
@@ -356,6 +384,7 @@ export class GpsRoutes {
     async planConnector(
         start: [number, number],
         target: [number, number],
+        cancelled: () => boolean = () => this.m.destroyed,
     ): Promise<RouteLeg[] | null> {
         if (distanceBetween(start[0], start[1], target[0], target[1]) < 5) {
             return [];
@@ -380,8 +409,14 @@ export class GpsRoutes {
             mode: this.m.mode,
             waterCapable: this.m.effectiveWaterCapable(),
             performance: this.m.effectivePerformance(),
-            cancelled: () => this.m.destroyed,
+            cancelled,
         });
+
+        // A newer plan superseded us while the connector was in flight; drop
+        // the result rather than build a route that will be discarded.
+        if (cancelled()) {
+            return null;
+        }
 
         if (!result.ok || !result.route) {
             return null;
@@ -390,9 +425,13 @@ export class GpsRoutes {
         return result.route.legs.map((leg) => ({ ...leg, source: 'connector' as const }));
     }
 
-    setActiveRoute(route: ActiveRoute | null): void {
+    setActiveRoute(route: ActiveRoute | null, replanReason?: GpsReplanReason): void {
+        const previous = this.m.activeRoute;
+        const previousRevision = this.m.routeRevision;
+
         this.m.navigation.cancelArrivalClear();
         this.m.activeRoute = route;
+        this.m.routeRevision += 1;
         this.m.routeGeometry = route ? buildRouteGeometry(route.legs) : null;
         this.m.waypointAlong = route && this.m.routeGeometry
             ? route.waypoints.map((waypoint) =>
@@ -402,22 +441,41 @@ export class GpsRoutes {
         this.m.arrived = false;
         this.m.deviation.reset();
         this.m.deviation.resetProgress();
+        this.m.junctionTracker.reset();
         this.m.arrivalSoundPlayed = false;
         this.m.lastRouteDrawAlong = -1;
         this.m.routeHover = null;
         this.m.spokenGuidance.clear();
         this.m.advisorFlow.clearAdvisorPrompt();
+
+        // Only a real replacement is a replan; the first plan of an empty GPS
+        // is not.
+        if (previous && route && replanReason) {
+            this.m.emitRouteEvent({
+                kind: 'routeReplanned',
+                revision: this.m.routeRevision,
+                at: Date.now(),
+                reason: replanReason,
+                previousRevision,
+                previous: { distance: previous.distance, eta: previous.eta },
+                distance: route.distance,
+                eta: route.eta,
+            });
+        }
+
         this.drawRoute();
         this.m.emitState(true);
     }
 
     clearRoute(): void {
         this.m.generation += 1;
+        this.m.routeRevision += 1;
         this.m.activeRoute = null;
         this.m.routeGeometry = null;
         this.m.waypointAlong = [];
         this.m.routeHover = null;
         this.m.spokenGuidance.clear();
+        this.m.junctionTracker.reset();
         this.m.routeSource.clear();
         this.m.routeBehindSource.clear();
         this.m.advisorSource.clear();
@@ -428,7 +486,6 @@ export class GpsRoutes {
         this.m.arrivalSoundPlayed = false;
         this.m.lastRouteDrawAlong = -1;
         this.m.offRoute = false;
-        this.m.stale = false;
         this.m.calculating = false;
         this.m.status = null;
         this.m.advisorFlow.clearAdvisorPrompt();
@@ -494,13 +551,14 @@ export class GpsRoutes {
     drawSharedPreview(data: SharedRouteData): void {
         this.m.sharedSource.clear();
 
+        const palette = window.TacPhone.theme.palette();
         const legs = sharedRouteLegs(data);
         for (const leg of legs) {
             if (leg.points.length < 4) {
                 continue;
             }
             const feature = new Feature(new LineString(flattenToCoordinates(leg.points)));
-            feature.setStyle(this.sharedStyle(leg.kind));
+            feature.setStyle(this.sharedStyle(leg.kind, palette));
             this.m.sharedSource.addFeature(feature);
         }
 
@@ -519,18 +577,19 @@ export class GpsRoutes {
             return cached;
         }
 
+        const palette = window.TacPhone.theme.palette();
         const colors: Record<RouteLegKind, string> = {
-            road: '#22c55e',
-            offroad: '#f59e0b',
-            walk: '#38bdf8',
-            water: '#3b82f6',
-            air: '#a78bfa',
+            road: palette.ok,
+            offroad: palette.warn,
+            walk: palette.text,
+            water: palette.accent,
+            air: palette.textMuted,
         };
         const dashed = !passable || kind === 'walk' || kind === 'air';
 
         const style = new Style({
             stroke: new Stroke({
-                color: passable ? colors[kind] : '#ef4444',
+                color: passable ? colors[kind] : palette.danger,
                 width: passable ? (mode === 'air' ? 2 : 4) : 5,
                 lineDash: dashed ? [8, 6] : undefined,
             }),
@@ -540,10 +599,10 @@ export class GpsRoutes {
         return style;
     }
 
-    private sharedStyle(kind: RouteLegKind): Style {
+    private sharedStyle(kind: RouteLegKind, palette: ThemePalette): Style {
         return new Style({
             stroke: new Stroke({
-                color: kind === 'walk' ? 'rgba(56, 189, 248, 0.9)' : 'rgba(34, 211, 238, 0.9)',
+                color: withAlpha(kind === 'walk' ? palette.text : palette.accent, 0.9),
                 width: 3,
                 lineDash: [6, 6],
             }),

@@ -1,40 +1,43 @@
 .menu {
   position: absolute;
   z-index: 2000;
-  min-width: 176px;
-  padding: 6px;
+  min-width: 184px;
+  padding: var(--tp-space-3);
   box-sizing: border-box;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
-  font-family: sans-serif;
-  animation: menu_pop_in 0.12s ease-out;
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  box-shadow: var(--tp-shadow-float);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  animation: menu_pop_in var(--tp-duration) var(--tp-ease);
 }
 
 .heading {
-  padding: 4px 8px 6px;
-  margin-bottom: 4px;
-  border-bottom: 1px solid #e2e8f0;
-  font-size: 12px;
-  font-weight: 600;
-  color: #64748b;
+  padding: var(--tp-space-2) var(--tp-space-4) var(--tp-space-3);
+  margin-bottom: var(--tp-space-2);
+  border-bottom: 1px solid var(--tp-line);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
   user-select: none;
 }
 
 .item {
   width: 100%;
-  min-height: 44px;
+  min-height: var(--tp-touch);
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  padding: 8px 10px;
+  padding: var(--tp-space-4) var(--tp-space-4);
   border: none;
-  border-radius: 6px;
+  border-radius: var(--tp-radius-sm);
   background: transparent;
-  color: #334155;
-  font-family: inherit;
-  font-size: 14px;
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size);
   font-weight: 600;
   text-align: left;
   cursor: pointer;
@@ -42,20 +45,20 @@
 }
 
 .item:hover {
-  background: #f1f5f9;
+  background: var(--tp-raised);
 }
 
 .item:focus-visible {
-  outline: 2px solid #3b82f6;
+  outline: 2px solid var(--tp-focus);
   outline-offset: -2px;
 }
 
 .item_danger {
-  color: #b91c1c;
+  color: var(--tp-danger-text);
 }
 
 .item_danger:hover {
-  background: #fee2e2;
+  background: var(--tp-danger-soft);
 }
 
 @keyframes menu_pop_in {

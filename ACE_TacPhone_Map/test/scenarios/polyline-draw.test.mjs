@@ -60,10 +60,10 @@ function parsePolyline(value) {
 }
 
 function assertPolylineCoordinates(marker, minimumPoints, label) {
-    const coordinates = parsePolyline(marker[11]);
+    const coordinates = parsePolyline(marker[10]);
     assert(
         coordinates.length >= minimumPoints * 2,
-        `${label}: expected at least ${minimumPoints} polyline points, got ${coordinates.length / 2} (${marker[11]})`,
+        `${label}: expected at least ${minimumPoints} polyline points, got ${coordinates.length / 2} (${marker[10]})`,
     );
     assert(coordinates.length % 2 === 0, `${label}: the polyline has an odd number of coordinates`);
     assert(
@@ -176,7 +176,7 @@ export async function run({ pageUrl, options, log }) {
         created.push(clickPolyline[0]);
         assertPolylineCoordinates(clickPolyline, 2, 'mouse click polyline');
         equal(clickPolyline[6], 'POLYLINE', 'The created marker is not a POLYLINE');
-        equal(clickPolyline[10], (await getMapState(page)).activeChannel, 'The polyline used the wrong channel');
+        equal(clickPolyline[9], (await getMapState(page)).activeChannel, 'The polyline used the wrong channel');
         equal(clickPolyline[2], color, 'The polyline did not use the selected color');
         equal(
             clickPolyline[5],
@@ -211,7 +211,7 @@ export async function run({ pageUrl, options, log }) {
         created.push(tapPolyline[0]);
         assertPolylineCoordinates(tapPolyline, 2, 'touch polyline');
         equal(tapPolyline[2], color, 'The touch polyline did not use the selected color');
-        equal(tapPolyline[10], (await getMapState(page)).activeChannel, 'The touch polyline used the wrong channel');
+        equal(tapPolyline[9], (await getMapState(page)).activeChannel, 'The touch polyline used the wrong channel');
         await waitForMarkerInLayer(page, tapPolyline[0]);
         log?.('Touch tap polyline created');
 

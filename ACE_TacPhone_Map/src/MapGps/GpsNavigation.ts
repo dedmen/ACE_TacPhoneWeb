@@ -9,7 +9,8 @@
  */
 
 import type { RouteLeg } from './GpsTypes';
-import { computeRouteMetrics } from '../routing/RouteMetrics';
+import type { GpsManeuverKind, GpsNextManeuver } from '../api';
+import { computeRouteMetrics, remainingEta, type RouteMetrics } from '../routing/RouteMetrics';
 import {
     nextManeuver,
     nextSurfaceTransition,
@@ -17,9 +18,11 @@ import {
     pointAtDistance,
     spokenDistance,
     guidanceCue,
+    legIndexAtDistance,
     GUIDANCE_FAR_CUE_M,
     type Maneuver,
 } from '../routing/TurnInstructions';
+import { JUNCTION_TRACK_M, nextRoadJunction } from '../routing/JunctionTracker';
 import { ADVISOR_MIN_SPEED } from './GpsAdvisor';
 import type { GpsModule } from './GpsModule';
 
@@ -57,11 +60,16 @@ export class GpsNavigation {
         this.m.turn = roadTurn ? maneuver.turn : null;
         this.m.turnDistance = roadTurn ? maneuver.distance : null;
 
+        this.trackJunction(metrics);
+
         if (this.m.navigating) {
             this.speakGuidance(metrics, currentLeg, transition);
         }
 
-        if (Math.abs(metrics.along - this.m.lastRouteDrawAlong) > 5) {
+        // The redraw slices and re-styles every leg, so it is O(route): only
+        // run it when the player has moved far enough for the change to be
+        // visible (at 20 m/s a 5 m threshold rebuilt the route 4-5 times/s).
+        if (Math.abs(metrics.along - this.m.lastRouteDrawAlong) > 20) {
             this.m.routes.drawRoute();
         }
 
@@ -78,10 +86,11 @@ export class GpsNavigation {
 
         if (decision.reachedWaypoint) {
             window.TacPhone.audio.play('message');
+            this.emitWaypointReached(metrics);
         }
 
         if (decision.repath && this.m.position && !this.m.calculating) {
-            void this.m.routes.recalculateRemaining(this.m.position, 'auto');
+            void this.m.routes.recalculateRemaining(this.m.position, 'offRoute');
         }
 
         if (decision.arrived) {
@@ -98,6 +107,142 @@ export class GpsNavigation {
         } else if (this.m.advisor.prompt) {
             this.m.advisorFlow.clearAdvisorPrompt();
         }
+    }
+
+    /**
+     * Tracks real road junctions along the active route and publishes
+     * `junctionTaken` once per junction. The next maneuver in the event is
+     * measured from just past the junction, so it is never the junction that
+     * was just passed.
+     */
+    private trackJunction(metrics: RouteMetrics): void {
+        const geometry = this.m.routeGeometry;
+        if (!geometry || !this.m.navigating) {
+            return;
+        }
+
+        // Junctions only exist on a road leg; air, water and grid offroad
+        // routes never publish a junction event.
+        const currentLeg = this.m.activeRoute?.legs[metrics.legIndex];
+        if (!isRoadLeg(currentLeg)) {
+            return;
+        }
+
+        const next = nextRoadJunction(
+            geometry,
+            metrics.along,
+            (point) => this.m.planner.roadJunction(point, 20),
+            JUNCTION_TRACK_M,
+        );
+        const taken = this.m.junctionTracker.update(metrics.along, next);
+        if (!taken) {
+            return;
+        }
+
+        this.m.emitRouteEvent({
+            kind: 'junctionTaken',
+            revision: this.m.routeRevision,
+            at: Date.now(),
+            junction: taken.position,
+            legIndex: taken.legIndex,
+            turn: taken.turn,
+            next: this.nextGuidanceAhead(
+                Math.max(metrics.along, taken.along + 1),
+                metrics.along,
+            ),
+        });
+    }
+
+    /** Nearest junction or surface transition ahead, plus its distance/ETA. */
+    private nextGuidanceAhead(afterAlong: number, currentAlong: number): GpsNextManeuver | null {
+        const route = this.m.activeRoute;
+        const geometry = this.m.routeGeometry;
+        if (!route || !geometry) {
+            return null;
+        }
+
+        const candidates: Array<{
+            kind: GpsManeuverKind;
+            along: number;
+            position?: [number, number];
+        }> = [];
+
+        const junction = nextRoadJunction(
+            geometry,
+            afterAlong,
+            (point) => this.m.planner.roadJunction(point, 20),
+            JUNCTION_TRACK_M,
+        );
+        if (junction) {
+            candidates.push({
+                kind: junction.turn,
+                along: junction.along,
+                position: junction.position,
+            });
+        }
+
+        const transition = nextSurfaceTransition(
+            route.legs,
+            geometry,
+            afterAlong,
+            legIndexAtDistance(geometry, afterAlong),
+            JUNCTION_TRACK_M,
+        );
+        if (transition) {
+            const point = pointAtDistance(geometry.points, transition.boundaryAlong);
+            candidates.push({
+                kind: transition.enteringRoad ? 'enter-road' : 'leave-road',
+                along: transition.boundaryAlong,
+                ...(point ? { position: point } : {}),
+            });
+        }
+
+        candidates.sort((left, right) => left.along - right.along);
+        const nearest = candidates[0];
+        if (nearest) {
+            const distance = Math.max(0, nearest.along - currentAlong);
+            const next: GpsNextManeuver = {
+                kind: nearest.kind,
+                distance,
+                eta: remainingEta(route.eta, route.distance, distance),
+            };
+            if (nearest.position) {
+                next.position = nearest.position;
+            }
+            return next;
+        }
+
+        const remaining = Math.max(0, geometry.total - currentAlong);
+        if (remaining <= 10) {
+            return null;
+        }
+
+        return {
+            kind: 'straight',
+            distance: remaining,
+            eta: remainingEta(route.eta, route.distance, remaining),
+        };
+    }
+
+    /** Publishes the `waypointReached` routing event. */
+    private emitWaypointReached(metrics: RouteMetrics): void {
+        const route = this.m.activeRoute;
+        if (!route) {
+            return;
+        }
+
+        const reached = this.m.deviation.reachedCount;
+        this.m.emitRouteEvent({
+            kind: 'waypointReached',
+            revision: this.m.routeRevision,
+            at: Date.now(),
+            waypointIndex: Math.max(0, reached - 1),
+            remainingWaypoints: Math.max(0, route.waypoints.length - reached),
+            distance: route.distance,
+            eta: route.eta,
+            remainingDistance: metrics.remaining,
+            remainingEta: remainingEta(route.eta, route.distance, metrics.remaining),
+        });
     }
 
     /**
@@ -138,14 +283,27 @@ export class GpsNavigation {
      *
      * Each junction and each surface transition is announced once, when it
      * first comes within 500 m; the spoken distance is the real distance, not
-     * a fixed bucket. Off-road turns are deliberately silent. English text is
-     * a test implementation and is not a stringtable key.
+     * a fixed bucket. Off-road turns are deliberately silent.
+     *
+     * The `gpsSpeech` option gates every utterance (junction and transition
+     * cues alike): while it is off this returns before the cooldown check, so
+     * no cue is spoken and the cue bookkeeping (`spokenGuidance`,
+     * `lastSpeechAt`) stays untouched. The visual turn indicator, metrics and
+     * route guidance are unaffected.
+     *
+     * The cues ship as hardcoded English for now and are intentionally not
+     * stringtable keys; adding localization and tuned thresholds is tracked
+     * in TODO.md.
      */
     private speakGuidance(
         metrics: { along: number },
         currentLeg: RouteLeg | undefined,
         transition: ReturnType<typeof nextSurfaceTransition>,
     ): void {
+        if (!this.m.settings.speech) {
+            return;
+        }
+
         const audio = window.TacPhone.audio;
         if (typeof audio?.speak !== 'function') {
             return;
@@ -232,6 +390,17 @@ export class GpsNavigation {
         if (!this.m.arrivalSoundPlayed) {
             this.m.arrivalSoundPlayed = true;
             window.TacPhone.audio.play('success');
+        }
+
+        const route = this.m.activeRoute;
+        if (route) {
+            this.m.emitRouteEvent({
+                kind: 'routeCompleted',
+                revision: this.m.routeRevision,
+                at: Date.now(),
+                distance: route.distance,
+                eta: route.eta,
+            });
         }
 
         // Keep the Arrived badge visible, then drop the finished route and

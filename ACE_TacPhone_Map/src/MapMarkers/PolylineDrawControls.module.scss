@@ -7,133 +7,151 @@
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  font-family: sans-serif;
+  font-family: var(--tp-font-ui);
 }
 
-/* Floating action button, same visual language as the layer switcher. */
+/* Floating field button, same visual language as the layer switcher. */
 .polyline_toggle_btn {
   width: 40px;
   height: 40px;
-  border-radius: 50%;
-  background: #ffffff;
-  border: 1px solid #ccc;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
+  padding: 0;
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line);
+  color: var(--tp-text);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 18px;
-  padding: 0;
-  transition: background-color 0.2s, transform 0.1s;
+  transition: background-color var(--tp-duration) var(--tp-ease),
+    border-color var(--tp-duration) var(--tp-ease);
 }
 
 .polyline_toggle_btn:hover {
-  background-color: #f4f4f4;
+  background: var(--tp-raised);
+}
+
+.polyline_toggle_btn:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
 }
 
 .polyline_toggle_btn.active {
-  background-color: #e0e0e0;
-  transform: scale(0.95);
+  background: var(--tp-accent-soft);
+  border-color: var(--tp-line-strong);
+  color: var(--tp-accent);
 }
 
 /* Persistent drawing panel; never auto-closes. */
 .polyline_panel {
-  margin-top: 8px;
+  margin-top: var(--tp-space-4);
   width: 236px;
   box-sizing: border-box;
-  padding: 8px;
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  padding: var(--tp-space-4);
+  background: var(--tp-panel);
+  border: 1px solid var(--tp-line);
+  border-radius: var(--tp-radius-md);
+  box-shadow: var(--tp-shadow-float);
   text-align: left;
-  font-size: 12px;
-  color: #334155;
+  font-size: var(--tp-font-size);
+  color: var(--tp-text);
 }
 
 .panel_header {
-  margin: 0 0 6px 0;
-  padding-bottom: 4px;
-  font-size: 13px;
+  margin: 0 0 var(--tp-space-3);
+  padding-bottom: var(--tp-space-2);
+  font-size: var(--tp-font-size-label);
   font-weight: 700;
-  color: #333333;
-  border-bottom: 1px solid #e2e8f0;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
+  border-bottom: 1px solid var(--tp-line);
 }
 
 .mode_row {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin: 0 0 6px;
-  color: #475569;
-  font-size: 11px;
+  gap: var(--tp-space-3);
+  min-height: 32px;
+  margin: 0 0 var(--tp-space-2);
+  color: var(--tp-text);
+  font-size: var(--tp-font-size-sm);
   cursor: pointer;
   user-select: none;
 }
 
 .mode_row input[type='checkbox'] {
+  width: 14px;
+  height: 14px;
   margin: 0;
-  accent-color: #2563eb;
+  accent-color: var(--tp-accent);
   cursor: pointer;
 }
 
 .swatch_grid {
-  margin-bottom: 6px;
+  margin-bottom: var(--tp-space-3);
   /* Wide enough to show the full CfgMarkerColors grid without scrolling. */
   overflow: visible;
   padding-right: 0;
 }
 
 .panel_muted {
-  margin: 4px 0;
-  font-size: 11px;
-  color: #64748b;
+  margin: var(--tp-space-1) 0;
+  font-size: var(--tp-font-size-sm);
+  color: var(--tp-text-muted);
 }
 
 .panel_actions {
   display: flex;
   justify-content: flex-end;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--tp-space-3);
+  margin-top: var(--tp-space-4);
 }
 
 .action_button {
-  padding: 5px 9px;
-  border: 1px solid #cbd5e1;
-  border-radius: 5px;
-  background: #ffffff;
-  color: #334155;
-  font-family: inherit;
-  font-size: 11px;
+  min-height: 30px;
+  padding: var(--tp-space-2) var(--tp-space-4);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-surface);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-sm);
   font-weight: 600;
+  letter-spacing: 0.04em;
   cursor: pointer;
 }
 
 .action_button:hover:not(:disabled) {
-  background: #f8fafc;
+  background: var(--tp-raised);
+}
+
+.action_button:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
 }
 
 .action_button:disabled {
-  background: #f1f5f9;
-  color: #94a3b8;
-  border-color: #e2e8f0;
+  background: var(--tp-inset);
+  color: var(--tp-text-faint);
+  border-color: var(--tp-line);
   cursor: not-allowed;
 }
 
 .action_button_primary {
-  border-color: #2563eb;
-  background: #2563eb;
-  color: #ffffff;
+  border-color: var(--tp-accent);
+  background: var(--tp-accent);
+  color: var(--tp-on-accent);
 }
 
 .action_button_primary:hover:not(:disabled) {
-  border-color: #1d4ed8;
-  background: #1d4ed8;
+  border-color: var(--tp-accent-strong);
+  background: var(--tp-accent-strong);
 }
 
 .action_button_primary:disabled {
-  border-color: #93c5fd;
-  background: #93c5fd;
-  color: #ffffff;
+  border-color: var(--tp-line);
+  background: var(--tp-inset);
+  color: var(--tp-text-faint);
   cursor: not-allowed;
 }

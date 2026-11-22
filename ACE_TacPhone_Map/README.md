@@ -44,6 +44,27 @@ gestures pan and zoom only.
   second time.
 - **Share**: for icon markers, the context menu can share the marker to Messenger
   when Messenger is installed.
+- **Import / Export**: the "…" button in the bottom-right corner opens the
+  marker tools menu. **New marker** starts the create dialog at the current
+  view center; **Import / Export** opens the TacControl dialog. Export
+  serializes every marker to TacControl's exact file format and offers it as
+  a **Show JSON** box (copy it, or download as `tacphone-markers.json` where
+  the browser supports it); import accepts the same format pasted into a text
+  box (or from a `.json`/`.txt` file where the browser supports it), lists
+  the markers for selection (names that already exist are locked out) and
+  creates the chosen ones through the normal marker-creation path.
+
+### Shape markers
+
+Shape markers (`RECTANGLE` / `ELLIPSE`, e.g. from a TacControl import) render
+as filled areas instead of icons: the size is the area's half-extents in
+metres around the marker, and the marker direction turns the area. The fill
+starts as the marker color and swaps to the game's brush texture pattern once
+the texture loads — if the brush is unknown or its texture cannot be loaded,
+the solid color stays, and a brush flagged for a border gets a thin outline
+in the marker color. Shape markers are display-only: the map ignores them for
+hover, drag, edit and delete, so they can be moved or removed only from the
+mission.
 
 ### Marker channels (multiplayer)
 
@@ -66,12 +87,17 @@ while drawing. The panel shows the line color, point count, `Undo`, `Cancel` and
 Click-per-point lines show measurement labels: per-segment distance, total
 distance, compass bearing, interior angles and terrain-height labels with height
 differences. The measurements are preview data and stay out of the marker text
-except for an internal tag used to rebuild them on other clients.
+except for an internal tag used to rebuild them on other clients. When several
+measured lines are visible at once, the persisted labels are decluttered in
+screen space: a label that would overlap an already placed one is nudged a few
+pixels, and only dropped if it does not fit at all.
 
-Right-click a player-created polyline and choose **Edit polyline** to drag its
-existing vertices. **Save** sends the new geometry to the game; **Cancel** or
-Escape restores the original line. The context menu also keeps **Share to
-Messenger**.
+Right-click a player-created polyline and choose **Edit polyline** (or
+double-click the line with a mouse) to drag its existing vertices. **Save**
+sends the new geometry to the game; **Cancel** or Escape restores the
+original line. The context menu also offers **Share to Messenger** and
+**Delete**; hovering a line with the mouse and pressing `Delete` deletes it,
+and on touch/pen holding the line opens the same menu.
 
 ### GPS
 
@@ -95,6 +121,11 @@ navigation mode:
 - **Share route** sends the route through Messenger. Receiving a shared route
   opens a preview; **Start route** joins the nearest point and follows it, and
   the card asks before replacing a route that is already running;
+- a position message sent from the Messenger composer renders as a
+  `map.position` card (rounded coordinates). While a GPS panel is mounted its
+  "Show me how to get there" action plans and starts a route to the position
+  (the panel's default Replace/Start behaviour); without a GPS panel the card
+  is a plain position display;
 - if a shared leg expects a different transport mode, the advisor can offer a
   faster current-mode route after a short delay;
 - the map follows the player only while moving. Pan/zoom or `flyTo` suspends
@@ -124,6 +155,7 @@ Open the host **Options** panel (app chooser → Options → Map). Presets are
 | Smooth scaling | on | Canvas smoothing and tile interpolation |
 | GPS: rotate map with view direction | on | Rotate the map instead of the player arrow |
 | GPS: automatically recalculate route | off | Recalculate after deviating |
+| GPS: voice guidance | on | Speak turn and road-transition cues while navigating; off silences the speech, the visual guidance is unchanged |
 | GPS: position update rate | 10 Hz | How often the game pushes the position to the GPS panel (10 or 30 Hz); applies live |
 
 Changing the tile size or another tiling option rebuilds the tile layers from
@@ -146,6 +178,16 @@ priority order, so terrain is the first row.
 The tile cache is expressed in 128 px tiles; because the tile size is 256 px,
 the cache is scaled by `(128 / 256)²` so the memory footprint stays roughly what
 it was when tiles were smaller.
+
+## Styling
+
+The Map uses the shared field-terminal language: `--tp-*` tokens for chrome and
+`window.TacPhone.theme.palette()` for OpenLayers/canvas/SVG colours (see
+[`MapTheme.ts`](src/MapTheme.ts)). Marker colours, user swatches and terrain art
+are game data and stay app-authored; GPS route legs and the shared preview use
+the palette. See
+[`../AGENTS/style.md`](../AGENTS/style.md) and
+[`../AGENTS/map.md`](../AGENTS/map.md) ("Styling").
 
 ## Development
 
@@ -184,9 +226,10 @@ Each mounted Map panel provides the `map` service (version `1`):
 | `isReady()` | True when the map and terrain view exist. |
 | `hasMarker(name)` | True while a marker with that internal name is loaded. |
 | `focusMarker(name, options?)` | Flies to a marker and fits a box (default 800 m); `highlight` shows the glow. A missing marker opens `options.fallbackPosition` when provided. Resolves `false` when neither exists. |
+| `pickPosition(options?)` | Enters pick mode and resolves the tapped `[x, y]` world position, or the clicked marker when `options.allowMarkers` is set, or `null` on Esc, the banner cancel button, the 120 s safety timeout or panel unmount. `options.initial` centers the view first. One pick per panel; concurrent callers share the pending promise. |
 
 A GPS panel also registers the `gps` service (version `1`). It inherits the
-`map` methods and adds:
+`map` methods (including `pickPosition`) and adds:
 
 | Method | Meaning |
 | --- | --- |
@@ -223,8 +266,8 @@ scenarios.
 
 ## Limitations
 
-- Polyline markers are display-only for editing in the web UI; they can be
-  created, measured and shared, but not edited or deleted from the phone. The
+- Polyline editing from the web UI moves existing vertices only; vertices
+  cannot be added or removed, and a line has no label/type/color dialog. The
   mission can still edit or delete them.
 - Markers created by the mission or other apps are read-only; only player-created
   `_USER_DEFINED` markers can be moved or deleted.
@@ -233,6 +276,11 @@ scenarios.
 - Object and contour-line detail is intentionally not drawn at very coarse zoom
   levels (level-of-detail). Toggling such a layer on while zoomed out shows
   nothing until you zoom in.
+- In the in-game browser the phone has no file system, so the file picker and
+  the download button are hidden. Marker import/export works there through a
+  copy/paste text box (paste the JSON to import, copy the **Show JSON** box to
+  export); the file controls only appear where the browser can read and write
+  files.
 
 ## Related documentation
 

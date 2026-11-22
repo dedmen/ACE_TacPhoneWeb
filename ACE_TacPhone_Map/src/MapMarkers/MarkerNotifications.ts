@@ -94,6 +94,17 @@ function markerLabel(type: unknown, text: unknown, shape: unknown): string {
 }
 
 /**
+ * Forgets a deleted marker name, so a marker recreated under the same name
+ * raises its notification again. Without this the set would grow unbounded
+ * over long sessions with marker churn.
+ */
+export function forgetMarkerName(name: string): void {
+    if (typeof name === 'string' && name !== '') {
+        knownMarkerNames.delete(name);
+    }
+}
+
+/**
  * Shows a notification for a newly created marker. Repeated upserts of a marker
  * that is already known (position updates) are ignored.
  */
@@ -102,7 +113,7 @@ export function notifyMarkerUpsert(marker: MarkerUpdate, localPlayerId?: string)
         return;
     }
 
-    // [name, type, color, dir, pos, text, shape, alpha, brush, size, channel, polyline]
+    // [name, type, color, dir, pos, text, shape, alpha, size, channel, polyline, brush]
     const [name, type, , , position, text, shape] = marker;
 
     if (typeof name !== 'string' || name === '') {
@@ -173,4 +184,10 @@ mapCommandRegistry.register("Marker.Upsert", payload => {
     if (hasActiveMarkerLayer()) return;
 
     notifyMarkerUpsert((payload as { marker: MarkerUpdate }).marker);
+});
+
+// Runs with or without a mounted marker layer: the known-name set is shared,
+// so a deleted name is pruned either way.
+mapCommandRegistry.register("Marker.Delete", payload => {
+    forgetMarkerName((payload as { marker: string }).marker);
 });

@@ -14,7 +14,8 @@ import DragPan from 'ol/interaction/DragPan';
 import { followResolution } from '../routing/FollowZoom';
 import { findLegIndexForSegment } from '../routing/RouteMetrics';
 import { describeRouteLegHover, type RouteLegHoverInfo } from '../routing/RouteLegInfo';
-import { distanceBetween, normalizeDegrees, projectPointToPolyline } from './SharedRoute';
+import { normalizeSigned } from '../routing/TurnInstructions';
+import { distanceBetween, projectPointToPolyline } from './SharedRoute';
 import type { GpsModule } from './GpsModule';
 
 function isFiniteNumber(value: unknown): value is number {
@@ -52,7 +53,7 @@ export class GpsCamera {
             || distanceBetween(this.m.position[0], this.m.position[1], this.m.lastCenter[0], this.m.lastCenter[1]) > 1;
         const headingChanged = this.m.lastCenterHeading !== null
             && this.m.heading !== null
-            && Math.abs(normalizeDegrees(this.m.heading - this.m.lastCenterHeading)) > 5;
+            && Math.abs(normalizeSigned(this.m.heading - this.m.lastCenterHeading)) > 5;
 
         if (
             !this.m.everCentered
@@ -85,7 +86,10 @@ export class GpsCamera {
             ? -(this.m.heading * Math.PI) / 180
             : 0;
 
-        if (Math.abs(view.getRotation() - target) > 0.001) {
+        const current = view.getRotation();
+        // With rotation off the target is exactly north: correct any
+        // sub-threshold residual too, or the view never settles to 0.
+        if (Math.abs(current - target) > 0.001 || (!rotating && current !== 0)) {
             view.setRotation(target);
         }
 
@@ -93,7 +97,7 @@ export class GpsCamera {
     }
 
     /**
-     * Keeps about one minute of travel visible ahead of the player, with a
+     * Keeps about 20 s of travel visible ahead of the player, with a
      * 200 m local radius while standing still. The target is eased so a speed
      * change zooms smoothly instead of jumping.
      */

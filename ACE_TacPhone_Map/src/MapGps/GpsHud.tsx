@@ -19,7 +19,7 @@ export interface GpsHudProps {
 
 function padHeading(value: number): string {
     const wrapped = ((Math.round(value) % 360) + 360) % 360;
-    return `${String(wrapped).padStart(3, '0')}°`;
+    return `${String(wrapped).padStart(3, '0')}\u00b0`;
 }
 
 function normalize(value: number): number {
@@ -36,6 +36,8 @@ function formatHeading(state: GpsViewState): string {
 }
 
 export function GpsHud({ state }: GpsHudProps): React.JSX.Element {
+    // Frozen per variant: reading it on every 10 Hz render does not allocate.
+    const palette = window.TacPhone.theme.palette();
     const heading = state.heading ?? 0;
     const routeArrowAngle = state.routeBearing === null
         ? 0
@@ -56,8 +58,8 @@ export function GpsHud({ state }: GpsHudProps): React.JSX.Element {
                         <svg viewBox="0 0 24 24" width="26" height="26" focusable="false">
                             <path
                                 d="M12 2 L20 22 L12 17 L4 22 Z"
-                                fill="#22d3ee"
-                                stroke="#0f172a"
+                                fill={palette.accent}
+                                stroke={palette.inset}
                                 strokeWidth="1.5"
                                 strokeLinejoin="round"
                             />
@@ -75,7 +77,7 @@ export function GpsHud({ state }: GpsHudProps): React.JSX.Element {
                                         ? 'M6 20 V10 A8 8 0 0 1 18 4 M18 4 L18 10 M18 4 L12 8'
                                         : 'M12 20 V4 M12 4 L6 10 M12 4 L18 10'}
                                 fill="none"
-                                stroke="#fbbf24"
+                                stroke={palette.accentStrong}
                                 strokeWidth="2.4"
                                 strokeLinecap="round"
                                 strokeLinejoin="round"
@@ -91,11 +93,11 @@ export function GpsHud({ state }: GpsHudProps): React.JSX.Element {
                     <div className={styles.compassInline} aria-hidden="true" data-testid="gps-compass">
                         <svg viewBox="0 0 64 64" width="46" height="46" focusable="false">
                             <g transform={`rotate(${state.mapRotation} 32 32)`}>
-                                <circle cx="32" cy="32" r="30" fill="rgba(15,23,42,0.66)" stroke="rgba(148,163,184,0.55)" strokeWidth="1" />
-                                <text x="32" y="13" textAnchor="middle" fill="#f87171" fontSize="11" fontWeight="800">N</text>
-                                <text x="54" y="36" textAnchor="middle" fill="#cbd5e1" fontSize="9" fontWeight="800">E</text>
-                                <text x="32" y="58" textAnchor="middle" fill="#cbd5e1" fontSize="9" fontWeight="800">S</text>
-                                <text x="10" y="36" textAnchor="middle" fill="#cbd5e1" fontSize="9" fontWeight="800">W</text>
+                                <circle cx="32" cy="32" r="30" fill={palette.panel} stroke={palette.lineStrong} strokeWidth="1" />
+                                <text x="32" y="13" textAnchor="middle" fill={palette.accent} fontSize="11" fontWeight="700">N</text>
+                                <text x="54" y="36" textAnchor="middle" fill={palette.textMuted} fontSize="9" fontWeight="700">E</text>
+                                <text x="32" y="58" textAnchor="middle" fill={palette.textMuted} fontSize="9" fontWeight="700">S</text>
+                                <text x="10" y="36" textAnchor="middle" fill={palette.textMuted} fontSize="9" fontWeight="700">W</text>
                             </g>
                         </svg>
                     </div>
@@ -106,7 +108,6 @@ export function GpsHud({ state }: GpsHudProps): React.JSX.Element {
                         <span>{t('STR_ACE_Tacphone_Map_Gps_Route_Remaining', formatDistance(state.route.remaining))}</span>
                         <span>{t('STR_ACE_Tacphone_Map_Gps_Route_Eta', formatDuration(state.route.remainingEta))}</span>
                         {state.offRoute && <span className={styles.routeWarning}>{t('STR_ACE_Tacphone_Map_Gps_Route_OffRoute')}</span>}
-                        {state.stale && <span className={styles.routeWarning}>{t('STR_ACE_Tacphone_Map_Gps_Route_Stale')}</span>}
                     </div>
                 )}
             </div>

@@ -1,14 +1,14 @@
 /* Shared color swatch grid, used by the polyline controls and the marker
-   create dialog. Light styling: both hosts are white panels. */
+   editor. The swatch fills are game/user colours; only the frames are themed. */
 
 .grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--tp-space-3);
 }
 
 .compact {
-  gap: 4px;
+  gap: var(--tp-space-2);
 }
 
 .swatch {
@@ -16,31 +16,36 @@
   height: 22px;
   padding: 0;
   box-sizing: border-box;
-  border: 1px solid #94a3b8;
-  border-radius: 4px;
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
   cursor: pointer;
-  transition: box-shadow 0.15s;
+  transition: box-shadow var(--tp-duration) var(--tp-ease);
 }
 
 .compact .swatch {
   width: 18px;
   height: 18px;
-  border-radius: 3px;
+  border-radius: var(--tp-radius-sm);
 }
 
 .swatch:hover {
-  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.25);
+  box-shadow: 0 0 0 2px var(--tp-accent-soft);
+}
+
+.swatch:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
 }
 
 .selected {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--tp-focus);
   outline-offset: 1px;
 }
 
 /* The virtual "type default" swatch needs a visible marker: a type color can
    be identical to a real CfgMarkerColors entry. */
 .swatch[data-color-default='true'] {
-  border-color: #2563eb;
+  border-color: var(--tp-accent);
   border-style: dashed;
 }
 
@@ -54,22 +59,22 @@
   z-index: 4000;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tp-space-3);
   box-sizing: border-box;
-  padding: 7px 8px;
-  background: rgba(255, 255, 255, 0.98);
-  border: 1px solid #cbd5e1;
-  border-radius: 6px;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
+  padding: var(--tp-space-3) var(--tp-space-4);
+  background: var(--tp-panel);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-md);
+  box-shadow: var(--tp-shadow-float);
 
-  font-size: 10px;
-  color: #475569;
+  font-size: var(--tp-font-size-label);
+  color: var(--tp-text-muted);
 }
 
 .custom_color_row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--tp-space-3);
 }
 
 .custom_color_input {
@@ -77,9 +82,9 @@
   min-width: 60px;
   height: 24px;
   padding: 0;
-  border: 1px solid #94a3b8;
-  border-radius: 4px;
-  background: #ffffff;
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-inset);
   cursor: pointer;
 }
 
@@ -89,24 +94,25 @@
 
 .custom_color_input::-webkit-color-swatch {
   border: none;
-  border-radius: 2px;
+  border-radius: var(--tp-radius-sm);
 }
 
 .alpha {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--tp-space-3);
 }
 
 .alpha input {
   flex: 1 1 auto;
   min-width: 60px;
-  accent-color: #2563eb;
+  accent-color: var(--tp-accent);
 }
 
 .alpha_value {
   min-width: 28px;
   text-align: right;
+  font-family: var(--tp-font-data);
   font-variant-numeric: tabular-nums;
-  color: #1d4ed8;
+  color: var(--tp-accent);
 }

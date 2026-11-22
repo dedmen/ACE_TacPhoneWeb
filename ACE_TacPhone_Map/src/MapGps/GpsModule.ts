@@ -37,8 +37,14 @@ import ImageStatic from 'ol/source/ImageStatic';
 import VectorSource from 'ol/source/Vector';
 import { Icon, Stroke, Style } from 'ol/style';
 
-import type { GpsStartRouteOptions, MapFlyToOptions } from '../api';
+import type {
+    GpsReplanReason,
+    GpsRoutingEvent,
+    GpsStartRouteOptions,
+    MapFlyToOptions,
+} from '../api';
 import { mapCommandRegistry } from '../CommandRegistry';
+import { withAlpha } from '../MapTheme';
 import { t } from '../i18n';
 import {
     registerGpsTestProbe,
@@ -63,6 +69,7 @@ import { RoutePlanner } from './RoutePlanner';
 import { remainingEta } from '../routing/RouteMetrics';
 import type { RouteLegHoverInfo } from '../routing/RouteLegInfo';
 import { DeviationTracker } from '../routing/DeviationTracker';
+import { JunctionTracker } from '../routing/JunctionTracker';
 import { parseVehicleChange, VehicleChangeDebouncer } from '../routing/VehicleChange';
 import {
     buildRouteGeometry,
@@ -96,19 +103,26 @@ const MAP_APP = 'ACE_TacPhone_Map';
 
 const FOLLOW_SUSPEND_MS = 5000;
 
-const PLAYER_ICON_SVG = [
-    '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">',
-    '<circle cx="24" cy="24" r="17" fill="#0284c7" stroke="#ffffff" stroke-width="3"/>',
-    '<path d="M24 9 L33 32 L24 26 L15 32 Z" fill="#ffffff"/>',
-    '</svg>',
-].join('');
-const PLAYER_ICON_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(PLAYER_ICON_SVG)}`;
+/** Player marker SVG, built from the active palette at module construction. */
+function playerIconUrl(): string {
+    const palette = window.TacPhone.theme.palette();
+    const svg = [
+        '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">',
+        `<circle cx="24" cy="24" r="17" fill="${palette.accent}" stroke="${palette.inset}" stroke-width="3"/>`,
+        `<path d="M24 9 L33 32 L24 26 L15 32 Z" fill="${palette.onAccent}"/>`,
+        '</svg>',
+    ].join('');
+
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
 
 /** Callbacks the React overlay provides. */
 export interface GpsModuleCallbacks {
     onStateChange(state: GpsViewState): void;
     /** Used to fit the previewed shared route without touching follow state. */
     flyTo(options: MapFlyToOptions): void;
+    /** Delivers routing events to the inter-app subscribers of the GPS panel. */
+    onRouteEvent?(event: GpsRoutingEvent): void;
 }
 
 function isFiniteNumber(value: unknown): value is number {
@@ -169,7 +183,7 @@ export class GpsModule implements MapGpsTestProbe {
     private readonly measurementLayer: VectorLayer<VectorSource>;
 
     public readonly playerIcon = new Icon({
-        src: PLAYER_ICON_URL,
+        src: playerIconUrl(),
         anchor: [0.5, 0.5],
         rotation: 0,
     });
@@ -183,7 +197,7 @@ export class GpsModule implements MapGpsTestProbe {
 
     // updateRate only affects the game-side sync (GpsUpdateRateSync); 10 is the
     // schema default until readSettings() picks up the stored value.
-    public settings: GpsSettings = { rotateWithPlayer: true, autoRepath: false, updateRate: 10 };
+    public settings: GpsSettings = { rotateWithPlayer: true, autoRepath: false, speech: true, updateRate: 10 };
     public readonly planner = new RoutePlanner(null);
 
     // Sibling sections; constructed in the constructor before the test probe
@@ -197,6 +211,8 @@ export class GpsModule implements MapGpsTestProbe {
     private state: GpsViewState = createInitialGpsViewState();
     public mode: TravelMode = 'foot';
     public detectedMode: TravelMode = 'foot';
+    /** Vehicle config class name reported by the game; empty on foot. */
+    public vehicleClass = '';
     public waterCapable = false;
     /** Ground routing preference controlled from the route panel. */
     public groundFastest = false;
@@ -220,12 +236,14 @@ export class GpsModule implements MapGpsTestProbe {
     public activeRoute: ActiveRoute | null = null;
     public routeGeometry: RouteGeometry | null = null;
     public waypointAlong: number[] = [];
+    /** Increments whenever the active route is installed, replaced or cleared. */
+    public routeRevision = 0;
+    public readonly junctionTracker = new JunctionTracker();
 
     public navigating = false;
     public arrived = false;
     /** Pending auto-clear of the route after the Arrived badge. */
     public arrivalTimer: number | null = null;
-    public stale = false;
     public turn: 'left' | 'right' | 'straight' | null = null;
     public turnDistance: number | null = null;
     /** Speech cues already delivered for the active route. */
@@ -311,7 +329,12 @@ export class GpsModule implements MapGpsTestProbe {
         this.routeBehindLayer = new VectorLayer<VectorSource>({
             source: this.routeBehindSource,
             zIndex: 29,
-            style: new Style({ stroke: new Stroke({ color: 'rgba(100, 116, 139, 0.22)', width: 3 }) }),
+            style: new Style({
+                stroke: new Stroke({
+                    color: withAlpha(window.TacPhone.theme.palette().text, 0.22),
+                    width: 3,
+                }),
+            }),
         });
         this.routeLayer = new VectorLayer<VectorSource>({ source: this.routeSource, zIndex: 30 });
         this.sharedLayer = new VectorLayer<VectorSource>({ source: this.sharedSource, zIndex: 28 });
@@ -360,7 +383,9 @@ export class GpsModule implements MapGpsTestProbe {
         this.map.getViewport().addEventListener('pointercancel', this.camera.handleWaypointPointerUp, true);
 
         // Unconditional, like MarkerModule: the registry is only reachable
-        // through the dev-only `window.__TACPHONE_MAP_TEST__` hook.
+        // through the `window.__TACPHONE_MAP_TEST__` hook, which
+        // `installMapTestHooks` installs in dev builds and in release builds
+        // when the game reports debug.
         registerGpsTestProbe(this);
 
         void this.requestTravelMode();
@@ -377,6 +402,27 @@ export class GpsModule implements MapGpsTestProbe {
 
     public getActiveRoute(): ActiveRoute | null {
         return this.activeRoute;
+    }
+
+    /** Revision of the active route, or 0 while no route is active. */
+    public getRouteRevision(): number {
+        return this.activeRoute ? this.routeRevision : 0;
+    }
+
+    /**
+     * Publishes one routing event to the inter-app subscribers. Called by the
+     * navigation and route plumbing; listener failures never break the GPS.
+     */
+    public emitRouteEvent(event: GpsRoutingEvent): void {
+        if (this.destroyed) {
+            return;
+        }
+
+        try {
+            this.callbacks.onRouteEvent?.(event);
+        } catch (error) {
+            console.warn('GPS: routing event delivery failed', error);
+        }
     }
 
     public getTerrainBounds(): { width: number; height: number } | null {
@@ -408,7 +454,7 @@ export class GpsModule implements MapGpsTestProbe {
         this.groundFastest = enabled;
         this.emitState(true);
         if (this.mode === 'ground' && this.waypoints.length > 0) {
-            void this.recalculate();
+            void this.recalculate('manual');
         }
     }
 
@@ -479,7 +525,11 @@ export class GpsModule implements MapGpsTestProbe {
             }, 1200);
         }
         this.generation += 1;
+        // New terrain invalidates any in-flight plan: release both planning
+        // UI flags, or a plan started before the terrain arrives stays
+        // "Analyzing…" forever.
         this.calculating = false;
+        this.status = null;
         this.emitState(true);
 
         if (!hadRoads && hasRoads
@@ -488,7 +538,7 @@ export class GpsModule implements MapGpsTestProbe {
             && this.waypoints.length > 0) {
             // The first plan ran before the roads layer arrived and became an
             // off-road grid route. Replan once the road graph is available.
-            void this.recalculate();
+            void this.recalculate('manual');
         }
     }
 
@@ -501,8 +551,10 @@ export class GpsModule implements MapGpsTestProbe {
         this.mode = mode;
         this.manualMode = true;
 
-        if (this.activeRoute && this.navigating) {
-            void this.recalculate();
+        // A planned route (navigating or not) must reflect the new mode, the
+        // same way a vehicle change does in `applyTravelMode`.
+        if (this.activeRoute) {
+            void this.recalculate('manual');
         }
 
         this.emitState(true);
@@ -523,6 +575,9 @@ export class GpsModule implements MapGpsTestProbe {
             return;
         }
 
+        // A new waypoint after arrival starts a new plan: the post-arrival
+        // auto clear must not wipe it.
+        this.navigation.cancelArrivalClear();
         this.waypoints.push(point);
         this.planning = true;
         this.routes.rebuildWaypointLayer();
@@ -611,7 +666,7 @@ export class GpsModule implements MapGpsTestProbe {
         this.routes.rebuildWaypointLayer();
         this.routes.scheduleMeasurements();
 
-        await this.routes.planRoute(this.position ?? this.waypoints[0], this.waypoints, true);
+        await this.routes.planRoute(this.position ?? this.waypoints[0], this.waypoints, true, 'manual');
         if (this.destroyed || !this.activeRoute) {
             return false;
         }
@@ -625,7 +680,7 @@ export class GpsModule implements MapGpsTestProbe {
     }
 
     /** Recalculates from the current player position. */
-    public async recalculate(): Promise<void> {
+    public async recalculate(reason: GpsReplanReason = 'manual'): Promise<void> {
         if (this.waypoints.length === 0) {
             return;
         }
@@ -634,18 +689,18 @@ export class GpsModule implements MapGpsTestProbe {
         // waypoint list. For a shared route those waypoints were adopted at
         // Start, so this replaces the shared geometry with the current cost
         // model instead of merely splicing the old shared legs.
-        await this.routes.planRoute(this.position ?? this.waypoints[0], this.waypoints, true);
+        await this.routes.planRoute(this.position ?? this.waypoints[0], this.waypoints, true, reason);
     }
 
     public startNavigation(): void {
         if (this.activeRoute) {
             this.navigation.cancelArrivalClear();
+            this.junctionTracker.reset();
             this.navigating = true;
             this.arrived = false;
             this.planning = false;
             this.followEnabled = true;
             this.followSuspendedUntil = 0;
-            this.stale = false;
             this.deviation.resetProgress();
             this.arrivalSoundPlayed = false;
             this.lastRouteDrawAlong = -1;
@@ -662,6 +717,7 @@ export class GpsModule implements MapGpsTestProbe {
 
     public stopNavigation(): void {
         this.navigation.cancelArrivalClear();
+        this.junctionTracker.reset();
         this.navigating = false;
         this.arrived = false;
         this.offRoute = false;
@@ -713,6 +769,12 @@ export class GpsModule implements MapGpsTestProbe {
         const token = ++this.generation;
         const isCancelled = (): boolean => this.destroyed || token !== this.generation;
 
+        // Starting a shared route supersedes any in-flight plan without
+        // re-setting its UI flags: release them, or the Calculate button
+        // stays locked for a plan that will never finish.
+        this.calculating = false;
+        this.status = null;
+
         const sharedLegs = sharedRouteLegs(data);
         if (sharedLegs.length === 0) {
             return false;
@@ -736,7 +798,7 @@ export class GpsModule implements MapGpsTestProbe {
             : [geometry.points[0], geometry.points[1]];
         const segment = projection?.segment ?? 0;
 
-        const connector = await this.routes.planConnector(player, joinPoint);
+        const connector = await this.routes.planConnector(player, joinPoint, isCancelled);
         if (isCancelled()) {
             return false;
         }
@@ -777,7 +839,7 @@ export class GpsModule implements MapGpsTestProbe {
             label: data.label,
             author: data.author,
             shared: data,
-        });
+        }, 'manual');
 
         // Starting a shared route takes over the local waypoint list, so the
         // route panel lists the shared targets instead of stale local ones.
@@ -789,7 +851,6 @@ export class GpsModule implements MapGpsTestProbe {
         this.navigating = true;
         this.arrived = false;
         this.planning = false;
-        this.stale = false;
         this.status = null;
         this.followEnabled = true;
         this.followSuspendedUntil = 0;
@@ -834,7 +895,7 @@ export class GpsModule implements MapGpsTestProbe {
             legs,
             distance,
             eta: Number.isFinite(eta) ? eta : null,
-        });
+        }, 'manual');
         this.emitState(true);
     }
 
@@ -879,6 +940,10 @@ export class GpsModule implements MapGpsTestProbe {
         if (this.previewTimer !== null) {
             window.clearTimeout(this.previewTimer);
             this.previewTimer = null;
+        }
+        if (this.measurementTimer !== null) {
+            window.clearTimeout(this.measurementTimer);
+            this.measurementTimer = null;
         }
         if (this.terrainRecenterTimer !== null) {
             window.clearTimeout(this.terrainRecenterTimer);
@@ -1026,6 +1091,7 @@ export class GpsModule implements MapGpsTestProbe {
         const performance = parsed.performance;
 
         this.detectedMode = detected;
+        this.vehicleClass = parsed.vehicleClass;
         this.waterCapable = parsed.waterCapable;
         this.performance = performance;
 
@@ -1054,7 +1120,7 @@ export class GpsModule implements MapGpsTestProbe {
         if (this.activeRoute && (fromEvent || detected !== previousDetected)) {
             // The vehicle changed the available performance; a planned or
             // active route must be recalculated for the new travel mode.
-            void this.recalculate();
+            void this.recalculate('vehicleChange');
         }
 
         this.emitState(true);
@@ -1170,6 +1236,7 @@ export class GpsModule implements MapGpsTestProbe {
             speed: this.speed,
             mode: this.mode,
             detectedMode: this.detectedMode,
+            vehicleClass: this.vehicleClass,
             waterCapable: this.waterCapable,
             groundFastest: this.groundFastest,
             planning: this.planning,
@@ -1178,7 +1245,6 @@ export class GpsModule implements MapGpsTestProbe {
             rotating: this.settings.rotateWithPlayer,
             mapRotation: normalizeDegrees((rotation * 180) / Math.PI),
             offRoute: this.offRoute,
-            stale: this.stale,
             arrived: this.arrived,
             waypointCount: this.waypoints.length,
             waypoints: this.waypoints.map((point) => [point[0], point[1]] as [number, number]),
@@ -1223,7 +1289,7 @@ export function travelModeLabel(mode: TravelMode): string {
         case 'ground':
             return t('STR_ACE_Tacphone_Map_Gps_Mode_Ground');
         case 'boat':
-            return t('STR_ACE_Tacphone_Map_Gps_Mode_Boat');
+            return t('str_a3_cfgvehicles_abandonedboats_base_f0');
         case 'air':
             return t('str_dn_aircraft');
     }

@@ -15,13 +15,15 @@ import type { MarkerPreviewDraft } from './MarkerLayer';
 import type { MapFlyToOptions, MapFocusMarkerOptions } from '../api';
 import { MarkerCreateDialog } from './MarkerCreateDialog';
 import { MarkerContextMenu } from './MarkerContextMenu';
+import { MarkerImportExportDialog } from './MarkerImportExportDialog';
+import { MarkerToolsButton } from './MarkerToolsButton';
 import { PolylineDrawControls } from './PolylineDrawControls';
 import type { MarkerCreationData } from './MarkerApi';
 import {
     normalizeDirectionForDialog,
     type MarkerChannel,
 } from './Channels';
-import type { MarkerColor, MarkerType } from './MarkerLayer';
+import type { MarkerColor, MarkerProperties, MarkerType } from './MarkerLayer';
 import { MarkerChannelStore } from './MarkerChannelStore';
 import { MarkerLayerSwitcherSection } from './MarkerLayerSwitcherSection';
 import type { LayerSwitcherRegistry } from './LayerSwitcherRegistry';
@@ -69,6 +71,16 @@ export interface MarkerOverlayHandle {
     hasMarker(name: string): boolean;
     focusMarker(name: string, options?: MapFocusMarkerOptions): Promise<boolean>;
     stopPolyline(): void;
+    /** True while the marker create/edit dialog is open. */
+    isDialogOpen(): boolean;
+    /** The stored properties of a marker, or null when it does not exist. */
+    getMarkerData(name: string): MarkerProperties | null;
+    /**
+     * Opens the marker import/export dialog (TacControl file format). Also
+     * reachable from the bottom-right "…" tools button; the handle keeps the
+     * dialog openable from future triggers (e.g. an inter-app request).
+     */
+    openMarkerImportExport(): void;
 }
 
 interface MarkerOverlayProps {
@@ -87,6 +99,14 @@ interface MarkerOverlayProps {
      * @default true
      */
     interactive?: boolean;
+    /**
+     * True while a pickPosition() pick is active: marker interactions are
+     * suspended and a single tap is reported through onPickTap.
+     * @default false
+     */
+    pickActive?: boolean;
+    /** Single tap/click during a pick: tapped coordinate plus marker name (null on empty map). */
+    onPickTap?: (coordinate: [number, number], markerName: string | null) => void;
 }
 
 const EMPTY_DIALOG: MarkerDialogState = {
@@ -117,12 +137,17 @@ const EMPTY_POLYLINE: PolylineUiState = {
 };
 
 export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>(function MarkerOverlay(
-    { map, mapContainer, layerSwitcher, flyTo, onRequestCloseLayers, interactive = true },
+    { map, mapContainer, layerSwitcher, flyTo, onRequestCloseLayers, interactive = true, pickActive = false, onPickTap },
     ref,
 ) {
     const [ready, setReady] = useState(false);
     const [dialog, setDialog] = useState<MarkerDialogState>(EMPTY_DIALOG);
     const [menu, setMenu] = useState<MarkerMenuState | null>(null);
+    const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+    const [importExport, setImportExport] = useState<{ isOpen: boolean; size: { width: number; height: number } }>({
+        isOpen: false,
+        size: { width: 0, height: 0 },
+    });
     const [polylineDraw, setPolylineDraw] = useState<PolylineUiState>(EMPTY_POLYLINE);
     const channels = useMemo(() => new MarkerChannelStore(), []);
 
@@ -133,10 +158,14 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
     const dialogRef = useRef(dialog);
     const flyToRef = useRef(flyTo);
     const interactiveRef = useRef(interactive);
+    const pickActiveRef = useRef(pickActive);
+    const onPickTapRef = useRef(onPickTap);
 
     dialogRef.current = dialog;
     flyToRef.current = flyTo;
     interactiveRef.current = interactive;
+    pickActiveRef.current = pickActive;
+    onPickTapRef.current = onPickTap;
 
     const loadMarkerIcon = useCallback((iconPath: string): Promise<string> => {
         const module = moduleRef.current;
@@ -312,6 +341,34 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
         setMenu(null);
     }, []);
 
+    const closeToolsMenu = useCallback((): void => {
+        setToolsMenuOpen(false);
+    }, []);
+
+    const openMarkerImportExport = useCallback((): void => {
+        setToolsMenuOpen(false);
+        const rect = mapContainer?.getBoundingClientRect();
+        setImportExport({
+            isOpen: true,
+            size: rect ? { width: rect.width, height: rect.height } : { width: 0, height: 0 },
+        });
+    }, [mapContainer]);
+
+    const closeImportExportDialog = useCallback((): void => {
+        setImportExport((previous) => ({ ...previous, isOpen: false }));
+    }, []);
+
+    /** "New marker" from the corner tools menu: the current view center. */
+    const openNewMarkerFromTools = useCallback((): void => {
+        const center = map?.getView().getCenter();
+        if (!center) {
+            return;
+        }
+
+        setToolsMenuOpen(false);
+        openMarkerDialog([center[0], center[1]]);
+    }, [map, openMarkerDialog]);
+
     const canShareMarker = useCallback((name: string): boolean => {
         return isMessengerInstalled() && moduleRef.current?.getMarkerChatData(name) != null;
     }, []);
@@ -378,6 +435,8 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
         const module = new MarkerModule(map, {
             isDialogOpen: () => dialogRef.current.isOpen,
             isInteractive: () => interactiveRef.current,
+            isPickActive: () => pickActiveRef.current,
+            onPickTap: (coordinate, markerName) => onPickTapRef.current?.(coordinate, markerName),
             onOpenCreateDialog: (coordinate) => callbacksRef.current.openCreate(coordinate),
             onOpenEditDialog: (name) => callbacksRef.current.openEdit(name),
             onOpenMarkerMenu: (name, clientX, clientY) => callbacksRef.current.openMenu(name, clientX, clientY),
@@ -411,6 +470,11 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
         };
     }, [map, channels]);
 
+    // The imperative handle is created once, so the open method goes through
+    // a ref to the current callback (mapContainer can arrive a render late).
+    const openMarkerImportExportRef = useRef(openMarkerImportExport);
+    openMarkerImportExportRef.current = openMarkerImportExport;
+
     useImperativeHandle(ref, () => ({
         hasMarker(name: string): boolean {
             return moduleRef.current?.hasMarker(name) ?? false;
@@ -420,6 +484,15 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
         },
         stopPolyline(): void {
             moduleRef.current?.stopPolyline();
+        },
+        isDialogOpen(): boolean {
+            return dialogRef.current.isOpen;
+        },
+        getMarkerData(name: string): MarkerProperties | null {
+            return moduleRef.current?.getMarkerData(name) ?? null;
+        },
+        openMarkerImportExport(): void {
+            openMarkerImportExportRef.current();
         },
     }), []);
 
@@ -456,6 +529,26 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
                     }}
                     onFinish={() => moduleRef.current?.finishPolyline()}
                     onSave={() => moduleRef.current?.savePolylineEdit()}
+                />
+            )}
+
+            {interactive && (
+                <MarkerToolsButton
+                    open={toolsMenuOpen}
+                    onToggle={() => setToolsMenuOpen((previous) => !previous)}
+                    onNewMarker={openNewMarkerFromTools}
+                    onImportExport={openMarkerImportExport}
+                    onClose={closeToolsMenu}
+                />
+            )}
+
+            {interactive && importExport.isOpen && (
+                <MarkerImportExportDialog
+                    containerSize={importExport.size}
+                    getExportMarkers={() => moduleRef.current?.getAllMarkers() ?? []}
+                    hasMarker={(name) => moduleRef.current?.hasMarker(name) ?? false}
+                    onCreateMarker={(marker) => moduleRef.current?.createMarker(marker)}
+                    onCancel={closeImportExportDialog}
                 />
             )}
 
@@ -512,7 +605,9 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
                         onShare={() => handleShareMarkerFromMenu(menu.name)}
                         canShare={canShareMarker(menu.name)}
                         canEdit={canEdit}
-                        canDelete={module?.getMarkerData(menu.name) != null}
+                        // The menu only opens for editable markers, so every
+                        // target (point or polyline) can be deleted.
+                        canDelete={canEdit}
                         onClose={closeMarkerMenu}
                     />
                 );

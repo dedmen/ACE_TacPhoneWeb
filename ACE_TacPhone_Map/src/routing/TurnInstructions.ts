@@ -6,9 +6,61 @@
  * available, so the HUD only says left/right/straight.
  */
 
-import { bearingBetween, distanceBetween, polylineLength } from '../MapGps/SharedRoute';
+import { bearingBetween, distanceBetween } from '../MapGps/SharedRoute';
 import type { RouteGeometry } from '../MapGps/RouteSplice';
 import type { RouteLeg } from './RouteTypes';
+
+/**
+ * Prefix-sum lengths for a flat polyline: `prefix[i]` is the distance from the
+ * first vertex to vertex `i`. The GPS loop queries points along the active
+ * route many times per fix, so the total is computed once per route geometry
+ * instead of per query. Keyed by the points array reference, which is stable
+ * for the lifetime of a route and garbage-collected with it.
+ */
+interface PolylineProfile {
+    total: number;
+    prefix: number[];
+}
+
+const polylineProfiles = new WeakMap<number[], PolylineProfile>();
+
+function polylineProfile(points: number[]): PolylineProfile {
+    const cached = polylineProfiles.get(points);
+    if (cached) {
+        return cached;
+    }
+
+    const count = Math.floor(points.length / 2);
+    const prefix = new Array<number>(count);
+    prefix[0] = 0;
+    for (let index = 1; index < count; index += 1) {
+        prefix[index] = prefix[index - 1] + distanceBetween(
+            points[(index - 1) * 2],
+            points[(index - 1) * 2 + 1],
+            points[index * 2],
+            points[index * 2 + 1],
+        );
+    }
+
+    const profile: PolylineProfile = { total: prefix[count - 1] ?? 0, prefix };
+    polylineProfiles.set(points, profile);
+    return profile;
+}
+
+/** Index of the segment whose start prefix is the largest one <= `target`. */
+function segmentIndexAt(prefix: number[], target: number): number {
+    let low = 0;
+    let high = prefix.length - 1;
+    while (low < high) {
+        const mid = (low + high + 1) >> 1;
+        if (prefix[mid] <= target) {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    return low;
+}
 
 export type TurnDirection = 'left' | 'right' | 'straight';
 
@@ -67,26 +119,22 @@ export function pointAtDistance(points: number[], distance: number): [number, nu
         return null;
     }
 
-    const total = polylineLength(points);
+    const { total, prefix } = polylineProfile(points);
     const target = Math.max(0, Math.min(total, distance));
-    let travelled = 0;
+    const start = segmentIndexAt(prefix, target);
+    const last = prefix.length - 1;
 
-    for (let index = 0; index + 3 < points.length; index += 2) {
-        const ax = points[index];
-        const ay = points[index + 1];
-        const bx = points[index + 2];
-        const by = points[index + 3];
-        const length = distanceBetween(ax, ay, bx, by);
-
-        if (travelled + length >= target && length > 0) {
-            const t = (target - travelled) / length;
-            return [ax + (bx - ax) * t, ay + (by - ay) * t];
-        }
-        travelled += length;
+    if (start >= last) {
+        return [points[last * 2], points[last * 2 + 1]];
     }
 
-    const last = points.length - 2;
-    return [points[last], points[last + 1]];
+    const travelled = prefix[start];
+    const length = prefix[start + 1] - travelled;
+    const t = length > 0 ? (target - travelled) / length : 0;
+    return [
+        points[start * 2] + (points[(start + 1) * 2] - points[start * 2]) * t,
+        points[start * 2 + 1] + (points[(start + 1) * 2 + 1] - points[start * 2 + 1]) * t,
+    ];
 }
 
 /** First turn in the next `maxDistance` metres, or null/straight when there is none. */
@@ -95,7 +143,7 @@ export function nextManeuver(points: number[], along: number, maxDistance = 250)
         return { turn: null, distance: null };
     }
 
-    const total = polylineLength(points);
+    const { total } = polylineProfile(points);
     if (along >= total - 10) {
         return { turn: null, distance: null };
     }
@@ -137,22 +185,25 @@ export function isRoadLeg(leg: RouteLeg | undefined): boolean {
 
 /** Distance along the route at the start of each leg, metres. */
 export function legStartDistances(geometry: RouteGeometry): number[] {
-    const count = Math.floor(geometry.points.length / 2);
-    const prefix = new Array<number>(count);
-    prefix[0] = 0;
-    for (let index = 1; index < count; index += 1) {
-        prefix[index] = prefix[index - 1] + distanceBetween(
-            geometry.points[(index - 1) * 2],
-            geometry.points[(index - 1) * 2 + 1],
-            geometry.points[index * 2],
-            geometry.points[index * 2 + 1],
-        );
-    }
+    const { prefix } = polylineProfile(geometry.points);
 
-    return geometry.legStarts.map((start, index) => {
-        const point = index === 0 ? 0 : Math.max(0, start - 1);
-        return prefix[Math.min(point, count - 1)] ?? 0;
-    });
+    return geometry.legStarts.map((start) => (
+        prefix[Math.min(start, prefix.length - 1)] ?? 0
+    ));
+}
+
+/** Index of the leg that owns the given along-route distance. */
+export function legIndexAtDistance(geometry: RouteGeometry, distance: number): number {
+    const starts = legStartDistances(geometry);
+    let result = 0;
+    for (let index = 0; index < starts.length; index += 1) {
+        if (starts[index] <= distance + 0.5) {
+            result = index;
+        } else {
+            break;
+        }
+    }
+    return result;
 }
 
 export interface SurfaceTransition {

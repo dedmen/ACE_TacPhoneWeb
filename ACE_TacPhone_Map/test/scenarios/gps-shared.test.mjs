@@ -45,11 +45,23 @@ const CONNECTOR_M = 80;
 const SHARED_M = 560;
 
 /**
- * The two stroke colors `sharedStyle()` uses: the plain shared cyan for every
- * non-walk leg and the walk variant. The payload below is a pure walk leg.
+ * The shared preview strokes come from the active theme palette: `accent` for
+ * every non-walk leg and `text` for walk legs, both at alpha 0.9. The payload
+ * below is a pure walk leg. Computed in-page so the check follows the variant.
  */
-const SHARED_CYAN = 'rgba(34, 211, 238, 0.9)';
-const SHARED_WALK_CYAN = 'rgba(56, 189, 248, 0.9)';
+async function expectedSharedColors(page) {
+    return page.evaluate(() => {
+        const palette = window.TacPhone.theme.palette();
+        const toRgba = (hex) => {
+            const value = String(hex).replace('#', '');
+            const red = parseInt(value.slice(0, 2), 16);
+            const green = parseInt(value.slice(2, 4), 16);
+            const blue = parseInt(value.slice(4, 6), 16);
+            return `rgba(${red},${green},${blue},0.9)`;
+        };
+        return { walk: toRgba(palette.text), other: toRgba(palette.accent) };
+    });
+}
 
 function near(actual, expected, tolerance, message) {
     assert(
@@ -220,14 +232,15 @@ export async function run({ pageUrl, options, log }) {
 
         assert(preview.layers.shared.features >= 1, 'The preview should draw at least one feature');
         assert(preview.layers.shared.lineDash.length > 0, 'The shared preview must be dashed');
+        const sharedColors = await expectedSharedColors(page);
         assert(
-            preview.layers.shared.colors.includes(SHARED_WALK_CYAN)
-                || preview.layers.shared.colors.includes(SHARED_CYAN),
-            `The preview should use a shared cyan stroke, got ${JSON.stringify(preview.layers.shared.colors)}`,
+            preview.layers.shared.colors.includes(sharedColors.walk)
+                || preview.layers.shared.colors.includes(sharedColors.other),
+            `The preview should use the theme accent/text stroke, got ${JSON.stringify(preview.layers.shared.colors)}`,
         );
         equal(preview.route, null, 'A preview must not replace the active route');
         equal(preview.navigating, false, 'A preview must not start navigation');
-        log?.('Preview state, card and dashed cyan layer are correct');
+        log?.('Preview state, card and dashed theme stroke are correct');
 
         // ---- 2. discard --------------------------------------------------
         await waitForMapViewStable(page, 'the preview fly-to to settle');
@@ -284,7 +297,6 @@ export async function run({ pageUrl, options, log }) {
                 'Every joined leg needs a finite distance and ETA',
             );
         }
-        equal(joined.stale, false, 'A freshly joined route must not be stale');
         equal(joined.advisor, null, 'Joining in the same mode must not raise the advisor');
 
         // The local waypoint list is replaced by the shared destinations that are

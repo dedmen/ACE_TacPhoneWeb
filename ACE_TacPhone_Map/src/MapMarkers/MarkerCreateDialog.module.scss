@@ -3,13 +3,13 @@
   inset: 0;
   z-index: 2000;
   background: transparent;
-  font-family: sans-serif;
+  font-family: var(--tp-font-ui);
   pointer-events: auto;
-  animation: overlay_fade_in 0.12s ease-out;
+  animation: overlay_fade_in var(--tp-duration) var(--tp-ease);
 }
 
-/* Compact, headerless, semi-transparent panel. It is placed bottom-right of
-   the marker; the title lives in `aria-label` only. */
+/* Compact, headerless editor. It is placed bottom-right of the marker; the
+   title lives in `aria-label` only. Opaque surface: no glass, no blur. */
 .dialog {
   position: absolute;
   width: 232px;
@@ -20,92 +20,80 @@
 
   display: flex;
   flex-direction: column;
-  padding: 4px 7px 6px;
+  padding: var(--tp-space-2) var(--tp-space-3) var(--tp-space-3);
 
-  background: rgba(255, 255, 255, 0.72);
-  backdrop-filter: blur(9px);
-  -webkit-backdrop-filter: blur(9px);
-  border: 1px solid rgba(203, 213, 225, 0.75);
-  border-radius: 7px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
-  animation: dialog_pop_in 0.15s ease-out;
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-md);
+  color: var(--tp-text);
+  animation: dialog_pop_in var(--tp-duration) var(--tp-ease);
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  margin-bottom: 3px;
+  gap: var(--tp-space-1);
+  margin-bottom: var(--tp-space-2);
 }
 
 .field_label {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  font-size: 10px;
-  line-height: 1.1;
+  font-size: var(--tp-font-size-label);
+  line-height: 1.2;
   font-weight: 600;
-  color: #475569;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
 }
 
 .field_value {
   margin-left: auto;
+  font-family: var(--tp-font-data);
+  font-size: var(--tp-font-size-sm);
   font-weight: 500;
-  color: #1d4ed8;
   font-variant-numeric: tabular-nums;
+  color: var(--tp-accent);
+  text-transform: none;
 }
 
 .text_input {
   width: 100%;
   box-sizing: border-box;
-  padding: 2px 5px;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.92);
-  color: #0f172a;
-  font-family: inherit;
-  font-size: 11px;
+  min-height: 26px;
+  padding: var(--tp-space-1) var(--tp-space-3);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-inset);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-sm);
   outline: none;
 }
 
+.text_input::placeholder {
+  color: var(--tp-text-faint);
+}
+
 .text_input:focus {
-  border-color: #3b82f6;
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.15);
+  border-color: var(--tp-focus);
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
 }
 
 .slider {
   width: 100%;
   margin: 0;
-  accent-color: #2563eb;
+  accent-color: var(--tp-accent);
 }
 
-/* --- SelectMenu theming (light, compact) --------------------------------- */
+/* --- Shared SelectMenu --------------------------------------------------- */
 
+/* The shared dark menu theme is the only theme; no local colour overrides. */
 .select_control {
   display: block;
   width: 100%;
-}
-
-.select_trigger {
-  --select-background: rgba(255, 255, 255, 0.92);
-  --select-border: #cbd5e1;
-  --select-text: #0f172a;
-  --select-muted: #94a3b8;
-
-  min-height: 27px;
-}
-
-.select_menu {
-  --select-menu-background: rgba(255, 255, 255, 0.98);
-  --select-menu-border: #cbd5e1;
-  --select-menu-text: #334155;
-
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
-}
-
-.select_option[aria-selected='true'] {
-  background-color: #dbeafe;
-  color: #1e40af;
 }
 
 /* --- Icons --------------------------------------------------------------- */
@@ -117,9 +105,10 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  background: #475569;
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.25);
+  border-radius: var(--tp-radius-sm);
+  /* Sand plate: keeps dark, light and coloured marker icons legible. */
+  background: var(--tp-icon-plate);
+  box-shadow: inset 0 0 0 1px var(--tp-line);
 }
 
 .icon_image {
@@ -133,7 +122,8 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: #c3ccd6;
+  background: var(--tp-icon-ink);
+  opacity: 0.4;
 }
 
 .option_label {
@@ -149,40 +139,48 @@
 .actions {
   display: flex;
   justify-content: flex-end;
-  gap: 5px;
-  margin-top: 0;
+  gap: var(--tp-space-3);
+  margin-top: var(--tp-space-2);
 }
 
 .button {
-  padding: 3px 8px;
-  border: 1px solid #cbd5e1;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.92);
-  color: #334155;
-  font-family: inherit;
-  font-size: 11px;
+  min-height: 28px;
+  padding: var(--tp-space-1) var(--tp-space-4);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-surface);
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size-sm);
   font-weight: 600;
+  letter-spacing: 0.04em;
   cursor: pointer;
 }
 
 .button:hover {
-  background: #f8fafc;
+  background: var(--tp-raised);
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
 }
 
 .button_primary {
-  border-color: #2563eb;
-  background: #2563eb;
-  color: #ffffff;
+  border-color: var(--tp-accent);
+  background: var(--tp-accent);
+  color: var(--tp-on-accent);
 }
 
 .button_primary:hover {
-  border-color: #1d4ed8;
-  background: #1d4ed8;
+  border-color: var(--tp-accent-strong);
+  background: var(--tp-accent-strong);
 }
 
 .button_primary:disabled {
-  border-color: #93c5fd;
-  background: #93c5fd;
+  border-color: var(--tp-line);
+  background: var(--tp-inset);
+  color: var(--tp-text-faint);
   cursor: not-allowed;
 }
 

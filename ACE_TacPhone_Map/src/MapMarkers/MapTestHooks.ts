@@ -38,6 +38,12 @@ export interface MapDebugMarker {
     /** Color as received from the game: a CfgMarkerColors class or `#(r,g,b,a)`. */
     color: string;
     shape: string;
+    /** Brush class name from the game (12th tuple element); empty when none. */
+    brush: string;
+    /** Stored size: icon scale for icons, half-extents in metres for shapes. */
+    size: [number, number];
+    /** Shape fill: 'pattern' once the brush texture is applied, 'solid' until then or on failure. */
+    fill: 'solid' | 'pattern';
     /** Marker alpha from the game. */
     alpha: number;
     /** Channel layer visibility from the layer switcher. */
@@ -54,7 +60,7 @@ export interface MapDebugMarker {
     labelColor: string;
     /** Polyline stroke color including alpha, or '' for points. */
     strokeColor: string;
-    geometry: 'Point' | 'LineString' | 'Other';
+    geometry: 'Point' | 'LineString' | 'Polygon' | 'Other';
     position: [number, number] | null;
 }
 
@@ -201,6 +207,7 @@ export interface MapGpsDebugState {
     speed: number;
     mode: TravelMode;
     detectedMode: TravelMode;
+    vehicleClass: string;
     waterCapable: boolean;
     planning: boolean;
     navigating: boolean;
@@ -210,7 +217,6 @@ export interface MapGpsDebugState {
     turn: 'left' | 'right' | 'straight' | null;
     turnDistance: number | null;
     offRoute: boolean;
-    stale: boolean;
     arrived: boolean;
     waypoints: Array<[number, number]>;
     route: null | {

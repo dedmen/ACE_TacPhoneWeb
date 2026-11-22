@@ -9,12 +9,12 @@
  * it never imports app or SQF source. Every marker it creates is deleted again.
  */
 
-import { assert, equal, includes, isString, isType } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { assert, deepEqual, equal, includes, isString, isType } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { skip } from '../../../ACE_TacPhone_Main/test/lib/skip.mjs';
 
 export const name = 'marker-protocol';
 export const kind = 'node';
-export const description = 'Marker types/channels, custom RGBA colors, 256-char text clamp';
+export const description = 'Marker types/channels, custom RGBA colors, 256-char text clamp, shape marker round trip';
 
 const MAP_APP = 'ACE_TacPhone_Map';
 const MAX_MARKER_TEXT_LENGTH = 256;
@@ -149,8 +149,8 @@ export async function run({ client, log }) {
             );
         }
         assert(
-            channels.every((channel) => Array.isArray(channel) && channel.length >= 4),
-            'Every channel entry must be [id, label, custom, mapMarkersEnabled]',
+            channels.every((channel) => Array.isArray(channel) && channel.length >= 3),
+            'Every channel entry must be [id, label, mapMarkersEnabled]',
         );
 
         // ---- custom RGBA colors (Arma 3 2.20+) -------------------------
@@ -222,10 +222,82 @@ export async function run({ client, log }) {
 
             const channelStored = findMarker(await getMarkers(client), channelReply.name);
             assert(channelStored, 'GetAllMarkers does not contain the channel marker');
-            equal(channelStored[10], 1, 'The marker was stored on the wrong chat channel');
+            equal(channelStored[9], 1, 'The marker was stored on the wrong chat channel');
         } else {
             console.log('  Skipping the marker channel round trip: the session is singleplayer');
         }
+
+        // ---- shape markers (display-only areas) ---------------------------
+        log?.('GetMarkerTypes reports the CfgMarkerBrushes table');
+        const gridBrush = Array.isArray(config.brushes)
+            ? config.brushes.find((row) => Array.isArray(row) && String(row[0]).toLowerCase() === 'grid')
+            : null;
+        if (!gridBrush) {
+            skip(
+                'GetMarkerTypes does not report a CfgMarkerBrushes "Grid" class; ' +
+                    'rebuild the PBO to pick up the marker brush support.',
+            );
+        }
+        isString(gridBrush[2], 'The brush row must carry a texture path');
+        assert(typeof gridBrush[3] === 'number', 'The brush row must carry a drawBorder flag');
+        log?.(`brush row ${JSON.stringify(gridBrush)}`);
+
+        log?.('CreateMarker with RECTANGLE and ELLIPSE shapes');
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        const rectReply = await client.request('CreateMarker', {
+            marker: {
+                shape: 'RECTANGLE',
+                type: 'mil_hq',
+                color: 'Default',
+                position: [1000, 2000, 0],
+                label: 'Test rectangle',
+                brush: 'grid',
+                alpha: 0.6,
+                size: [250, 150],
+                dir: 90,
+            },
+        }, { app: MAP_APP });
+        isString(rectReply.name, 'CreateMarker did not return a name for the rectangle');
+        created.push(rectReply.name);
+
+        const ellipseReply = await client.request('CreateMarker', {
+            marker: {
+                shape: 'ELLIPSE',
+                type: 'mil_hq',
+                color: 'Default',
+                position: [1400, 2000, 0],
+                label: 'Test ellipse',
+                size: [300, 120],
+            },
+        }, { app: MAP_APP });
+        isString(ellipseReply.name, 'CreateMarker did not return a name for the ellipse');
+        created.push(ellipseReply.name);
+
+        const shapeMarkers = await getMarkers(client);
+        const rectStored = findMarker(shapeMarkers, rectReply.name);
+        assert(rectStored, 'GetAllMarkers does not contain the rectangle');
+        if (rectStored.length < 12) {
+            skip(
+                `The installed PBO sends ${rectStored.length}-element marker tuples; ` +
+                    'rebuild the PBO to pick up the markerBrush tuple element.',
+            );
+        }
+        equal(rectStored[3], 90, 'The rectangle dir did not round-trip');
+        equal(rectStored[6], 'RECTANGLE', 'The rectangle shape did not round-trip');
+        near(rectStored[7], 0.6, 0.001, 'The rectangle alpha did not round-trip');
+        deepEqual(rectStored[8], [250, 150], 'The rectangle size did not round-trip');
+        isString(rectStored[11], 'The brush must be a string tuple element');
+        assert(
+            rectStored[11].toLowerCase() === 'grid',
+            `The brush did not round-trip: ${rectStored[11]}`,
+        );
+
+        const ellipseStored = findMarker(shapeMarkers, ellipseReply.name);
+        assert(ellipseStored, 'GetAllMarkers does not contain the ellipse');
+        assert(ellipseStored.length >= 12, 'The ellipse marker tuple is missing the brush element');
+        equal(ellipseStored[6], 'ELLIPSE', 'The ellipse shape did not round-trip');
+        deepEqual(ellipseStored[8], [300, 120], 'The ellipse size did not round-trip');
+        assert(typeof ellipseStored[11] === 'string', 'The ellipse brush element is not a string');
     } finally {
         for (const markerName of created) {
             await client.request('DeleteMarker', { marker: markerName }, { app: MAP_APP }).catch((error) => {

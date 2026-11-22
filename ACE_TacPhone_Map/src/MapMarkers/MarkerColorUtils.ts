@@ -8,6 +8,21 @@
 export const DEFAULT_MARKER_COLOR = '#ffffff';
 
 /**
+ * Named CSS colors that can reach the marker UI (a marker type's `color[]`
+ * entry, e.g. "black"; CfgMarkerColors classes otherwise carry hex colors).
+ * The dialog preview, the swatch picker and the alpha blending must resolve
+ * the same names, or the preview/map/dimming disagree.
+ */
+export const NAMED_CSS_COLORS: Readonly<Record<string, readonly [number, number, number]>> = {
+    black: [0, 0, 0],
+    white: [255, 255, 255],
+    red: [255, 0, 0],
+    green: [0, 128, 0],
+    blue: [0, 0, 255],
+    yellow: [255, 255, 0],
+};
+
+/**
  * Smallest alpha the UI lets a user pick. Markers must never become invisible,
  * so a transparent custom color is clamped instead of stored with alpha 0.
  */

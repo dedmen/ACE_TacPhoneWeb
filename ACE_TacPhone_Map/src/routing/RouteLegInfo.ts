@@ -40,12 +40,7 @@ export interface RouteLegHoverInfo {
 }
 
 function legPointStart(geometry: RouteGeometry, legIndex: number): number {
-    if (legIndex === 0) {
-        return 0;
-    }
-    // `legStarts` counts the duplicated shared vertex; the real first point of
-    // a later leg is the vertex before that count.
-    return Math.max(0, (geometry.legStarts[legIndex] ?? 0) - 1);
+    return geometry.legStarts[legIndex] ?? 0;
 }
 
 function legEndAlong(
@@ -56,7 +51,7 @@ function legEndAlong(
     const nextStart = geometry.legStarts[legIndex + 1];
     return nextStart === undefined
         ? prefix[prefix.length - 1]
-        : prefix[Math.max(0, nextStart - 1)];
+        : prefix[nextStart];
 }
 
 /** Distance from a point on the route to a [start, end] interval. */

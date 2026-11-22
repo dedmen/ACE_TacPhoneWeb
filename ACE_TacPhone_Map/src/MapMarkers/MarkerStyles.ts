@@ -12,13 +12,17 @@ import type { FeatureLike } from 'ol/Feature';
 import LineString from 'ol/geom/LineString';
 import { Style, Icon, Text, Fill, Stroke } from 'ol/style';
 import { shared as iconImageCache } from 'ol/style/IconImageCache';
-import { markerColorToOpaqueCss, markerLabelColor } from './MarkerColorUtils';
+import { NAMED_CSS_COLORS, markerColorToOpaqueCss, markerLabelColor } from './MarkerColorUtils';
+import { isShapeMarker } from './ShapeGeometry';
 import type { MarkerLayerManager } from './MarkerLayers';
 
 // Custom RGBA drags create a tinted icon per color, and OpenLayers caches each
 // by texture + color. Keep that cache bounded so a long drag cannot accumulate
 // thousands of tinted canvases; styles already in use keep their reference.
 iconImageCache.setSize(256);
+
+/** Unknown marker types already reported, so the upsert loop warns once each. */
+const warnedUnknownMarkerTypes = new Set<string>();
 
 /** Alpha component of a resolved CSS color, used for the debug opacity. */
 export function colorAlpha(color: string): number {
@@ -29,7 +33,9 @@ export function colorAlpha(color: string): number {
     const rgba = /^rgba\([^,]+,[^,]+,[^,]+,([^)]+)\)$/.exec(color);
     if (rgba) {
         const value = Number(rgba[1]);
-        return Number.isFinite(value) ? value : 1;
+        // Clamp like PolylineDrawing's twin: a malformed color must not push
+        // the debug opacity above 1 or below 0.
+        return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1;
     }
 
     return 1;
@@ -71,11 +77,38 @@ export function applyAlphaToColor(color: string, alpha: number): string {
         return color.replace(/rgb\(([^,]+),([^,]+),([^,]+)\)/, `rgba($1,$2,$3,${effectiveAlpha})`);
     }
 
+    // Named CSS colors (e.g. a marker type's black `color[]`) would otherwise
+    // fall through unchanged and lose the dimming of inactive channels.
+    const named = NAMED_CSS_COLORS[color.trim().toLowerCase()];
+    if (named) {
+        return `rgba(${named[0]}, ${named[1]}, ${named[2]}, ${effectiveAlpha})`;
+    }
+
     return color;
+}
+
+/**
+ * Mutable style objects for a marker's dynamic style, created once per
+ * (feature, base style) pair and mutated on every render: the style function
+ * runs per frame, and a fresh Text or style clone per frame is pure churn.
+ */
+interface DynamicStyleCache {
+    /** The base style this cache was built for; a new baseStyle invalidates it. */
+    baseStyle: Style;
+    /** The label Text attached to the base style; null until a label appears. */
+    text: Text | null;
+    /** The shadow clone drawn behind the marker; null until one is needed. */
+    shadow: Style | null;
 }
 
 export class MarkerStyles {
     private readonly m: MarkerLayerManager;
+
+    /** Per-feature dynamic style cache, garbage-collected with the feature. */
+    private readonly styleCaches = new WeakMap<FeatureLike, DynamicStyleCache>();
+
+    /** Last alpha baked into each shape style's fill and stroke colors. */
+    private readonly shapeAlphas = new WeakMap<Style, number>();
 
     constructor(m: MarkerLayerManager) {
         this.m = m;
@@ -113,45 +146,78 @@ export class MarkerStyles {
             ? Math.max(0, Math.min(1, rawColorAlpha as number))
             : 1;
         const alpha = markerAlpha * colorAlphaValue;
+
+        if (isShapeMarker(feature.get('shape'))) {
+            // Shape markers carry no icon, label or shadow. OpenLayers has no
+            // per-feature style opacity and its pattern tint cannot carry
+            // alpha, so the alpha is baked into the fill and stroke colors;
+            // re-bake only when the product (marker alpha, channel dim,
+            // custom-colour alpha) actually changes. Returning here also
+            // keeps the label path's `32 * size[0]` offset out of the mix,
+            // which for a shape would be computed in metres and fly the text
+            // off-screen.
+            const last = this.shapeAlphas.get(baseStyle);
+            if (last !== alpha) {
+                this.shapeAlphas.set(baseStyle, alpha);
+                const resolved = (feature.get('resolvedColor') as string | undefined) ?? '';
+                this.applyShapeColors(feature, baseStyle, markerColorToOpaqueCss(resolved), alpha);
+            }
+            return baseStyle;
+        }
+
         const size = feature.get('size') as [number, number];
         const shadow = feature.get('shadow') as boolean;
         const elevated = feature.get('elevated') === true;
 
 
+        // The label and shadow objects are created once and mutated below:
+        // this function runs on every render, so a fresh Text, Fill or clone
+        // per frame is pure allocation churn. A new baseStyle (rebuilt on
+        // upsert) invalidates the cache.
+        let cache = this.styleCaches.get(feature);
+        if (!cache || cache.baseStyle !== baseStyle) {
+            cache = { baseStyle, text: null, shadow: null };
+            this.styleCaches.set(feature, cache);
+        }
+
         // Try to replicate Arma's text zooming size behavior
-        var zoom = 1 / resolution;
+        let zoom = 1 / resolution;
         if (zoom > 1.5)
             zoom = 1.5;
         if (zoom < 0.5)
             zoom = 0.5;
 
-        //var textSize = 32 * zoom;
+        const labelText = feature.get('label');
 
-        var labelText = feature.get('label');
-
-        if (labelText != '')
+        if (labelText !== '')
         {
-            // The resolved color is stored on the feature when its style is
-            // created; Icon.getColor() may return an OL Color object instead of
-            // a CSS string, which used to force every label to white.
-            const labelColor = markerLabelColor(feature.get('resolvedColor') as string | undefined);
-            var text = new Text({
-                text: feature.get('label'), // Will be updated per feature
-                font: `normal bold condensed 24px "Roboto", sans-serif`,
-                fill: new Fill({ color: applyAlphaToColor(labelColor, markerAlpha) }),
-                offsetX: size ? 32*size[1] : 32, //#TODO offset depends on icon size, text is right side of icon
-                scale: zoom,
-                declutterMode: "declutter",
-                textAlign: "left",
-            });
+            let text = cache.text;
+            if (!text) {
+                // The resolved color is stored on the feature when its style
+                // is created; Icon.getColor() may return an OL Color object
+                // instead of a CSS string, which used to force every label to
+                // white.
+                text = new Text({
+                    font: `normal bold condensed 24px "Roboto", sans-serif`,
+                    fill: new Fill({}),
+                    declutterMode: "declutter",
+                    textAlign: "left",
+                });
+                cache.text = text;
+            }
+
+            text.setText(labelText);
+            // The label sits to the right of the icon; the offset is half
+            // the icon's rendered width plus a fixed gap, so it scales with
+            // the horizontal icon size.
+            text.setOffsetX(size ? 32 * size[0] : 32);
+            text.setScale(zoom);
+            text.getFill()?.setColor(applyAlphaToColor(
+                markerLabelColor(feature.get('resolvedColor') as string | undefined),
+                markerAlpha,
+            ));
 
             baseStyle.setText(text);
-        }
-
-        if (shadow)
-        {
-            // To annoying, makes it too hard to read
-            //text.setStroke(new Stroke({ color: '#000000', width: 2 }));
         }
 
         baseStyle.getImage()?.setRotation(rotationInRadians);
@@ -163,17 +229,40 @@ export class MarkerStyles {
         {
             // One cloned style drawn behind the marker. It never carries the
             // label, otherwise the text would be rendered twice.
-            var subShadow = baseStyle.clone();
-            subShadow.setText(new Text({ text: '' }));
+            if (!cache.shadow) {
+                cache.shadow = baseStyle.clone();
+                cache.shadow.setText(new Text({ text: '' }));
+            }
+            const subShadow = cache.shadow;
+
+            // The cached clone must track the base icon (texture load,
+            // rotation, size, opacity); the historic per-frame clone picked
+            // all of that up for free.
+            const baseImage = baseStyle.getImage() as Icon | undefined;
+            const shadowImage = subShadow.getImage() as Icon | undefined;
+            if (baseImage && shadowImage) {
+                const baseSrc = baseImage.getSrc();
+                if (baseSrc !== undefined && baseSrc !== shadowImage.getSrc()) {
+                    shadowImage.setSrc(baseSrc);
+                }
+                shadowImage.setRotation(rotationInRadians);
+                shadowImage.setOpacity(alpha);
+                shadowImage.setScale(size);
+            }
+
+            // OpenLayers applies the displacement in screen pixels, not
+            // icon-local ones, so scale it with the icon size to keep the
+            // shadow offset proportional.
+            const [sx, sy] = size ?? [1, 1];
 
             if (elevated) {
                 // A lifted marker always gets a shadow, even when its type has
                 // none, so the drag target reads as "picked up".
-                subShadow.getImage()?.setDisplacement([5, -5]);
-                (subShadow.getImage() as Icon).setColor('rgba(0, 0, 0, 0.55)');
+                shadowImage?.setDisplacement([5 * sx, -5 * sy]);
+                (shadowImage as Icon).setColor('rgba(0, 0, 0, 0.55)');
             } else {
-                subShadow.getImage()?.setDisplacement([3, -3]); //#TODO thats not the correct offset, it also depends on scale?
-                (subShadow.getImage() as Icon).setColor('rgba(0, 0, 0, 0.8)');
+                shadowImage?.setDisplacement([3 * sx, -3 * sy]);
+                (shadowImage as Icon).setColor('rgba(0, 0, 0, 0.8)');
             }
 
             return [
@@ -185,14 +274,48 @@ export class MarkerStyles {
         return baseStyle;
     };
 
+    /**
+     * Bakes the effective alpha into a shape style's fill and stroke. The
+     * solid fill and stroke take the alpha in their color; the pattern fill
+     * uses a pre-tinted tile with color and alpha baked in, because OL's
+     * pattern tint multiplies the color but always yields an opaque tile.
+     */
+    private applyShapeColors(feature: FeatureLike, style: Style, opaqueColor: string, alpha: number): void {
+        const fill = style.getFill();
+        const brushName = (feature.get('brush') as string | undefined) ?? '';
+        const tile = this.m.getCachedBrushTile(brushName, opaqueColor, alpha);
+
+        if (fill) {
+            if (tile) {
+                // The tile already carries color and alpha; a tint here
+                // would multiply them a second time.
+                fill.setColor({ src: tile });
+            } else {
+                fill.setColor(applyAlphaToColor(opaqueColor, alpha));
+                // Build the tinted tile in the background; the manager
+                // refreshes the sources when it lands, and the swap below
+                // runs only if this alpha is still the current one.
+                void this.m.loadBrushTile(brushName, opaqueColor, alpha).then((url) => {
+                    if (!this.m.destroyed && url && this.shapeAlphas.get(style) === alpha) {
+                        this.applyShapeColors(feature, style, opaqueColor, alpha);
+                    }
+                }).catch(() => {
+                    // Keep the solid tint fill.
+                });
+            }
+        }
+
+        style.getStroke()?.setColor(applyAlphaToColor(opaqueColor, alpha));
+    }
+
     public createFeatureStyle(
         type: string,
         shape: string,
         color: string,
-        _brush: string,
-        _size: string,
+        _size: string | [number, number],
         alpha: number,
         channel: number = this.m.activeChannelId,
+        brushName: string = '',
     ): Style {
 
         if (shape === 'POLYLINE' || shape === 'polyline') {
@@ -207,6 +330,36 @@ export class MarkerStyles {
                     width: strokeWidth,
                 }),
             });
+        }
+
+        // Shape markers render as filled polygons, never as icons: the
+        // branch comes before the icon code so an unknown type on a shape
+        // marker cannot trigger the spinner icon or the "Unknown marker
+        // type" warning.
+        if (isShapeMarker(shape)) {
+            // The fill and stroke carry the marker alpha, channel dim and
+            // custom-colour alpha baked into the color: OpenLayers has no
+            // per-feature style opacity. dynamicIconStyleFunction re-bakes
+            // the colors whenever that product changes, and the first render
+            // triggers the brush tile load (solid tint until it lands).
+            const resolvedColor = this.m.resolveColorFor(type, color);
+            const fillColor = markerColorToOpaqueCss(resolvedColor);
+            const initialAlpha = alpha * this.m.getChannelDim(channel)
+                * colorAlpha(resolvedColor);
+            const shapeStyle = new Style({
+                fill: new Fill({ color: applyAlphaToColor(fillColor, initialAlpha) }),
+            });
+
+            // The border is a per-brush flag, drawn in the marker colour.
+            if (this.m.markerBrushes.get(brushName)?.drawBorder !== 0) {
+                shapeStyle.setStroke(new Stroke({
+                    color: applyAlphaToColor(fillColor, initialAlpha),
+                    width: 2,
+                }));
+            }
+
+            this.shapeAlphas.set(shapeStyle, initialAlpha);
+            return shapeStyle;
         }
 
         var markerIcon = new Icon({
@@ -233,7 +386,12 @@ export class MarkerStyles {
         var typeResolved = this.m.markerTypes.get(type);
 
         if (typeResolved == null) {
-            console.warn(`Unknown marker type "${type}"`);
+            // One warning per unknown type: upserts re-run this style for every
+            // position update, so an unguarded warn spams the console.
+            if (!warnedUnknownMarkerTypes.has(type)) {
+                warnedUnknownMarkerTypes.add(type);
+                console.warn(`Unknown marker type "${type}"`);
+            }
             return resStyle;
         }
 

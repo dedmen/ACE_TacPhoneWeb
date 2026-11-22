@@ -33,6 +33,7 @@ export function LayerSwitcher({
 }: LayerSwitcherProps): React.JSX.Element | null {
   const [layers, setLayers] = useState<LayerSwitcherLayer[]>([]);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const Icon = window.TacPhone.components.Icon;
   const sectionList = useSyncExternalStore(
     sections?.subscribe ?? NOOP_SUBSCRIBE,
     sections?.getSnapshot ?? EMPTY_SNAPSHOT,
@@ -136,13 +137,18 @@ export function LayerSwitcher({
         title={t('STR_ACE_Tacphone_Map_Layers_Toggle')}
         aria-expanded={isOpen}
       >
-        🥞
+        <Icon name="layers" size={20} />
       </button>
 
       {/* The Dropdown Menu */}
       {isOpen && (
         <div className={LayerSwitcherStyle.layer_switcher_dropdown}>
-          <h4>{t('STR_3DEN_Layer_textPlural')}</h4>
+          <h4>
+            <span>{t('STR_3DEN_Layer_textPlural')}</span>
+            <span className={LayerSwitcherStyle.layer_count}>
+              {layers.length}
+            </span>
+          </h4>
           {plainLayers.map(renderRow)}
 
           {sectionList.map((section) => (

@@ -4,7 +4,7 @@ Three tiers for `ACE_TacPhone_Map`:
 
 | Scenario | Kind | Needs |
 | --- | --- | --- |
-| `gps-speed`, `gps-splice`, `gps-advisor`, `gps-payload` | Unit (`test/unit/`) | Node only |
+| `gps-speed`, `gps-splice`, `gps-advisor`, `gps-payload`, `gps-routing`, `gps-water-corridor`, `gps-leg-info`, `gps-update-rate-sync`, `gps-coverage`, `map-pick`, `terrain-layer-priority` | Unit (`test/unit/`) | Node only |
 | `marker-protocol` | Node WebSocket | Arma + TacPhone web host on port 8001 |
 | `gps-protocol` | Node WebSocket | Arma + web host; the `map.gps_route` half needs a `__A3_DEBUG__` game |
 | `marker-channels` | Playwright browser | Arma + host page + installed Chrome channel (multiplayer adds active-channel checks) |
@@ -17,7 +17,7 @@ Three tiers for `ACE_TacPhone_Map`:
 | `gps-route` | Playwright browser | Arma + host page + installed Chrome channel |
 | `gps-shared` | Playwright browser | Arma + host page + installed Chrome channel |
 | `gps-shared-messenger` | Playwright browser | Arma (`__A3_DEBUG__`) + host page + installed Chrome channel |
-| `gps-interactive` | Interactive (opt-in) | Arma + host page + Chrome + a human in a vehicle |
+| `gps-interactive`, `gps-water-interactive` | Interactive (opt-in) | Arma + host page + Chrome + a human in a vehicle |
 
 The Node scenarios only use the public request protocol
 (`a: "ACE_TacPhone_Map"`). The browser scenarios only use the page DOM, test
@@ -144,15 +144,15 @@ node ACE_TacPhone_Map/test/benchmark/tile-size.mjs --headed --runs 5 --sizes 128
 
 It reports the SVG decode, the first tile crop and one full viewport of tiles per
 tile size. It does not measure the game protocol, so confirm a change to
-`TERRAIN_TILE_SIZE` on a real map with `map-tiles` and the `getViewState()`
-timings before shipping it.
+`DEFAULT_TERRAIN_TILE_SIZE_MOBILE` / `DESKTOP` on a real map with `map-tiles` and
+the `getViewState()` timings before shipping it.
 
 `test/benchmark/map-terrain-live.mjs` measures the real thing: it opens the Map
 through the host page, waits for the initial load, then pans and zooms and
 reports per-layer `activatedAfterMs`/`firstTileStartMs`, pan/zoom settle time,
 requested tile counts and long tasks. It needs Arma serving terrain plus the dev
-server, and it rewrites `TERRAIN_TILE_SIZE` per size and restores the source at
-the end:
+server, and it rewrites `DEFAULT_TERRAIN_TILE_SIZE_MOBILE` / `DESKTOP` per size
+and restores the source at the end:
 
 ```powershell
 node ACE_TacPhone_Map/test/benchmark/map-terrain-live.mjs
@@ -160,7 +160,8 @@ node ACE_TacPhone_Map/test/benchmark/map-terrain-live.mjs --sizes 128,256 --runs
 node ACE_TacPhone_Map/test/benchmark/map-terrain-live.mjs --headed --page-url http://localhost:5173/
 ```
 
-Use it before changing `TERRAIN_TILE_SIZE` or the LOD cut-offs. It is opt-in
+Use it before changing `DEFAULT_TERRAIN_TILE_SIZE_MOBILE` / `DESKTOP` or the LOD
+cut-offs. It is opt-in
 (not in `test:map`/`test:all`) because it needs a running game with terrain data.
 
 ## Replan a shared room route
@@ -214,9 +215,12 @@ test/
 │   ├── gps-water-corridor.unit.mjs   # water runs, corridor bounds, detour guard
 │   ├── gps-leg-info.unit.mjs         # hover leg speed/time and next-waypoint span
 │   ├── gps-payload.unit.mjs          # map.gps_route contract + loader guard
+│   ├── gps-coverage.unit.mjs         # debouncer, formatters, heights, snap, limit paths
+│   ├── gps-update-rate-sync.unit.mjs # update-rate option sync with the game
+│   ├── map-pick.unit.mjs             # pick-mode target resolution
 │   └── terrain-layer-priority.unit.mjs # terrain rank/LOD planning
 ├── benchmark/
-│   ├── tile-size.mjs                 # opt-in TERRAIN_TILE_SIZE crop benchmark
+│   ├── tile-size.mjs                 # opt-in terrain tile-size crop benchmark
 │   └── map-terrain-live.mjs          # opt-in real-game terrain load/pan/zoom benchmark
 ├── tools/
 │   ├── replan-room.mjs               # opt-in: replan a shared Messenger room route
@@ -234,7 +238,8 @@ test/
 │   ├── gps-shared.test.mjs           # shared preview/discard/bad payload/start-join/replace
 │   ├── gps-shared-messenger.test.mjs # Share route -> Messenger card -> preview -> Start
 │   ├── gps-protocol.test.mjs         # GetPlayerTravelMode, GPS.Update rate/release, route round trip
-│   └── gps-interactive.test.mjs      # opt-in: follow in a vehicle, deviate, auto-repath
+│   ├── gps-interactive.test.mjs      # opt-in: follow in a vehicle, deviate, auto-repath
+│   └── gps-water-interactive.test.mjs # opt-in: ground/boat route through water
 └── browser/
     └── marker-create-checklist.md    # manual fallback checklist
 ```
@@ -286,9 +291,11 @@ compressed `SendMessage` objects.
 
 1. Create `unit/<name>.unit.mjs`; export `name`, an optional `description` and
    `async run()`. Do not assert at import time.
-2. Import app modules with `loadAppModule(<abs path>, { root: <appDir> })` from
-   `ACE_TacPhone_Main/test/lib/ts-module.mjs` (resolve the path from
-   `import.meta.url`, not from the working directory).
+2. Import the app modules directly as ESM (`import { ... } from
+   '../../src/.../module.ts'`); the runner bundles each module in memory with
+   Vite before import. Only the deliberate negative test in
+   `gps-payload.unit.mjs` still goes through `loadAppModule` to prove the
+   loader rejects browser-only modules.
 3. Import only Node-safe modules. Anything that touches `window`, DOM or
    OpenLayers at module scope must stay out; stub `globalThis.window` inside
    `run()` and delete it in `finally`.

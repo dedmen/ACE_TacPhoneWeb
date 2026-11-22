@@ -344,6 +344,9 @@ export class TerrainMasks {
                 return rasters;
             }
             rasters.fences = await this.rasterFor('objects', 'lines', bbox, cell);
+            if (isCancelled()) {
+                return rasters;
+            }
         }
 
         return rasters;
@@ -407,6 +410,11 @@ export class TerrainMasks {
         if (mode === 'foot') {
             return true;
         }
+        // A road raster cell over water is a bridge or causeway: the one
+        // exception where ground traffic crosses the water mask.
+        if (mode === 'ground' && this.sample(rasters.roads, x, y)) {
+            return true;
+        }
         const land = this.landAt(x, y, rasters);
         return land !== false || waterCapable;
     }
@@ -428,20 +436,38 @@ export class TerrainMasks {
         const maxRadius = Math.min(600, Math.max(columns, rows));
 
         for (let radius = 1; radius <= maxRadius; radius += 1) {
-            for (let row = startRow - radius; row <= startRow + radius; row += 1) {
-                for (let column = startColumn - radius; column <= startColumn + radius; column += 1) {
-                    if (row < 0 || column < 0 || row >= rows || column >= columns) {
-                        continue;
-                    }
-                    if (Math.max(Math.abs(row - startRow), Math.abs(column - startColumn)) !== radius) {
-                        continue;
-                    }
+            // Only the ring perimeter is scanned (top row, the side columns
+            // of the middle rows, bottom row), keeping the search O(R^2)
+            // instead of re-walking every (2r+1)^2 square. The row-major
+            // order matches the old full scan, so the first passable cell
+            // found is unchanged.
+            const ring = (row: number, column: number): [number, number] | null => {
+                if (row < 0 || column < 0 || row >= rows || column >= columns) {
+                    return null;
+                }
+                const x = bbox[0] + (column + 0.5) * cell;
+                const y = bbox[3] - (row + 0.5) * cell;
+                return this.isPassable(mode, x, y, rasters, waterCapable) ? [x, y] : null;
+            };
 
-                    const x = bbox[0] + (column + 0.5) * cell;
-                    const y = bbox[3] - (row + 0.5) * cell;
-                    if (this.isPassable(mode, x, y, rasters, waterCapable)) {
-                        return [x, y];
+            for (let column = startColumn - radius; column <= startColumn + radius; column += 1) {
+                const found = ring(startRow - radius, column);
+                if (found !== null) {
+                    return found;
+                }
+            }
+            for (let row = startRow - radius + 1; row <= startRow + radius - 1; row += 1) {
+                for (const column of [startColumn - radius, startColumn + radius]) {
+                    const found = ring(row, column);
+                    if (found !== null) {
+                        return found;
                     }
+                }
+            }
+            for (let column = startColumn - radius; column <= startColumn + radius; column += 1) {
+                const found = ring(startRow + radius, column);
+                if (found !== null) {
+                    return found;
                 }
             }
         }

@@ -41,10 +41,17 @@ function parsePathData(data: string): Array<Array<[number, number]>> {
     }
 
     let index = 0;
-    const number = (): number => {
-        const value = Number(tokens[index]);
+    const number = (): number | null => {
+        const raw = tokens[index];
         index += 1;
-        return Number.isFinite(value) ? value : 0;
+        const value = Number(raw);
+        return raw !== undefined && Number.isFinite(value) ? value : null;
+    };
+    /** Truncated/invalid path data: drop the subpath, never emit a vertex at the world origin. */
+    const abort = (): void => {
+        finish();
+        command = '';
+        index = tokens.length;
     };
     const finish = (): void => {
         if (current.length >= 2) {
@@ -65,6 +72,10 @@ function parsePathData(data: string): Array<Array<[number, number]>> {
             case 'm': {
                 const nx = number();
                 const ny = number();
+                if (nx === null || ny === null) {
+                    abort();
+                    break;
+                }
                 finish();
                 x = absolute ? nx : x + nx;
                 y = absolute ? ny : y + ny;
@@ -78,6 +89,10 @@ function parsePathData(data: string): Array<Array<[number, number]>> {
             case 'l': {
                 const nx = number();
                 const ny = number();
+                if (nx === null || ny === null) {
+                    abort();
+                    break;
+                }
                 x = absolute ? nx : x + nx;
                 y = absolute ? ny : y + ny;
                 current.push([x, y]);
@@ -85,12 +100,20 @@ function parsePathData(data: string): Array<Array<[number, number]>> {
             }
             case 'h': {
                 const nx = number();
+                if (nx === null) {
+                    abort();
+                    break;
+                }
                 x = absolute ? nx : x + nx;
                 current.push([x, y]);
                 break;
             }
             case 'v': {
                 const ny = number();
+                if (ny === null) {
+                    abort();
+                    break;
+                }
                 y = absolute ? ny : y + ny;
                 current.push([x, y]);
                 break;
@@ -186,6 +209,10 @@ export function parseRoadLayer(svg: string): RoadPolyline[] {
             continue;
         }
 
+        // The 2 m edge correction is applied before classification, so the
+        // width thresholds act on the same drivable width the graph stores.
+        const width = Math.max(0, strokeWidth - 2);
+
         for (const points of parsePathData(data)) {
             if (points.length < 2) {
                 continue;
@@ -197,8 +224,8 @@ export function parseRoadLayer(svg: string): RoadPolyline[] {
                     ? points.map(([x, y]) => [x, worldHeight - y] as [number, number])
                     : points,
                 strokeWidth,
-                width: Math.max(0, strokeWidth - 2),
-                kind: classifyRoad(paint, strokeWidth),
+                width,
+                kind: classifyRoad(paint, width),
                 paint: paint.trim(),
             });
         }

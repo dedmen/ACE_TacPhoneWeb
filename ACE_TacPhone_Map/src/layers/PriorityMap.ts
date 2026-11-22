@@ -21,7 +21,8 @@ const DEFAULT_RANK = 100;
 
 /**
  * Larger than any base priority magnitude
- * (`65536 * log(resolution) + distancePx / resolution` stays around -1e6..1e6),
+ * (`65536 * log(resolution) + distancePx / resolution` stays within about
+ * ±3e5 for this map's resolutions and viewport distances),
  * so the layer rank always dominates.
  */
 const RANK_WEIGHT = 1e8;

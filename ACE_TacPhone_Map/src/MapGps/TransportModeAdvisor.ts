@@ -159,6 +159,18 @@ export class TransportModeAdvisor {
             return { kind: 'cancel-prompt' };
         }
 
+        // A shown offer also dies once the player reaches the waypoint it
+        // targeted: accepting it would cut behind the player and backtrack.
+        // The same WAYPOINT_AHEAD_M margin that decides whether a waypoint can
+        // be offered also decides when the prompt's target is no longer ahead.
+        if (this.currentPrompt) {
+            const targetAlong = input.waypointAlong[this.currentPrompt.waypointIndex];
+            if (targetAlong === undefined || input.along >= targetAlong - WAYPOINT_AHEAD_M) {
+                this.clearPrompt();
+                return { kind: 'cancel-prompt' };
+            }
+        }
+
         if (this.suppressedMode === authoredMode) {
             return { kind: 'suppressed' };
         }

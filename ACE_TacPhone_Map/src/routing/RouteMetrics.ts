@@ -28,14 +28,13 @@ export interface RouteMetrics {
 /**
  * Leg that owns a flattened segment.
  *
- * `geometry.legStarts` stores point indices, while the projection reports a
- * segment index. A leg starting at point P owns the segment ending at P, so
- * the first leg starts at segment 0 and every later leg at `P - 1`.
+ * `geometry.legStarts` stores the point index where each leg starts, so a
+ * leg's first edge is the flattened segment with the same index.
  */
 export function findLegIndexForSegment(legStarts: number[], segment: number): number {
     let result = 0;
     for (let index = 0; index < legStarts.length; index += 1) {
-        const startSegment = index === 0 ? 0 : Math.max(0, legStarts[index] - 1);
+        const startSegment = legStarts[index];
         if (startSegment <= segment) {
             result = index;
         } else {

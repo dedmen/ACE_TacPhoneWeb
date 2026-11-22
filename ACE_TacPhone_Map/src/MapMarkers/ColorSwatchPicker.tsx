@@ -32,8 +32,6 @@ export interface ColorSwatchPickerProps {
     excludeClassName?: string;
     /** Adds the "Custom" swatch and its color/alpha popover. */
     onCustomColorChange?: (markerColor: string) => void;
-    /** Last custom color, so the picker reopens on it. */
-    customColor?: string;
     testId?: string;
     swatchTestId?: string;
     customTestId?: string;
@@ -69,7 +67,6 @@ export function ColorSwatchPicker({
     leadingDefault = null,
     excludeClassName,
     onCustomColorChange,
-    customColor,
     testId,
     swatchTestId,
     customTestId,
@@ -85,9 +82,9 @@ export function ColorSwatchPicker({
     const [customPosition, setCustomPosition] = useState<PopoverPosition | null>(null);
     const customRgba = parseMarkerColor(selectedColor);
     const customActive = customRgba !== undefined;
-    const customInputValue = markerColorToHex(selectedColor)
-        ?? markerColorToHex(customColor)
-        ?? '#ffffff';
+    // `selectedColor` already holds the last custom color when one is active,
+    // so the popover reopens on it without a separate prop.
+    const customInputValue = markerColorToHex(selectedColor) ?? '#ffffff';
     // A type whose color[] is black must not show its virtual default next to
     // the real black CfgMarkerColors entry: two identical swatches are noise.
     const hideLeadingDefault = leadingDefault !== null && isBlackMarkerColor(leadingDefault.color);

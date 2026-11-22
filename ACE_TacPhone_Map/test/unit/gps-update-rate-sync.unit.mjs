@@ -106,12 +106,20 @@ export async function run() {
         equal(stub.requests[0].c, 'SetGpsUpdateRate', 'The request uses the SetGpsUpdateRate command');
         equal(stub.requests[0].hz, 10, 'The default rate is 10 Hz');
 
+        // Let the successful send mark the rate as sent.
+        await Promise.resolve();
+        await Promise.resolve();
+
         stub.set('terrainQuality', 'high');
         equal(stub.requests.length, 1, 'An unrelated option change does not re-send the rate');
 
         stub.set(RATE_KEY, 30);
         equal(stub.requests.length, 2, 'Changing the rate sends the new value');
         equal(stub.requests[1].hz, 30, 'The second request carries 30 Hz');
+
+        // Let the successful send mark the new rate as sent.
+        await Promise.resolve();
+        await Promise.resolve();
 
         stub.set(RATE_KEY, 30);
         equal(stub.requests.length, 2, 'Setting the same value again does not re-send');
@@ -124,44 +132,71 @@ export async function run() {
         equal(stub.requests.length, 2, 'After unsubscribing, changes are no longer sent');
     }
 
-    // A failed send does not break the sync; the next change retries the value.
+    // A failed send is not marked sent: the next option change retries the
+    // current value, and a successful send still dedupes.
     {
-        const stub = installWindowStub();
         const originalWarn = console.warn;
         console.warn = () => {};
-        const unsubscribe = freshSync();
-        stub.failNext();
+        let unsubscribe;
+        let unsubscribe2;
 
         try {
-            stub.set(RATE_KEY, 30);
-            equal(stub.requests.length, 2, 'The changed rate is sent even when the previous send failed');
+            // The initial send fails, so the rate is still unsent.
+            {
+                const stub = installWindowStub();
+                stub.failNext();
+                unsubscribe = freshSync();
 
-            // The failed send was marked as sent, so the same value is not retried
-            // until the option changes again.
-            stub.set('tilePreload', 1);
-            equal(stub.requests.length, 2, 'An unrelated change does not retry the failed send');
+                stub.set('terrainQuality', 'high');
+                equal(stub.requests.length, 2, 'An unrelated option change retries the failed send');
+                equal(stub.requests[1].c, 'SetGpsUpdateRate', 'The retry uses the SetGpsUpdateRate command');
+                equal(stub.requests[1].hz, 10, 'The retry carries the current rate');
 
-            stub.set(RATE_KEY, 10);
-            stub.set(RATE_KEY, 30);
-            equal(stub.requests.length, 4, 'Toggling the option retries the current value');
+                // Flush the rejected sends' microtasks so their warns fire
+                // while console.warn is still suppressed.
+                await Promise.resolve();
+                await Promise.resolve();
+            }
 
-            // Flush the rejected send's microtask so its warn fires while
-            // console.warn is still suppressed.
-            await Promise.resolve();
-            await Promise.resolve();
+            // After a successful send the dedupe holds, and only real rate
+            // changes re-send.
+            {
+                const stub = installWindowStub();
+                unsubscribe2 = freshSync();
+
+                // Let the successful send mark the rate as sent.
+                await Promise.resolve();
+                await Promise.resolve();
+
+                stub.set('tilePreload', 1);
+                equal(stub.requests.length, 1, 'An unrelated change does not re-send after a successful send');
+
+                stub.set(RATE_KEY, 30);
+                equal(stub.requests.length, 2, 'Changing the rate sends the new value');
+                equal(stub.requests[1].hz, 30, 'The request carries the new rate');
+
+                // Let the successful send mark the new rate as sent.
+                await Promise.resolve();
+                await Promise.resolve();
+
+                stub.set(RATE_KEY, 30);
+                equal(stub.requests.length, 2, 'Setting the same value again does not re-send');
+            }
         } finally {
             console.warn = originalWarn;
-            unsubscribe();
+            unsubscribe?.();
+            unsubscribe2?.();
         }
     }
 
     // readGpsSettings still exposes the other GPS settings unchanged.
     {
-        const stub = installWindowStub();
+        installWindowStub();
         const settings = readGpsSettings();
         equal(settings.rotateWithPlayer, true, 'rotateWithPlayer keeps its default');
         equal(settings.autoRepath, false, 'autoRepath keeps its default');
-        deepEqual(Object.keys(settings).sort(), ['autoRepath', 'rotateWithPlayer', 'updateRate'],
-            'GpsSettings carries exactly the three GPS settings');
+        equal(settings.speech, true, 'speech defaults to the current behaviour (on)');
+        deepEqual(Object.keys(settings).sort(), ['autoRepath', 'rotateWithPlayer', 'speech', 'updateRate'],
+            'GpsSettings carries exactly the four GPS settings');
     }
 }

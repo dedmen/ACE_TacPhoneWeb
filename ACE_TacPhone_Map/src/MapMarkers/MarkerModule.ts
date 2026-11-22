@@ -15,6 +15,7 @@ import DragPan from 'ol/interaction/DragPan';
 import {
     isEditableMarkerName,
     MarkerLayerManager,
+    type ExportableMarkerData,
     type MarkerChatData,
     type MarkerColor,
     type MarkerPreviewDraft,
@@ -26,6 +27,7 @@ import { createMarker, createPolylineMarker, type MarkerCreationData } from './M
 import { normalizeDirectionForGame, type MarkerChannel } from './Channels';
 import { resolveTerrainHeights } from './TerrainHeightApi';
 import { markerColorToCss, parseMarkerColor } from './MarkerColorUtils';
+import { isShapeMarker } from './ShapeGeometry';
 import type { MapBoundingBox, MapFlyToOptions, MapFocusMarkerOptions } from '../api';
 import {
     registerMapTestManager,
@@ -69,6 +71,17 @@ export interface MarkerModuleCallbacks {
      * drag interactions run. Missing means interactive.
      */
     isInteractive?(): boolean;
+    /**
+     * True while a pickPosition() pick is active: every marker interaction is
+     * suspended and a single tap is reported through onPickTap() instead.
+     * Missing means no pick.
+     */
+    isPickActive?(): boolean;
+    /**
+     * One tap/click during an active pick: the tapped coordinate plus the
+     * marker name under the pointer, or null for an empty-map tap.
+     */
+    onPickTap(coordinate: [number, number], markerName: string | null): void;
     onOpenCreateDialog(coordinate: [number, number]): void;
     onOpenEditDialog(name: string): void;
     onOpenMarkerMenu(name: string, clientX: number, clientY: number): void;
@@ -108,6 +121,8 @@ interface PolylineEditState {
     drag: { pointerId: number; index: number } | null;
     /** True while the save request is in flight. */
     saving: boolean;
+    /** True when the user cancelled while the save was in flight. */
+    cancelled: boolean;
 }
 
 function hasMovedBeyondTolerance(x: number, y: number, event: PointerEvent): boolean {
@@ -160,6 +175,16 @@ export class MarkerModule {
 
     private polylineTapStart: { pointerId: number; x: number; y: number } | null = null;
     private polylineStrokePointerId: number | null = null;
+    /** Single-tap candidate while a pick is active, reported on pointerup. */
+    private pickTapStart: {
+        pointerId: number;
+        x: number;
+        y: number;
+        coordinate: [number, number];
+        markerName: string | null;
+    } | null = null;
+    /** Real time of the last reported pick tap, to swallow its dblclick tail. */
+    private lastPickTapAt = 0;
     private freehandTouchCapture = false;
     private destroyed = false;
 
@@ -209,6 +234,7 @@ export class MarkerModule {
         this.clearMarkerMenuTimer();
         this.polylineTapStart = null;
         this.polylineStrokePointerId = null;
+        this.pickTapStart = null;
         this.cancelPolylineEdit();
 
         if (this.markerMoveState) {
@@ -318,6 +344,14 @@ export class MarkerModule {
 
     public getMarkerData(name: string): MarkerProperties | null {
         return this.manager.getMarkerData(name);
+    }
+
+    /**
+     * Every registered marker with the fields the TacControl export needs
+     * (point and polyline markers alike).
+     */
+    public getAllMarkers(): ExportableMarkerData[] {
+        return this.manager.getAllMarkers();
     }
 
     public getMarkerChatData(name: string): MarkerChatData | null {
@@ -435,6 +469,7 @@ export class MarkerModule {
             channel,
         }).catch((error: unknown) => {
             console.error('Failed to create marker', error);
+            this.notifyMarkerCreateFailed();
         });
     }
 
@@ -609,6 +644,7 @@ export class MarkerModule {
             clickPerPoint: data.measurements,
             drag: null,
             saving: false,
+            cancelled: false,
         };
 
         this.manager.setEditingPolyline(name);
@@ -662,9 +698,20 @@ export class MarkerModule {
         edit.saving = true;
 
         const finish = (): void => {
-            if (this.polylineEdit === edit) {
-                this.finishPolylineEdit();
+            if (this.polylineEdit !== edit) {
+                return;
             }
+
+            // The user cancelled while the save was in flight: the request
+            // already landed, so send the stored geometry back, or the game
+            // echo re-applies the edited points.
+            if (edit.cancelled) {
+                void this.manager.updatePolylineData(name, original).catch((error: unknown) => {
+                    console.error('Failed to restore the polyline after a cancelled save', error);
+                });
+            }
+
+            this.finishPolylineEdit();
         };
 
         void this.manager.updatePolylineData(name, points).then(finish, (error: unknown) => {
@@ -677,7 +724,17 @@ export class MarkerModule {
 
     /** Drops the edit session; the polyline keeps its stored geometry. */
     public cancelPolylineEdit(): void {
-        if (!this.polylineEdit) {
+        const edit = this.polylineEdit;
+        if (!edit) {
+            return;
+        }
+
+        // A save already in flight must finish first: tearing the session down
+        // now would drop the cancel (the game echo re-applies the edited
+        // geometry). Mark it and restore the original when the save settles.
+        // The module is going away anyway when destroyed, so no deferral.
+        if (edit.saving && !this.destroyed) {
+            edit.cancelled = true;
             return;
         }
 
@@ -713,12 +770,25 @@ export class MarkerModule {
     private showPolylineSaveFailed(): void {
         try {
             window.TacPhone.notifications.show({
-                title: t('str_3den_display3den_menubar_missionsave_textFailed'),
+                title: t('STR_ACE_Tacphone_Map_Polyline_SaveFailed'),
                 app: 'ACE_TacPhone_Map',
                 sound: 'alert',
             });
         } catch (error) {
             console.warn('Could not show the polyline save-failure notification', error);
+        }
+    }
+
+    /** A failed icon-marker create must not be console-only, like polyline saves. */
+    private notifyMarkerCreateFailed(): void {
+        try {
+            window.TacPhone.notifications.show({
+                title: t('STR_ACE_Tacphone_Map_Marker_CreateFailed'),
+                app: 'ACE_TacPhone_Map',
+                sound: 'alert',
+            });
+        } catch (error) {
+            console.warn('Could not show the marker create-failure notification', error);
         }
     }
 
@@ -793,7 +863,10 @@ export class MarkerModule {
         }
 
         const match = this.manager.getMarkerColors().find((color) => color.className === colorClassName);
-        return match?.color ?? '#ffffff';
+        // The game falls back to the black `Default` CfgMarkerColors class when
+        // no color is known (e.g. the config load failed), so the preview must
+        // match that black instead of a white line the game will not draw.
+        return match?.color ?? '#000000';
     }
 
     // ---------------------------------------------------------------------
@@ -845,6 +918,9 @@ export class MarkerModule {
 
         void resolveTerrainHeights(positions)
             .then((heights) => {
+                // One batched setter, so a whole-polyline backfill bumps the
+                // revision and marks the layer changed once, not per vertex.
+                const entries: Array<{ index: number; height: number | null }> = [];
                 for (let i = 0; i < requested.length; i++) {
                     const { index, point } = requested[i];
                     const height = heights[i];
@@ -854,9 +930,10 @@ export class MarkerModule {
 
                     const current = this.polylineDrawing.getPoint(index);
                     if (current && current[0] === point[0] && current[1] === point[1]) {
-                        this.polylineDrawing.setPointHeight(index, height);
+                        entries.push({ index, height });
                     }
                 }
+                this.polylineDrawing.setPointHeights(entries);
             })
             .catch((error: unknown) => {
                 console.warn('Failed to fetch terrain heights', error);
@@ -979,7 +1056,13 @@ export class MarkerModule {
     // ---------------------------------------------------------------------
 
     private handleMapDoubleClick = (event: MapBrowserEvent): void => {
-        if (!this.isInteractive() || this.callbacks.isDialogOpen() || this.polylineState.isActive || this.polylineEdit) {
+        if (!this.isInteractive() || this.isPickActive() || this.callbacks.isDialogOpen() || this.polylineState.isActive || this.polylineEdit) {
+            return;
+        }
+
+        // The first tap of a double tap already settled an active pick, so the
+        // double click that follows it is not a create/edit gesture.
+        if (Date.now() - this.lastPickTapAt < 500) {
             return;
         }
 
@@ -994,6 +1077,14 @@ export class MarkerModule {
             return;
         }
 
+        const polylineName = this.getEditablePolylineNameAtEvent(originalEvent);
+        if (polylineName) {
+            // The point dialog cannot edit a line; the vertex editor is the
+            // polyline's equivalent of the double-click edit.
+            this.beginPolylineEdit(polylineName);
+            return;
+        }
+
         if (this.getMarkerNameAtEvent(originalEvent)) {
             return;
         }
@@ -1004,7 +1095,17 @@ export class MarkerModule {
     private getMarkerFeatureAtEvent(event: PointerEvent | MouseEvent): FeatureLike | null {
         return this.map.forEachFeatureAtPixel(
             this.map.getEventPixel(event),
-            (candidate) => candidate,
+            (candidate) => {
+                // Shape markers are display-only: they behave like empty map
+                // for every pointer interaction (hover, drag, menu, double
+                // click). The check covers the whole polygon interior, not
+                // just its centre. Returning undefined (not false) keeps the
+                // scan going so a marker underneath a shape stays reachable.
+                if (isShapeMarker(candidate.get('shape'))) {
+                    return undefined;
+                }
+                return candidate;
+            },
             {
                 layerFilter: (layer) => this.manager.isMarkerLayer(layer),
                 hitTolerance: 6,
@@ -1022,15 +1123,29 @@ export class MarkerModule {
         return feature ? this.manager.getEditableMarkerName(feature) : null;
     }
 
-    /** Player marker name (point or polyline) under the pointer, for the menu. */
+    /**
+     * Editable player marker name (point or polyline) under the pointer, for
+     * the context menu, hover `Delete` and the touch hold.
+     */
     private getContextMarkerNameAtEvent(event: PointerEvent | MouseEvent): string | null {
         const name = this.getMarkerNameAtEvent(event);
         return isEditableMarkerName(name) ? name : null;
     }
 
+    /** Name of an editable player polyline (line geometry) under the pointer. */
+    private getEditablePolylineNameAtEvent(event: PointerEvent | MouseEvent): string | null {
+        const name = this.getContextMarkerNameAtEvent(event);
+        return name !== null && this.manager.isPolylineMarker(name) ? name : null;
+    }
+
     /** Read-only maps (GPS) draw markers but accept no marker interaction. */
     private isInteractive(): boolean {
         return this.callbacks.isInteractive?.() !== false;
+    }
+
+    /** True while a pickPosition() pick takes over map taps. */
+    private isPickActive(): boolean {
+        return this.callbacks.isPickActive?.() === true;
     }
 
     private setDragPanActive(active: boolean): void {
@@ -1083,16 +1198,26 @@ export class MarkerModule {
             return;
         }
 
-        const name = this.getEditableMarkerNameAtEvent(event);
+        const name = this.getContextMarkerNameAtEvent(event);
         if (name === this.hoveredMarkerName) {
             return;
         }
 
         this.hoveredMarkerName = name;
-        this.setMapCursor(name ? 'grab' : '');
+        this.setMapCursor(name ? this.hoverCursorFor(name) : '');
+    }
+
+    /** Cursor for a hovered editable marker: points can be dragged, lines cannot. */
+    private hoverCursorFor(name: string): string {
+        return this.manager.isPolylineMarker(name) ? 'pointer' : 'grab';
     }
 
     private handleViewportPointerLeave = (): void => {
+        if (this.isPickActive()) {
+            this.pickTapStart = null;
+            return;
+        }
+
         if (this.polylineState.isActive) {
             this.finishPolylineStroke();
             this.polylineTapStart = null;
@@ -1109,7 +1234,7 @@ export class MarkerModule {
     };
 
     private handleViewportContextMenu = (event: MouseEvent): void => {
-        if (!this.isInteractive()) {
+        if (!this.isInteractive() || this.isPickActive()) {
             return;
         }
 
@@ -1136,7 +1261,7 @@ export class MarkerModule {
     };
 
     private handleWindowKeyDown = (event: KeyboardEvent): void => {
-        if (!this.isInteractive() || this.callbacks.isDialogOpen()) {
+        if (!this.isInteractive() || this.isPickActive() || this.callbacks.isDialogOpen()) {
             return;
         }
 
@@ -1221,7 +1346,10 @@ export class MarkerModule {
     }
 
     private beginMarkerMove(hold: MarkerHoldState): void {
-        if (!this.manager.beginMarkerMove(hold.name)) {
+        // Polylines have no whole-line drag; the hold only arms the menu, so
+        // the map keeps panning when the finger moves.
+        const polyline = this.manager.isPolylineMarker(hold.name);
+        if (!polyline && !this.manager.beginMarkerMove(hold.name)) {
             return;
         }
 
@@ -1238,8 +1366,10 @@ export class MarkerModule {
             pointerType: hold.pointerType,
         };
 
-        this.setDragPanActive(false);
-        this.setMapCursor('grabbing');
+        if (!polyline) {
+            this.setDragPanActive(false);
+            this.setMapCursor('grabbing');
+        }
 
         if (hold.pointerType !== 'mouse') {
             this.clearMarkerMenuTimer();
@@ -1285,6 +1415,13 @@ export class MarkerModule {
     }
 
     private handleMapPointerDown = (event: PointerEvent): void => {
+        if (this.isPickActive()) {
+            // While picking, the tap belongs to the pick: no marker hold,
+            // long-press or create dialog can start for this press.
+            this.handlePickPointerDown(event);
+            return;
+        }
+
         if (!this.isInteractive() || !event.isPrimary || this.callbacks.isDialogOpen()) {
             return;
         }
@@ -1336,7 +1473,9 @@ export class MarkerModule {
 
         this.cancelLongPress();
 
-        const markerName = this.getEditableMarkerNameAtEvent(event);
+        // Touch holds arm the menu for polylines too (no whole-line drag).
+        const markerName = this.getEditableMarkerNameAtEvent(event)
+            ?? this.getEditablePolylineNameAtEvent(event);
         if (markerName) {
             this.startMarkerHold(markerName, event, MARKER_MOVE_HOLD_MS);
             return;
@@ -1378,7 +1517,7 @@ export class MarkerModule {
      */
     private handleVertexPointerDownCapture = (event: PointerEvent): void => {
         const edit = this.polylineEdit;
-        if (!edit || edit.saving || !event.isPrimary || this.callbacks.isDialogOpen() || !this.isInteractive()) {
+        if (!edit || edit.saving || !event.isPrimary || this.callbacks.isDialogOpen() || this.isPickActive() || !this.isInteractive()) {
             return;
         }
 
@@ -1441,6 +1580,13 @@ export class MarkerModule {
     }
 
     private handleMapPointerMove = (event: PointerEvent): void => {
+        if (this.isPickActive()) {
+            // No marker hover cursor or long-press tracking while picking; the
+            // crosshair the pick set stays in place.
+            this.handlePickPointerMove(event);
+            return;
+        }
+
         if (!this.isInteractive()) {
             return;
         }
@@ -1528,6 +1674,11 @@ export class MarkerModule {
     }
 
     private handleMapPointerUp = (event: PointerEvent): void => {
+        if (this.isPickActive()) {
+            this.handlePickPointerUp(event);
+            return;
+        }
+
         if (!this.isInteractive()) {
             return;
         }
@@ -1607,7 +1758,7 @@ export class MarkerModule {
         this.markerMoveState = null;
 
         if (this.hoveredMarkerName) {
-            this.setMapCursor('grab');
+            this.setMapCursor(this.hoverCursorFor(this.hoveredMarkerName));
         } else {
             this.resetMapCursor();
         }
@@ -1624,5 +1775,76 @@ export class MarkerModule {
         }
 
         this.longPressStart = null;
+    }
+
+    // ---------------------------------------------------------------------
+    // Pick interactions (MapApi.pickPosition)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Records a pick tap candidate on the primary button. The marker hit-test
+     * runs now, so the reported marker name matches what the user pressed.
+     * Panning still works: OpenLayers' DragPan gets the same press, and a
+     * movement beyond the tap tolerance simply cancels the candidate.
+     */
+    private handlePickPointerDown(event: PointerEvent): void {
+        if (!event.isPrimary) {
+            return;
+        }
+
+        if (event.pointerType === 'mouse' && event.button !== 0) {
+            return;
+        }
+
+        if (event.target instanceof Element && event.target.closest('.ol-overlaycontainer-stopevent')) {
+            return;
+        }
+
+        // The marker dialog is closed while picking, but never start a tap for
+        // a press on an open overlay.
+        if (this.callbacks.isDialogOpen()) {
+            return;
+        }
+
+        const coordinate = this.map.getEventCoordinate(event);
+        if (!coordinate) {
+            return;
+        }
+
+        this.pickTapStart = {
+            pointerId: event.pointerId,
+            x: event.clientX,
+            y: event.clientY,
+            coordinate: [coordinate[0], coordinate[1]],
+            markerName: this.getMarkerNameAtEvent(event),
+        };
+    }
+
+    private handlePickPointerMove(event: PointerEvent): void {
+        const start = this.pickTapStart;
+        if (
+            start
+            && event.pointerId === start.pointerId
+            && hasMovedBeyondTolerance(start.x, start.y, event)
+        ) {
+            // A drag, not a tap: cancel the candidate and let the pan finish.
+            this.pickTapStart = null;
+        }
+    }
+
+    private handlePickPointerUp(event: PointerEvent): void {
+        const start = this.pickTapStart;
+        if (!start || event.pointerId !== start.pointerId) {
+            return;
+        }
+
+        this.pickTapStart = null;
+
+        if (event.type === 'pointercancel' || hasMovedBeyondTolerance(start.x, start.y, event)) {
+            return;
+        }
+
+        this.lastPickTapAt = Date.now();
+        this.callbacks.onPickTap(start.coordinate, start.markerName);
     }
 }

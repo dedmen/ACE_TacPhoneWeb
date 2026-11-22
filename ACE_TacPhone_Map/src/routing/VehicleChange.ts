@@ -13,6 +13,8 @@ export const VEHICLE_DEBOUNCE_MS = 350;
 
 export interface ParsedVehicleChange {
     detectedMode: TravelMode;
+    /** Vehicle config class name reported by the game; empty on foot. */
+    vehicleClass: string;
     waterCapable: boolean;
     performance: VehiclePerformance;
 }
@@ -67,10 +69,12 @@ export function parseVehicleChange(
 
     const source = payload as Record<string, unknown>;
     const detectedMode = isTravelMode(source.mode) ? source.mode : fallbackMode;
+    const vehicleClass = typeof source.vehicleClass === 'string' ? source.vehicleClass : '';
     const performance = readPerformance(source.performance);
 
     return {
         detectedMode,
+        vehicleClass,
         waterCapable: source.waterCapable === true || performance.canFloat === true,
         performance,
     };

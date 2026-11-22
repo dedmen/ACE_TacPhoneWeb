@@ -1,0 +1,109 @@
+/* Bottom-right corner, below the polyline controls; the GPS mode keeps the
+   bottom-right for its cards, and the button only renders when interactive. */
+.tools_container {
+  position: absolute;
+  bottom: 15px;
+  right: 15px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-family: var(--tp-font-ui);
+}
+
+/* Same square field button as the layer switcher and polyline controls. */
+.tools_btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: var(--tp-radius-sm);
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line);
+  color: var(--tp-text);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--tp-font-size);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  transition: background-color var(--tp-duration) var(--tp-ease),
+    border-color var(--tp-duration) var(--tp-ease);
+}
+
+.tools_btn:hover {
+  background: var(--tp-raised);
+}
+
+.tools_btn:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: 1px;
+}
+
+.tools_btn.active {
+  background: var(--tp-accent-soft);
+  border-color: var(--tp-line-strong);
+  color: var(--tp-accent);
+}
+
+/* Opens above the button (the corner is at the bottom of the map). */
+.tools_menu {
+  position: absolute;
+  bottom: 48px;
+  right: 0;
+  min-width: 184px;
+  padding: var(--tp-space-3);
+  box-sizing: border-box;
+  background: var(--tp-surface);
+  border: 1px solid var(--tp-line-strong);
+  border-radius: var(--tp-radius-sm);
+  box-shadow: var(--tp-shadow-float);
+  color: var(--tp-text);
+  animation: tools_menu_pop_in var(--tp-duration) var(--tp-ease);
+}
+
+.tools_menu_heading {
+  padding: var(--tp-space-2) var(--tp-space-4) var(--tp-space-3);
+  margin-bottom: var(--tp-space-2);
+  border-bottom: 1px solid var(--tp-line);
+  font-size: var(--tp-font-size-label);
+  font-weight: 700;
+  letter-spacing: var(--tp-tracking-label);
+  text-transform: uppercase;
+  color: var(--tp-text-muted);
+  user-select: none;
+}
+
+.tools_menu_item {
+  width: 100%;
+  min-height: var(--tp-touch);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding: var(--tp-space-4);
+  border: none;
+  border-radius: var(--tp-radius-sm);
+  background: transparent;
+  color: var(--tp-text);
+  font-family: var(--tp-font-ui);
+  font-size: var(--tp-font-size);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.tools_menu_item:hover {
+  background: var(--tp-raised);
+}
+
+.tools_menu_item:focus-visible {
+  outline: 2px solid var(--tp-focus);
+  outline-offset: -2px;
+}
+
+@keyframes tools_menu_pop_in {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}

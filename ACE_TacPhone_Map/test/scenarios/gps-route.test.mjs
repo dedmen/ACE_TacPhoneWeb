@@ -125,6 +125,25 @@ export async function run({ pageUrl, options, log }) {
         near(distance(point(seeded), origin), 0, 0.001, 'The seeded fix should be the player position');
         log?.(`Seeded fix at ${origin[0].toFixed(0)},${origin[1].toFixed(0)} (heading 0, speed 0)`);
 
+        // Subscribe to the public GPS service exactly like another app would.
+        // The recorded events are read back after each navigation step.
+        await page.waitForFunction(
+            () => window.TacPhone.interApp.list('gps').length > 0,
+            null,
+            { timeout: 10000 },
+        );
+        await page.evaluate(() => {
+            const api = window.TacPhone.interApp.list('gps')[0]?.api;
+            window.__TACPHONE_GPS_EVENTS__ = [];
+            window.__TACPHONE_GPS_UNSUBSCRIBE__ = api?.subscribeRouteEvents?.((event) => {
+                window.__TACPHONE_GPS_EVENTS__.push(event);
+            });
+        });
+        assert(
+            await page.evaluate(() => typeof window.__TACPHONE_GPS_UNSUBSCRIBE__ === 'function'),
+            'The GPS service must expose subscribeRouteEvents()',
+        );
+
         // Debug-only viewport scan: it must produce a grid and a cost layer
         // without planning a route.
         const debugToggle = page.getByTestId('gps-debug-toggle');
@@ -161,7 +180,7 @@ export async function run({ pageUrl, options, log }) {
         }
 
         // ---- 1. waypoints by map click ---------------------------------
-        const addLabel = await gpsT(page, 'STR_ACE_Tacphone_Map_Gps_Route_AddWaypoint');
+        const addLabel = await gpsT(page, 'str_hc_menu_wpadd');
         const clearLabel = await gpsT(page, 'str_disp_arcmap_clear');
         const hintText = await gpsT(page, 'STR_ACE_Tacphone_Map_Gps_Route_PlanningHint');
 
@@ -443,7 +462,7 @@ export async function run({ pageUrl, options, log }) {
             page,
             hoverLeg.kind === 'water'
                 ? 'STR_ACE_Tacphone_Map_Gps_LegInfo_Swim'
-                : 'STR_ACE_Tacphone_Map_Gps_LegInfo_Land',
+                : 'str_a3_showcase_faction_blufor_ground_title',
         );
         assert(
             legInfoText.includes(kindLabel),
@@ -859,6 +878,54 @@ export async function run({ pageUrl, options, log }) {
         equal(clearedArrival.waypoints.length, 0, 'Arrival auto-clear should remove the waypoints');
         equal(clearedArrival.planning, false, 'Arrival auto-clear should leave planning mode');
         log?.('Arrival kept the badge for 10 s, then cleared the route and planning');
+
+        // The public service must have published both the reached waypoint and
+        // the completed route before the route was cleared.
+        const arrivalEvents = await page.evaluate(() => window.__TACPHONE_GPS_EVENTS__ ?? []);
+        const reachedEvent = arrivalEvents.filter((event) => event.kind === 'waypointReached').at(-1);
+        assert(reachedEvent, 'Arrival must publish a waypointReached routing event');
+        equal(reachedEvent.waypointIndex, 0, 'The destination is the first waypoint');
+        equal(reachedEvent.remainingWaypoints, 0, 'No waypoints remain after arrival');
+        assert(reachedEvent.revision > 0, 'Routing events carry the route revision');
+        const completedEvent = arrivalEvents.filter((event) => event.kind === 'routeCompleted').at(-1);
+        assert(completedEvent, 'Arrival must publish a routeCompleted routing event');
+        equal(completedEvent.revision, reachedEvent.revision, 'Both arrival events describe one route');
+        assert(
+            Number.isFinite(completedEvent.at) && completedEvent.at > 0,
+            'The routeCompleted event carries its completion timestamp',
+        );
+
+        // Replacing a route is published as routeReplanned with the old/new
+        // revision and summary.
+        const replanTarget = pointAt(origin, { angleDeg: 0, distanceM: 500, bounds });
+        await gpsCall(page, 'setMode', 'air');
+        await gpsCall(page, 'setWaypoints', [replanTarget]);
+        equal(await gpsCall(page, 'calculateRoute'), true, 'The replan test route should plan');
+        const revisionBeforeReplan = await page.evaluate(
+            () => window.TacPhone.interApp.list('gps')[0]?.api?.getRouteRevision() ?? 0,
+        );
+        assert(revisionBeforeReplan > 0, 'An active route has a non-zero revision');
+        await gpsCall(page, 'recalculate');
+        await page.waitForFunction(
+            (revision) => (window.__TACPHONE_GPS_EVENTS__ ?? [])
+                .some((event) => event.kind === 'routeReplanned' && event.previousRevision === revision),
+            revisionBeforeReplan,
+            { timeout: 10000 },
+        );
+        const replannedEvent = (await page.evaluate(
+            () => window.__TACPHONE_GPS_EVENTS__ ?? [],
+        )).filter((event) => event.kind === 'routeReplanned').at(-1);
+        equal(replannedEvent.reason, 'manual', 'A user recalculation is a manual replan');
+        assert(
+            replannedEvent.revision > replannedEvent.previousRevision,
+            'A replanned route gets a new revision',
+        );
+        assert(
+            Number.isFinite(replannedEvent.previous.distance) && Number.isFinite(replannedEvent.distance),
+            'The replan event carries the old and new distance',
+        );
+        await gpsCall(page, 'clearWaypoints');
+        log?.('GPS routing events published waypointReached, routeCompleted and routeReplanned');
 
         // ---- 7b. long ground route and turn indicator -------------------
         const longGoal = pointAt(origin, { angleDeg: 90, distanceM: 5000, bounds });

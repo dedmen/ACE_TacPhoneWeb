@@ -36,12 +36,16 @@ import {
     MAP_SERVICE,
     MAP_SERVICE_VERSION,
     type GpsApi,
+    type GpsRoutingEventListener,
     type GpsStartRouteOptions,
     type MapApi,
     type MapBoundingBox,
     type MapFlyToOptions,
     type MapFocusMarkerOptions,
+    type MapPickPositionOptions,
+    type MapPickPositionResult,
 } from './api';
+import { MapPick } from './MapPick';
 import {
     registerMapViewTestProbe,
     unregisterMapViewTestProbe,
@@ -50,6 +54,7 @@ import {
 } from './MapMarkers/MapTestHooks';
 import { PriorityMap } from './layers/PriorityMap';
 import { TerrainLayerPipeline, type TerrainTileSettings } from './layers/TerrainLayerPipeline';
+import { withAlpha } from './MapTheme';
 import { t } from './i18n';
 
 // The view's zoom-out limit must not depend on the user's tile size: a 512 px
@@ -58,24 +63,50 @@ const VIEW_REFERENCE_TILE_SIZE = 256;
 // Placeholder size until the terrain layers report the real one.
 const INITIAL_TERRAIN_EXTENT: [number, number, number, number] = [0, 0, 30720, 30720];
 
-/** Temporary glowing outline used by `flyTo({ highlight: true })`. */
-const FLY_TO_HIGHLIGHT_STYLE = [
-    new Style({
-        stroke: new Stroke({ color: 'rgba(34, 211, 238, 0.30)', width: 16 }),
-        fill: new Fill({ color: 'rgba(34, 211, 238, 0.10)' }),
-    }),
-    new Style({
-        stroke: new Stroke({ color: 'rgba(34, 211, 238, 0.95)', width: 3 }),
-        fill: new Fill({ color: 'rgba(34, 211, 238, 0.06)' }),
-    }),
-];
+/**
+ * One terrain request per page: the game terrain does not change while the
+ * page is open, and a StrictMode double-mount (or a second Map panel) would
+ * otherwise queue a duplicate `LoadGameTerrain` on the game side. Callers
+ * that join an in-flight load wait for its final payload; only the initiating
+ * instance receives the incremental progress layers.
+ */
+let sharedTerrainLoad: Promise<TerrainData> | null = null;
+
+/**
+ * Temporary outline used by `flyTo({ highlight: true })`. It is built from the
+ * active palette accent so the map follows the display variant; the geometry
+ * and the low/high two-stroke treatment are unchanged.
+ */
+function createFlyToHighlightStyle(): Style[] {
+    const palette = window.TacPhone.theme.palette();
+
+    return [
+        new Style({
+            stroke: new Stroke({ color: withAlpha(palette.accent, 0.30), width: 16 }),
+            fill: new Fill({ color: withAlpha(palette.accent, 0.10) }),
+        }),
+        new Style({
+            stroke: new Stroke({ color: withAlpha(palette.accent, 0.95), width: 3 }),
+            fill: new Fill({ color: withAlpha(palette.accent, 0.06) }),
+        }),
+    ];
+}
 const FLY_TO_HIGHLIGHT_MS = 2600;
 const FLY_TO_FIT_MARGIN_PX = 48;
+/** Screen-space size of the glow drawn at a picked point. */
+const PICK_HIGHLIGHT_SIZE_PX = 48;
 
 interface MapState {
   layerSwitcherIsOpen: boolean;
   terrainError: string | null;
   terrainData: TerrainData | null;
+  /** Active pickPosition() pick; null when no pick is active. */
+  pick: { allowMarkers: boolean } | null;
+  /**
+   * True once the imperative OpenLayers map exists; the state bump re-renders
+   * so the layer switcher and marker overlay receive the live instance.
+   */
+  mapReady: boolean;
 }
 
 class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState> {
@@ -115,12 +146,19 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
     /** Unregister function for the GPS-only API (GPS panels only). */
     private unregisterGpsApi: (() => void) | undefined;
 
+    /** Pick state machine behind MapApi.pickPosition(); owned by the component. */
+    private mapPick = new MapPick();
+    /** Viewport cursor saved while a pick is active (restored on exit). */
+    private pickPreviousCursor: string | null = null;
+
     constructor(props: AppProps) {
         super(props);
         this.state = {
             layerSwitcherIsOpen: false,
             terrainError: null,
             terrainData: null,
+            pick: null,
+            mapReady: false,
         };
     }
 
@@ -209,6 +247,10 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
 
         registerMapViewTestProbe(this);
 
+        // Esc cancels an active pick; the listener is cheap to keep mounted
+        // and checks the pick state itself.
+        window.addEventListener('keydown', this.handlePickKeyDown);
+
         this.renderSettings = readMapRenderSettings();
 
         var projection = new Projection({
@@ -241,7 +283,7 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
         this.highlightSource = new VectorSource();
         this.highlightLayer = new VectorLayer({
             source: this.highlightSource,
-            style: FLY_TO_HIGHLIGHT_STYLE,
+            style: createFlyToHighlightStyle(),
             zIndex: 100,
         });
         map.addLayer(this.highlightLayer);
@@ -249,13 +291,14 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
         // Options changed from the host Options panel apply to the live map.
         this.unsubscribeOptions = onMapRenderSettingsChanged(this.applyRenderSettings);
 
-        // The map instance is imperative, so re-render to hand it to the layer
-        // switcher and marker overlay. Register the Map API only after that
-        // commit, so focusMarker() can reach the mounted marker module.
-        this.forceUpdate(() => {
-            if (this.map) {
-                this.buildAndRegisterMapApi();
-            }
+        // The map instance is imperative, so a state bump is needed to hand
+        // it to the layer switcher and marker overlay. The registration runs
+        // in the post-commit callback of that bump: it fires after the
+        // overlay's layout effect has created the marker module, so
+        // focusMarker() can reach it. buildAndRegisterMapApi() is a no-op if
+        // the map is already gone (unmounted before the commit).
+        this.setState({ mapReady: true }, () => {
+            this.buildAndRegisterMapApi();
         });
 
         // Double-click zoom and rotation are removed: the map stays north-up,
@@ -281,7 +324,9 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
     private startTerrainLoad(): void {
         const loadToken = ++this.terrainLoadToken;
 
-        void window.TacPhone.networking
+        // Join the in-flight request when one exists instead of firing a
+        // second; a failed load is dropped so a later mount can retry.
+        const load = (sharedTerrainLoad ??= window.TacPhone.networking
             .LoadGameTerrain(
                 { drawTreeObjects: false, layerMountains: true, simpleRoads: true },
                 (progress) => {
@@ -289,7 +334,9 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
                         this.receiveTerrainLayer(progress);
                     }
                 },
-            )
+            ));
+
+        void load
             .then((terrain) => {
                 if (!this.map || loadToken !== this.terrainLoadToken) {
                     return;
@@ -298,6 +345,7 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
                 this.applyTerrainLayers(terrain);
             })
             .catch((error: unknown) => {
+                sharedTerrainLoad = null;
                 if (loadToken !== this.terrainLoadToken) {
                     return;
                 }
@@ -455,6 +503,9 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
             : new Circle(center, Math.max((resolution ?? 1) * 80, 1));
 
         source.addFeature(new Feature({ geometry }));
+        // A display-variant switch can happen after mount; resolving the
+        // accent here keeps the glow in step with the active variant.
+        this.highlightLayer?.setStyle(createFlyToHighlightStyle());
         this.highlightState = {
             active: true,
             kind: bbox ? 'box' : 'circle',
@@ -491,6 +542,8 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
          * - isReady(): check if API is available
          * - hasMarker(name): check if a marker exists
          * - focusMarker(name): fly to a marker, resolving false when it is gone
+         * - pickPosition(options?): enter pick mode, resolving a position or
+         *   marker result, or null on cancel/timeout/unmount
          */
         const api: MapApi = {
             flyTo: (options: MapFlyToOptions) => {
@@ -526,6 +579,9 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
             focusMarker: (name: string, options?: MapFocusMarkerOptions) => {
                 return this.markerUiRef.current?.focusMarker(name, options) ?? Promise.resolve(false);
             },
+            pickPosition: (options?: MapPickPositionOptions) => {
+                return this.enterPickMode(options);
+            },
         };
 
         this.unregisterMapApi = window.TacPhone.interApp.register(this.props.panel, {
@@ -547,6 +603,13 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
                     return this.gpsUiRef.current?.startRouteTo(position, options)
                         ?? Promise.resolve(false);
                 },
+                subscribeRouteEvents: (listener: GpsRoutingEventListener) => {
+                    return this.gpsUiRef.current?.subscribeRouteEvents(listener)
+                        ?? (() => undefined);
+                },
+                getRouteRevision: () => {
+                    return this.gpsUiRef.current?.getRouteRevision() ?? 0;
+                },
             };
 
             this.unregisterGpsApi = window.TacPhone.interApp.register(this.props.panel, {
@@ -555,6 +618,156 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
                 api: gpsApi,
             });
         }
+    }
+
+    // -----------------------------------------------------------------
+    // Pick mode (MapApi.pickPosition)
+    // -----------------------------------------------------------------
+
+    /**
+     * Enters pick mode for `MapApi.pickPosition()`, or joins the single
+     * pending pick when one is already active: the mode's options and its
+     * timeout clock stay the entering caller's, so nothing is re-entered.
+     */
+    private enterPickMode(options?: MapPickPositionOptions): Promise<MapPickPositionResult | null> {
+        const allowMarkers = options?.allowMarkers === true;
+        const wasActive = this.mapPick.isActive();
+        const promise = this.mapPick.pickPosition(allowMarkers);
+
+        // The 120 s safety timeout settles the state machine with no UI hook:
+        // clear the banner and crosshair whenever the pick ends, whichever
+        // path settles it. The settle/cancel paths already call
+        // clearPickMode(), and it is idempotent.
+        promise.finally(() => {
+            if (!this.mapPick.isActive()) {
+                this.clearPickMode();
+            }
+        });
+
+        if (wasActive) {
+            return promise;
+        }
+
+        const initial = options?.initial;
+        if (initial !== undefined && Number.isFinite(initial[0]) && Number.isFinite(initial[1])) {
+            // Jump (no animation) to the requested center before the user taps.
+            this.flyToCoordinate({ x: initial[0], y: initial[1], animate: false });
+        }
+
+        const viewport = this.map?.getViewport();
+        if (viewport) {
+            this.pickPreviousCursor = viewport.style.cursor;
+            viewport.style.cursor = 'crosshair';
+        }
+
+        this.setState({ pick: { allowMarkers } });
+
+        return promise;
+    }
+
+    /** Removes the pick-mode UI (banner, crosshair) once a pick settles. */
+    private clearPickMode(): void {
+        const viewport = this.map?.getViewport();
+        if (viewport && this.pickPreviousCursor !== null) {
+            viewport.style.cursor = this.pickPreviousCursor;
+        }
+        this.pickPreviousCursor = null;
+
+        if (this.state.pick !== null) {
+            this.setState({ pick: null });
+        }
+    }
+
+    /**
+     * Marker-module tap report while a pick is active: an empty-map tap
+     * settles with the tapped world position; a marker tap settles with the
+     * marker when this pick allows markers, otherwise it is suspended.
+     */
+    private handlePickTap = (coordinate: [number, number], markerName: string | null): void => {
+        const pick = this.state.pick;
+        if (pick === null || !this.mapPick.isActive()) {
+            return;
+        }
+
+        if (markerName !== null) {
+            if (!pick.allowMarkers) {
+                // Marker interactions are suspended for this pick: a marker
+                // tap neither resolves the pick nor starts a menu or drag.
+                return;
+            }
+
+            // Snapshot the marker properties at tap time; a marker deleted in
+            // the meantime simply does not resolve.
+            const data = this.markerUiRef.current?.getMarkerData(markerName);
+            if (!data) {
+                return;
+            }
+
+            this.showPickHighlight(data.position);
+            this.settlePick({ kind: 'marker', marker: data.name, name: data.label, position: data.position });
+            return;
+        }
+
+        this.showPickHighlight(coordinate);
+        this.settlePick({ kind: 'position', position: coordinate });
+    };
+
+    /** Settles the shared pick with a result and leaves pick mode. */
+    private settlePick(result: MapPickPositionResult): void {
+        if (result.kind === 'marker') {
+            this.mapPick.resolveMarker(result.marker, result.name, result.position);
+        } else {
+            this.mapPick.resolvePosition(result.position);
+        }
+
+        this.clearPickMode();
+    }
+
+    /** The banner's cancel button. */
+    private cancelPick = (): void => {
+        if (this.mapPick.isActive()) {
+            this.mapPick.cancel();
+        }
+        this.clearPickMode();
+    };
+
+    /**
+     * Esc cancels the pick. While the marker dialog is open, its own Esc
+     * handler runs first: the dialog closes, the pick stays active.
+     */
+    private handlePickKeyDown = (event: KeyboardEvent): void => {
+        if (event.key !== 'Escape') {
+            return;
+        }
+
+        if (this.state.pick === null || !this.mapPick.isActive()) {
+            return;
+        }
+
+        if (this.markerUiRef.current?.isDialogOpen() === true) {
+            return;
+        }
+
+        this.cancelPick();
+    };
+
+    /**
+     * Draws the temporary glowing box at a picked point, reusing the fly-to
+     * highlight layer and its auto-clear timeout.
+     */
+    private showPickHighlight(position: [number, number]): void {
+        const map = this.map;
+        const resolution = map?.getView().getResolution();
+        if (!map || typeof resolution !== 'number' || !Number.isFinite(resolution) || resolution === 0) {
+            return;
+        }
+
+        const half = (PICK_HIGHLIGHT_SIZE_PX * resolution) / 2;
+        this.showFlyToHighlight(
+            [position[0] - half, position[1] - half, position[0] + half, position[1] + half],
+            position,
+            resolution,
+        );
     }
 
     /**
@@ -609,6 +822,15 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
 
     componentWillUnmount(): void {
         unregisterMapViewTestProbe(this);
+        window.removeEventListener('keydown', this.handlePickKeyDown);
+
+        // An unmount resolves every pending pickPosition() caller with null;
+        // the pick-mode UI (banner, crosshair) goes away with the DOM.
+        if (this.mapPick.isActive()) {
+            this.mapPick.cancel();
+        }
+        this.pickPreviousCursor = null;
+
         this.clearFlyToHighlight();
 
         if (this.highlightLayer) {
@@ -984,6 +1206,8 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
                     flyTo={(options) => this.flyToCoordinate(options)}
                     onRequestCloseLayers={this.closeLayerSwitcherMenu}
                     interactive={!this.isGps}
+                    pickActive={this.state.pick !== null}
+                    onPickTap={this.handlePickTap}
                 />
 
                 {this.isGps && (
@@ -996,23 +1220,25 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
                     />
                 )}
 
+                {this.state.pick !== null && (
+                    <div className={styles.pickBanner} role="status">
+                        <span className={styles.pickBannerText}>
+                            {this.state.pick.allowMarkers
+                                ? t('STR_ACE_Tacphone_Map_Pick_ChooseMarker')
+                                : t('STR_ACE_Tacphone_Map_Pick_Choose')}
+                        </span>
+                        <button
+                            type="button"
+                            className={styles.pickBannerCancel}
+                            onClick={this.cancelPick}
+                        >
+                            {t('STR_3DEN_Display3DEN_ControlsHint_Cancel')}
+                        </button>
+                    </div>
+                )}
+
                 {this.state.terrainError && (
-                    <div
-                        role="alert"
-                        style={{
-                            position: 'absolute',
-                            top: 15,
-                            left: 15,
-                            zIndex: 1000,
-                            maxWidth: 'calc(100% - 30px)',
-                            padding: '8px 12px',
-                            border: '1px solid #fca5a5',
-                            borderRadius: 4,
-                            background: '#fee2e2',
-                            color: '#991b1b',
-                            fontSize: 13,
-                        }}
-                    >
+                    <div role="alert" className={styles.terrainError}>
                         {t('STR_ACE_Tacphone_Map_TerrainError')}: {this.state.terrainError}
                     </div>
                 )}

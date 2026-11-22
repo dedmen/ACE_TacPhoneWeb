@@ -21,6 +21,13 @@ import { DEFAULT_PAGE_URL, browserChannel } from '../../ACE_TacPhone_Main/test/l
 import { DEFAULT_URL, WsClient } from '../../ACE_TacPhone_Main/test/lib/ws-client.mjs';
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import {
+    armScriptErrorGuard,
+    finishScriptErrorGuard,
+    openGuardClient,
+    reportScriptErrors,
+} from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
+import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
 
 import * as markerProtocol from './scenarios/marker-protocol.test.mjs';
 import * as markerChannels from './scenarios/marker-channels.test.mjs';
@@ -267,6 +274,9 @@ async function main() {
 
     let client;
     let connected = false;
+    let guardClient = null;
+    let scriptErrorGuard;
+    let playerGuard;
 
     try {
         if (scenarios.some((scenario) => scenario.kind === 'node')) {
@@ -288,6 +298,22 @@ async function main() {
                 `Game: ${info?.terrainName ?? '?'} / ${info?.missionName ?? '?'} ` +
                     `(version ${info?.gameVersion ?? '?'}, debug ${info?.debug === true})`,
             );
+        }
+
+        // The guard rides the suite client, or a dedicated one for
+        // browser-only runs where no client was opened.
+        guardClient = client ?? await openGuardClient(options.url, { timeout: options.timeout });
+        scriptErrorGuard = guardClient
+            ? await armScriptErrorGuard(guardClient, { timeout: options.timeout })
+            : null;
+        if (scriptErrorGuard && !scriptErrorGuard.armed) {
+            console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
+        }
+        playerGuard = guardClient
+            ? await armPlayerGuard(guardClient, { timeout: options.timeout })
+            : null;
+        if (playerGuard && !playerGuard.armed) {
+            console.log(`Player guard: not armed (${playerGuard.reason})`);
         }
 
         const results = [];
@@ -336,7 +362,18 @@ async function main() {
             process.exitCode = 1;
         }
     } finally {
+        const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
+        await finishPlayerGuard(playerGuard, { timeout: 5000 });
+
+        if (guardClient && guardClient !== client) {
+            await guardClient.close().catch(() => {});
+        }
         await client?.close().catch(() => {});
+
+        if (guardResult?.errors?.length) {
+            reportScriptErrors(guardResult.errors);
+            process.exitCode = 1;
+        }
     }
 }
 

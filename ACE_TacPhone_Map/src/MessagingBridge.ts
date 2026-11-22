@@ -6,17 +6,32 @@
  * structural copies of the parts of `MessagingApp/src/api.ts` this app uses.
  * Keep them in sync with that contract; do not import it across app folders.
  *
- * Two flows live here:
+ * Flows that live here:
  * - `shareMarkerToMessenger()` turns an icon marker into a `map.marker` chat
  *   object and hands it to `MessengerApi.shareObject()`.
  * - `registerMarkerObjectRenderer()` registers a renderer for `map.marker`
  *   while a Messenger panel is mounted, so clicking such a card focuses the
  *   marker through `MapApi.focusMarker()`.
+ * - `shareGpsRouteToMessenger()` + `registerGpsRouteObjectRenderer()` own the
+ *   `map.gps_route` and `map.position` cards; their renderers are registered
+ *   with the GPS panel only, so the route actions are unavailable without it.
  */
 
-import { GPS_SERVICE, type GpsApi, type MapFocusMarkerOptions } from './api';
+import { GPS_SERVICE, MAP_SERVICE, type GpsApi, type MapFocusMarkerOptions } from './api';
 import { t } from './i18n';
 import { formatSharedSummary } from './MapGps/GpsFormat';
+import {
+    GPS_ROUTE_OBJECT_KIND,
+    GPS_ROUTE_OBJECT_VERSION,
+    buildGpsRouteAction,
+    readGpsRouteObjectData,
+    type GpsRouteObjectData,
+} from './MapGps/GpsRouteChatObject';
+import {
+    POSITION_OBJECT_KIND,
+    formatPosition,
+    readPositionObjectData,
+} from './MapGps/PositionChatObject';
 
 /** App name in `ace_tacphone_apps`; key of `window.TacPhone.apps.knownApps`. */
 export const MESSENGER_APP_NAME = 'Messaging';
@@ -32,9 +47,6 @@ export const MAP_APP_NAME = 'ACE_TacPhone_Map';
 
 /** Panel id of this app, used as the routing target of a marker action. */
 export const MAP_PANEL_ID = 'ACE_TacPhone_Map';
-
-/** Service name registered by a Map panel. */
-const MAP_SERVICE_NAME = 'map';
 
 /** Chat object kind of a shared map marker. */
 export const MARKER_OBJECT_KIND = 'map.marker';
@@ -53,6 +65,12 @@ export interface ChatObjectPreview {
     /** Game texture path or data URL. */
     icon?: string;
     color?: string;
+    /**
+     * Optional label of the card's activation action, rendered instead of the
+     * generic open icon. The `map.position` renderer supplies it while a GPS
+     * panel is mounted.
+     */
+    actionLabel?: string;
 }
 
 /** Generic click action of a chat object, routed through the host. */
@@ -151,7 +169,7 @@ export function buildMarkerChatObject(marker: MarkerChatPayload): ChatObject {
         data,
         preview: buildMarkerPreview(marker),
         action: {
-            service: MAP_SERVICE_NAME,
+            service: MAP_SERVICE,
             panelId: MAP_PANEL_ID,
             method: 'focusMarker',
             args: [
@@ -291,7 +309,7 @@ const markerObjectRenderer: MessengerObjectRenderer = {
         }
 
         const info = await window.TacPhone.interApp.resolveAsync({
-            service: MAP_SERVICE_NAME,
+            service: MAP_SERVICE,
             panelId: MAP_PANEL_ID,
             openIfMissing: true,
         });
@@ -323,7 +341,10 @@ let unregisterRenderer: (() => void) | undefined;
 function attachRenderer(): void {
     const api = getMessengerApi();
 
-    if (registeredApi === api && unregisterRenderer) {
+    // The guard must not depend on the unregister function: when
+    // registerObjectRenderer returns falsy, keying on it would re-register the
+    // renderer on every registry change.
+    if (registeredApi === api) {
         return;
     }
 
@@ -404,55 +425,15 @@ export function registerMarkerObjectRenderer(): () => void {
 // ---------------------------------------------------------------------------
 // map.gps_route
 // ---------------------------------------------------------------------------
-
-export const GPS_ROUTE_OBJECT_KIND = 'map.gps_route';
-export const GPS_ROUTE_OBJECT_VERSION = 1;
-
-interface GpsRouteObjectLeg {
-    mode: string;
-    kind: string;
-    points: number[];
-    eta: number;
-}
-
-export interface GpsRouteObjectData {
-    v: number;
-    origin: [number, number];
-    waypoints: number[];
-    legs: GpsRouteObjectLeg[];
-    distance: number;
-    eta: number | null;
-    author: string;
-    createdAt: number;
-    label?: string;
-    vehicle?: unknown;
-}
+// The kind/version/data/action contract lives in
+// MapGps/GpsRouteChatObject.ts (browser-free, unit-tested against the real
+// producer); this file adds the preview and the Messenger send flow.
 
 function modeLabel(mode: string): string {
     if (mode === 'foot') return t('STR_ACE_Tacphone_Map_Gps_Mode_Foot');
-    if (mode === 'boat') return t('STR_ACE_Tacphone_Map_Gps_Mode_Boat');
+    if (mode === 'boat') return t('str_a3_cfgvehicles_abandonedboats_base_f0');
     if (mode === 'air') return t('str_dn_aircraft');
     return t('STR_ACE_Tacphone_Map_Gps_Mode_Ground');
-}
-
-function readGpsRouteObjectData(value: unknown): GpsRouteObjectData | null {
-    if (!value || typeof value !== 'object') return null;
-    const data = value as Partial<GpsRouteObjectData>;
-    if (data.v !== 1) return null;
-    if (!Array.isArray(data.origin) || data.origin.length < 2) return null;
-    if (!Number.isFinite(data.origin[0]) || !Number.isFinite(data.origin[1])) return null;
-    if (!Array.isArray(data.waypoints) || data.waypoints.length < 2) return null;
-    if (!data.waypoints.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-    if (!Array.isArray(data.legs) || data.legs.length === 0) return null;
-    for (const leg of data.legs) {
-        if (!leg || typeof leg !== 'object') return null;
-        if (!Array.isArray(leg.points) || leg.points.length < 4) return null;
-        if (!leg.points.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-    }
-    if (typeof data.distance !== 'number' || !Number.isFinite(data.distance)) return null;
-    if (typeof data.author !== 'string') return null;
-    if (typeof data.createdAt !== 'number' || !Number.isFinite(data.createdAt)) return null;
-    return data as GpsRouteObjectData;
 }
 
 function buildGpsRoutePreview(data: GpsRouteObjectData): ChatObjectPreview {
@@ -464,7 +445,9 @@ function buildGpsRoutePreview(data: GpsRouteObjectData): ChatObjectPreview {
     return {
         title: data.label || t('STR_ACE_Tacphone_Map_Gps_Shared_Title'),
         subtitle: formatSharedSummary(mode, data.distance, waypoints),
-        color: '#22d3ee',
+        // Card data, persisted with the object: this is the sender's accent, so
+        // a recipient on another display variant keeps the sender's colour.
+        color: window.TacPhone.theme.palette().accent,
     };
 }
 
@@ -489,13 +472,7 @@ export function buildGpsRouteChatObject(data: unknown, author: string): ChatObje
         version: GPS_ROUTE_OBJECT_VERSION,
         data: payload,
         preview,
-        action: {
-            service: GPS_SERVICE,
-            panelId: 'ACE_TacPhone_Map_GPS',
-            method: 'openSharedRoute',
-            args: [payload],
-            policy: 'ask',
-        },
+        action: buildGpsRouteAction(payload),
     };
 }
 
@@ -541,36 +518,107 @@ const gpsRouteObjectRenderer: MessengerObjectRenderer = {
     },
 };
 
-let gpsRegisteredApi: MessengerApi | undefined;
-let gpsUnregisterRenderer: (() => void) | undefined;
+// ---------------------------------------------------------------------------
+// map.position
+// ---------------------------------------------------------------------------
+// The kind/version/data contract lives in MapGps/PositionChatObject.ts
+// (browser-free, unit-tested). The composer of the Messenger app produces the
+// object; the renderer below is registered with the GPS panel only, so the
+// "show me how to get there" action is never granted while no GPS panel is
+// mounted — the object carries no serialized action, and without this
+// renderer Messenger renders a plain, non-interactive position card.
 
+const positionObjectRenderer: MessengerObjectRenderer = {
+    kind: POSITION_OBJECT_KIND,
+    describe(data, storedPreview): ChatObjectPreview | undefined {
+        const position = readPositionObjectData(data);
+        if (!position) return storedPreview;
+
+        // The renderer exists only while a GPS panel is mounted, so the card
+        // may offer the route action. The icon and the sender accent come from
+        // the stored preview, exactly like the marker renderer.
+        return {
+            ...storedPreview,
+            title: formatPosition(position.position),
+            subtitle: t('STR_ACE_Tacphone_Map_Position_ObjectSubtitle'),
+            actionLabel: t('STR_ACE_Tacphone_Map_Position_RouteAction'),
+        };
+    },
+    /**
+     * Plans a route to the position and starts following it (the GPS panel's
+     * default Replace/Start behaviour). This is the shared-route
+     * confirmation/activation path with the preview step replaced by the
+     * panel's own default: no separate confirmation UI.
+     */
+    async activate(data): Promise<void> {
+        const position = readPositionObjectData(data);
+        if (!position) throw new Error('This position object has no usable data.');
+
+        const info = await window.TacPhone.interApp.resolveAsync({
+            service: GPS_SERVICE,
+            panelId: 'ACE_TacPhone_Map_GPS',
+            openIfMissing: true,
+        });
+
+        const api = info?.api as GpsApi | undefined;
+        if (!api || typeof api.startRouteTo !== 'function') {
+            throw new Error('The GPS panel is not available.');
+        }
+
+        if ((await api.startRouteTo(position.position)) === false) {
+            throw new Error('The GPS panel could not start a route to this position.');
+        }
+    },
+};
+
+let gpsRegisteredApi: MessengerApi | undefined;
+let gpsUnregisterGpsRouteRenderer: (() => void) | undefined;
+let gpsUnregisterPositionRenderer: (() => void) | undefined;
+
+/**
+ * Registers the GPS-panel renderers (`map.gps_route` and `map.position`) with
+ * a mounted Messenger panel. Both are owned by the GPS panel: the route
+ * preview/activation and the position route action are unavailable without it.
+ */
 function attachGpsRenderer(): void {
     const api = getMessengerApi();
-    if (gpsRegisteredApi === api && gpsUnregisterRenderer) return;
+    // Same guard rule as the marker renderer: a falsy unregister function must
+    // not turn every registry change into a re-registration.
+    if (gpsRegisteredApi === api) return;
 
     detachGpsRenderer();
     if (!api || typeof api.registerObjectRenderer !== 'function') return;
 
     gpsRegisteredApi = api;
-    gpsUnregisterRenderer = api.registerObjectRenderer(gpsRouteObjectRenderer);
+    gpsUnregisterGpsRouteRenderer = api.registerObjectRenderer(gpsRouteObjectRenderer);
+    gpsUnregisterPositionRenderer = api.registerObjectRenderer(positionObjectRenderer);
 }
 
 function detachGpsRenderer(): void {
-    const unregister = gpsUnregisterRenderer;
-    gpsUnregisterRenderer = undefined;
+    const unregisterRoute = gpsUnregisterGpsRouteRenderer;
+    const unregisterPosition = gpsUnregisterPositionRenderer;
+    gpsUnregisterGpsRouteRenderer = undefined;
+    gpsUnregisterPositionRenderer = undefined;
     gpsRegisteredApi = undefined;
-    if (!unregister) return;
 
-    try {
-        unregister();
-    } catch (error) {
-        console.warn('Could not unregister the GPS route object renderer', error);
+    for (const unregister of [unregisterRoute, unregisterPosition]) {
+        if (!unregister) continue;
+
+        try {
+            unregister();
+        } catch (error) {
+            console.warn('Could not unregister the GPS object renderer', error);
+        }
     }
 }
 
 let gpsRendererUsers = 0;
 let gpsStopWatching: (() => void) | undefined;
 
+/**
+ * Registers the `map.gps_route` and `map.position` renderers while at least
+ * one GPS panel is mounted. See {@link attachGpsRenderer}.
+ */
 export function registerGpsRouteObjectRenderer(): () => void {
     gpsRendererUsers += 1;
 

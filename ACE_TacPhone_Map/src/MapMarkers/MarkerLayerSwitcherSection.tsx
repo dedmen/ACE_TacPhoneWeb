@@ -1,4 +1,4 @@
-import React, { useSyncExternalStore } from 'react';
+import React, { useId, useSyncExternalStore } from 'react';
 
 import type { LayerSwitcherSectionProps } from './LayerSwitcherRegistry';
 import type { MarkerChannelStore } from './MarkerChannelStore';
@@ -15,6 +15,11 @@ export function MarkerLayerSwitcherSection({
     channels,
 }: MarkerLayerSwitcherSectionProps): React.JSX.Element | null {
     const snapshot = useSyncExternalStore(channels.subscribe, channels.getSnapshot);
+    // Every Map panel (and the GPS read-only view) stays mounted, so a shared
+    // radio `name` would bind all panels' channels into one document-global
+    // group. Scope the group to this instance.
+    const instanceId = useId();
+    const radioGroupName = `marker-active-channel-${instanceId}`;
 
     if (!snapshot.enabled) {
         return null;
@@ -58,7 +63,7 @@ export function MarkerLayerSwitcherSection({
                         {snapshot.multiplayer && (
                             <input
                                 type="radio"
-                                name="marker-active-channel"
+                                name={radioGroupName}
                                 className={LayerSwitcherStyle.channel_radio}
                                 checked={channel === snapshot.activeChannel}
                                 onChange={() => channels.setActiveChannel(channel)}

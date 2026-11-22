@@ -19,6 +19,7 @@ export const MAP_OPTION_KEYS = {
     smoothScaling: "smoothScaling",
     gpsRotateWithPlayer: "gpsRotateWithPlayer",
     gpsAutoRepath: "gpsAutoRepath",
+    gpsSpeech: "gpsSpeech",
     gpsUpdateRate: "gpsUpdateRate",
 } as const;
 
@@ -31,6 +32,8 @@ export type GpsUpdateRate = (typeof GPS_UPDATE_RATES)[number];
 export interface GpsSettings {
     rotateWithPlayer: boolean;
     autoRepath: boolean;
+    /** Speak the voice guidance cues (junction turns and road transitions). */
+    speech: boolean;
     /** GPS.Update push rate in Hz sent to the game (10 or 30). */
     updateRate: GpsUpdateRate;
 }
@@ -38,11 +41,15 @@ export interface GpsSettings {
 export function readGpsSettings(): GpsSettings {
     const rotate = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsRotateWithPlayer);
     const auto = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsAutoRepath);
+    const speech = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsSpeech);
     const rate = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsUpdateRate);
 
     return {
         rotateWithPlayer: typeof rotate === "boolean" ? rotate : true,
         autoRepath: typeof auto === "boolean" ? auto : false,
+        // ON keeps the current test behaviour; the final default is still an
+        // open decision (TODO.md, GPS section).
+        speech: typeof speech === "boolean" ? speech : true,
         updateRate: typeof rate === "number" && (GPS_UPDATE_RATES as readonly number[]).includes(rate)
             ? rate as GpsUpdateRate
             : 10,
@@ -107,7 +114,19 @@ export function effectiveTileCacheSize(
     tileSize: number,
 ): number {
     const scale = (TILE_CACHE_REFERENCE_SIZE / tileSize) ** 2;
-    return Math.min(512, Math.max(8, Math.round(requestedTiles * scale)));
+    // The floor must cover a full viewport, otherwise every pan evicts tiles
+    // that are still on screen (1920x1080 at 512 px shows ~12-16 per layer).
+    const floor = Math.max(8, viewportTileCount(tileSize));
+    return Math.min(512, Math.max(floor, Math.round(requestedTiles * scale)));
+}
+
+/** How many tiles of `tileSize` fit into the current viewport. */
+function viewportTileCount(tileSize: number): number {
+    if (typeof window === 'undefined' || !Number.isFinite(tileSize) || tileSize <= 0) {
+        return 0;
+    }
+
+    return Math.ceil(window.innerWidth / tileSize) * Math.ceil(window.innerHeight / tileSize);
 }
 
 export type TerrainQuality = "low" | "balanced" | "high";
@@ -220,6 +239,15 @@ const MAP_OPTIONS = (): readonly AppOptionDefinition[] => [
         description: t('STR_ACE_Tacphone_Map_Gps_Options_AutoRepath_Desc'),
         type: "boolean",
         default: false,
+    },
+    {
+        key: MAP_OPTION_KEYS.gpsSpeech,
+        label: t('STR_ACE_Tacphone_Map_Gps_Options_Speech_Label'),
+        description: t('STR_ACE_Tacphone_Map_Gps_Options_Speech_Desc'),
+        type: "boolean",
+        // ON reproduces the current test behaviour; the final default is still
+        // an open decision (TODO.md, GPS section).
+        default: true,
     },
     {
         key: MAP_OPTION_KEYS.gpsUpdateRate,

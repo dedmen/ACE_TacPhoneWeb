@@ -4,12 +4,22 @@
  * Extracted from the in-progress drawing preview so completed marker polylines
  * can render exactly the same distance, height, bearing and angle labels.
  * Pure style building: no map, no game requests, no timers.
+ *
+ * `createPolylineMeasurementLabels` describes every text label (anchor,
+ * offset, text) without building styles; the persisted measurement layer feeds
+ * those descriptors through `MeasurementLabelLayout` so several visible
+ * polylines do not stack their labels on top of each other, and passes the
+ * resulting placements back into `createPolylineMeasurementStyles`.
  */
 
 import LineString from 'ol/geom/LineString';
 import Point from 'ol/geom/Point';
 import Polygon from 'ol/geom/Polygon';
 import { Fill, Stroke, Style, Text } from 'ol/style';
+
+import type { MeasurementLabelPlacement } from './MeasurementLabelLayout';
+
+import { t } from '../i18n';
 
 /** Data-only marker text for polylines that should show measurements. */
 export const POLYLINE_MEASUREMENTS_TAG = 'ace_tacphone:polyline-measurements:1';
@@ -60,13 +70,42 @@ const MEASUREMENT_TEXT_COLOR = '#0f172a';
 const MEASUREMENT_HALO_COLOR = 'rgba(255, 255, 255, 0.9)';
 const MEASUREMENT_HALO_WIDTH = 3;
 const METERS_PER_KILOMETER = 1000;
-const DEGREES_PER_HALF_TURN = 360;
 const STRAIGHT_ANGLE_EPSILON = 1e-6;
 const KILOMETER_DECIMALS = 2;
 
 export interface PolylineMeasurementStyleOptions {
     /** Multiplier for every overlay color, e.g. 0.45 on an inactive channel. */
     opacity?: number;
+    /**
+     * Screen-space declutter result, per label index of
+     * `createPolylineMeasurementLabels`: a nudge added to the label's own
+     * offset, or `null` to drop the label. Absent (the drawing preview) means
+     * every label keeps its natural position.
+     */
+    labelPlacements?: ReadonlyMap<number, MeasurementLabelPlacement>;
+}
+
+export type PolylineMeasurementLabelKind =
+    | 'segment'
+    | 'bearing'
+    | 'total'
+    | 'angle'
+    | 'height';
+
+/**
+ * One measurement text label, described without building a style. The order
+ * (and therefore the `index`) is stable: segment labels in segment order,
+ * then the bearing, the total, the interior angle texts and finally the
+ * height labels.
+ */
+export interface PolylineMeasurementLabel {
+    index: number;
+    kind: PolylineMeasurementLabelKind;
+    anchor: readonly [number, number];
+    offsetX: number;
+    offsetY: number;
+    text: string;
+    textAlign: 'center' | 'left';
 }
 
 /** Short, human readable length: meters below 1 km, kilometers above. */
@@ -113,7 +152,11 @@ function formatBearing(degrees: number): string {
 /** Text measurement for the height labels, so the mountain symbol fits. */
 let labelMeasureContext: CanvasRenderingContext2D | null | undefined;
 
-function measureLabelWidth(text: string): number {
+/**
+ * Width of a measurement label in pixels. The layout pass uses the same
+ * widths as the mountain group, so a label box and its rendered text agree.
+ */
+export function measurementLabelWidth(text: string): number {
     if (labelMeasureContext === undefined) {
         labelMeasureContext =
             typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d');
@@ -206,25 +249,25 @@ function createMeasurementStyle(
 
 /**
  * Height label for one vertex: a little two-peaks mountain symbol followed by
- * the height, laid out as one centered group just above the point.
+ * the height. `offsetX`/`offsetY` are the text's pixel offsets (left-aligned);
+ * the mountain symbol sits immediately to the left of the text.
  */
 function createHeightLabelStyles(
     coordinate: readonly [number, number],
-    height: number,
+    text: string,
+    offsetX: number,
+    offsetY: number,
     resolution: number,
     color: string,
     haloColor: string,
 ): Style[] {
-    const text = `${Math.round(height)} m`;
-    const groupWidth =
-        MOUNTAIN_ICON_SIZE_PX + MOUNTAIN_ICON_GAP_PX + measureLabelWidth(text);
-    const left = -groupWidth / 2;
+    const mountainX = offsetX - MOUNTAIN_ICON_GAP_PX - MOUNTAIN_ICON_SIZE_PX / 2;
 
     return [
         ...createMountainSymbolStyles(
             coordinate,
-            left + MOUNTAIN_ICON_SIZE_PX / 2,
-            -HEIGHT_LABEL_OFFSET_PX,
+            mountainX,
+            offsetY,
             resolution,
             color,
             haloColor,
@@ -232,8 +275,8 @@ function createHeightLabelStyles(
         createMeasurementStyle(
             coordinate,
             text,
-            left + MOUNTAIN_ICON_SIZE_PX + MOUNTAIN_ICON_GAP_PX,
-            -HEIGHT_LABEL_OFFSET_PX,
+            offsetX,
+            offsetY,
             color,
             haloColor,
             'left',
@@ -323,44 +366,126 @@ function createAngleArcStyles(
     ];
 }
 
+interface AngleVertexData {
+    first: number;
+    second: number;
+    bisectorX: number;
+    bisectorY: number;
+}
+
+/** Interior angle and its bisector for one vertex, or null with a zero leg. */
+function vertexAngleData(
+    points: ReadonlyArray<readonly [number, number]>,
+    index: number,
+    resolution: number,
+): AngleVertexData | null {
+    const vertex = points[index];
+    const before = points[index - 1];
+    const after = points[index + 1];
+
+    const prevX = (before[0] - vertex[0]) / resolution;
+    const prevY = -(before[1] - vertex[1]) / resolution;
+    const prevLength = Math.hypot(prevX, prevY);
+    if (prevLength === 0) {
+        return null;
+    }
+
+    const nextX = (after[0] - vertex[0]) / resolution;
+    const nextY = -(after[1] - vertex[1]) / resolution;
+    const nextLength = Math.hypot(nextX, nextY);
+    if (nextLength === 0) {
+        return null;
+    }
+
+    const unitPrevX = prevX / prevLength;
+    const unitPrevY = prevY / prevLength;
+    const unitNextX = nextX / nextLength;
+    const unitNextY = nextY / nextLength;
+
+    const dot = Math.min(
+        1,
+        Math.max(-1, unitPrevX * unitNextX + unitPrevY * unitNextY),
+    );
+    const first = Math.round((Math.acos(dot) * 180) / Math.PI);
+    const second = DEGREES_PER_CIRCLE - first;
+
+    let bisectorX = unitPrevX + unitNextX;
+    let bisectorY = unitPrevY + unitNextY;
+    const bisectorLength = Math.hypot(bisectorX, bisectorY);
+
+    if (bisectorLength < STRAIGHT_ANGLE_EPSILON) {
+        bisectorX = -unitPrevY;
+        bisectorY = unitPrevX;
+    } else {
+        bisectorX /= bisectorLength;
+        bisectorY /= bisectorLength;
+    }
+
+    return { first, second, bisectorX, bisectorY };
+}
+
 /**
- * Builds the complete measurement overlay for a polyline.
+ * Describes every measurement text label of a polyline without building
+ * styles. This is the input to the screen-space declutter
+ * (`MeasurementLabelLayout`) and to `createPolylineMeasurementStyles`; the
+ * label order is fixed, so the `index` is stable across both.
  *
  * Distances, angles, bearing and total do not need heights. Height labels and
- * `Δh` appear only where `heights` has a finite value.
+ * the `Δh` part of a segment label appear only where `heights` has a finite
+ * value.
  */
-export function createPolylineMeasurementStyles(
+export function createPolylineMeasurementLabels(
     points: ReadonlyArray<readonly [number, number]>,
     heights: ReadonlyArray<number | null>,
     resolution: number,
-    options: PolylineMeasurementStyleOptions = {},
-): Style[] {
+): PolylineMeasurementLabel[] {
     if (points.length === 0 || !Number.isFinite(resolution) || resolution <= 0) {
         return [];
     }
 
-    const opacity = clampOpacity(options.opacity ?? 1);
-    const textColor = withOpacity(MEASUREMENT_TEXT_COLOR, opacity);
-    const haloColor = withOpacity(MEASUREMENT_HALO_COLOR, opacity);
-    const arcColor = withOpacity(ANGLE_ARC_COLOR, opacity);
-    const arcHaloColor = withOpacity(ANGLE_ARC_HALO_COLOR, opacity);
     const heightAt = (index: number): number | null => {
         const height = heights[index];
         return typeof height === 'number' && Number.isFinite(height) ? height : null;
+    };
+
+    const labels: PolylineMeasurementLabel[] = [];
+    const push = (
+        kind: PolylineMeasurementLabelKind,
+        anchor: readonly [number, number],
+        offsetX: number,
+        offsetY: number,
+        text: string,
+        textAlign: 'center' | 'left' = 'center',
+    ): void => {
+        labels.push({ index: labels.length, kind, anchor, offsetX, offsetY, text, textAlign });
+    };
+
+    const pushHeightLabel = (coordinate: readonly [number, number], height: number): void => {
+        const text = `${Math.round(height)} m`;
+        const groupWidth =
+            MOUNTAIN_ICON_SIZE_PX + MOUNTAIN_ICON_GAP_PX + measurementLabelWidth(text);
+        push(
+            'height',
+            coordinate,
+            -groupWidth / 2 + MOUNTAIN_ICON_SIZE_PX + MOUNTAIN_ICON_GAP_PX,
+            -HEIGHT_LABEL_OFFSET_PX,
+            text,
+            'left',
+        );
     };
 
     // A single vertex only has a height; distances, angles and the bearing
     // all need at least one segment.
     if (points.length === 1) {
         const height = heightAt(0);
-        return height === null
-            ? []
-            : createHeightLabelStyles(points[0], height, resolution, textColor, haloColor);
+        if (height !== null) {
+            pushHeightLabel(points[0], height);
+        }
+
+        return labels;
     }
 
-    const styles: Style[] = [];
     let total = 0;
-
     for (let index = 1; index < points.length; index++) {
         const from = points[index - 1];
         const to = points[index];
@@ -390,23 +515,14 @@ export function createPolylineMeasurementStyles(
             segmentText = `${segmentText} (Δh ${formatHeightDifference(toHeight - fromHeight)})`;
         }
 
-        styles.push(
-            createMeasurementStyle(
-                [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2],
-                segmentText,
-                normalX * SEGMENT_LABEL_OFFSET,
-                normalY * SEGMENT_LABEL_OFFSET,
-                textColor,
-                haloColor,
-            ),
+        push(
+            'segment',
+            [(from[0] + to[0]) / 2, (from[1] + to[1]) / 2],
+            normalX * SEGMENT_LABEL_OFFSET,
+            normalY * SEGMENT_LABEL_OFFSET,
+            segmentText,
         );
     }
-
-    const last = points[points.length - 1];
-    const previous = points[points.length - 2];
-    const endX = last[0] - previous[0];
-    const endY = last[1] - previous[1];
-    const endLength = Math.hypot(endX, endY);
 
     const start = points[0];
     const second = points[1];
@@ -420,107 +536,137 @@ export function createPolylineMeasurementStyles(
         const unitY = -startY / startLength;
         const bearingOffsetY = -unitY * BEARING_LABEL_OFFSET;
 
-        styles.push(
-            createMeasurementStyle(
-                start,
-                formatBearing(bearing),
-                -unitX * BEARING_LABEL_OFFSET,
-                bearingOffsetY < 0 ? BEARING_ABOVE_HEIGHT_OFFSET_PX : bearingOffsetY,
-                textColor,
-                haloColor,
-            ),
+        push(
+            'bearing',
+            start,
+            -unitX * BEARING_LABEL_OFFSET,
+            bearingOffsetY < 0 ? BEARING_ABOVE_HEIGHT_OFFSET_PX : bearingOffsetY,
+            formatBearing(bearing),
         );
     }
 
+    const last = points[points.length - 1];
+    const previous = points[points.length - 2];
+    const endX = last[0] - previous[0];
+    const endY = last[1] - previous[1];
+    const endLength = Math.hypot(endX, endY);
+
     if (endLength > 0) {
+        push(
+            'total',
+            last,
+            0,
+            END_LABEL_OFFSET,
+            t('STR_ACE_Tacphone_Map_Measure_Total', formatDistance(total)),
+        );
+    }
+
+    for (let index = 1; index < points.length - 1; index++) {
+        const angle = vertexAngleData(points, index, resolution);
+        if (!angle) {
+            continue;
+        }
+
+        const textOffset = ANGLE_ARC_RADIUS_PX + ANGLE_ARC_TEXT_GAP_PX;
+        push('angle', points[index], angle.bisectorX * textOffset, angle.bisectorY * textOffset, `${angle.first}°`);
+        push('angle', points[index], -angle.bisectorX * textOffset, -angle.bisectorY * textOffset, `${angle.second}°`);
+    }
+
+    for (let index = 0; index < points.length; index++) {
+        const height = heightAt(index);
+        if (height !== null) {
+            pushHeightLabel(points[index], height);
+        }
+    }
+
+    return labels;
+}
+
+/**
+ * Builds the complete measurement overlay for a polyline.
+ *
+ * Text labels come from `createPolylineMeasurementLabels`; when
+ * `options.labelPlacements` is present (the persisted layer after the
+ * screen-space declutter) a label is nudged by its placement or dropped
+ * entirely. The angle arcs are not text and are always drawn; height label
+ * groups (mountain symbol plus text) stay last so their halo is never
+ * covered by the arcs.
+ */
+export function createPolylineMeasurementStyles(
+    points: ReadonlyArray<readonly [number, number]>,
+    heights: ReadonlyArray<number | null>,
+    resolution: number,
+    options: PolylineMeasurementStyleOptions = {},
+): Style[] {
+    if (points.length === 0 || !Number.isFinite(resolution) || resolution <= 0) {
+        return [];
+    }
+
+    const opacity = clampOpacity(options.opacity ?? 1);
+    const textColor = withOpacity(MEASUREMENT_TEXT_COLOR, opacity);
+    const haloColor = withOpacity(MEASUREMENT_HALO_COLOR, opacity);
+    const arcColor = withOpacity(ANGLE_ARC_COLOR, opacity);
+    const arcHaloColor = withOpacity(ANGLE_ARC_HALO_COLOR, opacity);
+    const placements = options.labelPlacements;
+
+    const labels = createPolylineMeasurementLabels(points, heights, resolution);
+    const styles: Style[] = [];
+
+    for (const label of labels) {
+        if (label.kind === 'height') {
+            continue;
+        }
+
+        const placement = placements?.get(label.index);
+        if (placement === null) {
+            continue;
+        }
+
         styles.push(
             createMeasurementStyle(
-                last,
-                `Total ${formatDistance(total)}`,
-                0,
-                END_LABEL_OFFSET,
+                label.anchor,
+                label.text,
+                label.offsetX + (placement?.dx ?? 0),
+                label.offsetY + (placement?.dy ?? 0),
                 textColor,
                 haloColor,
+                label.textAlign,
             ),
         );
     }
 
     for (let index = 1; index < points.length - 1; index++) {
-        const vertex = points[index];
-        const before = points[index - 1];
-        const after = points[index + 1];
-
-        const prevX = (before[0] - vertex[0]) / resolution;
-        const prevY = -(before[1] - vertex[1]) / resolution;
-        const prevLength = Math.hypot(prevX, prevY);
-        if (prevLength === 0) {
+        const angle = vertexAngleData(points, index, resolution);
+        if (!angle) {
             continue;
         }
-
-        const nextX = (after[0] - vertex[0]) / resolution;
-        const nextY = -(after[1] - vertex[1]) / resolution;
-        const nextLength = Math.hypot(nextX, nextY);
-        if (nextLength === 0) {
-            continue;
-        }
-
-        const unitPrevX = prevX / prevLength;
-        const unitPrevY = prevY / prevLength;
-        const unitNextX = nextX / nextLength;
-        const unitNextY = nextY / nextLength;
-
-        const dot = Math.min(
-            1,
-            Math.max(-1, unitPrevX * unitNextX + unitPrevY * unitNextY),
-        );
-        const first = Math.round((Math.acos(dot) * 180) / Math.PI);
-        const secondAngle = DEGREES_PER_HALF_TURN - first;
-
-        let bisectorX = unitPrevX + unitNextX;
-        let bisectorY = unitPrevY + unitNextY;
-        const bisectorLength = Math.hypot(bisectorX, bisectorY);
-
-        if (bisectorLength < STRAIGHT_ANGLE_EPSILON) {
-            bisectorX = -unitPrevY;
-            bisectorY = unitPrevX;
-        } else {
-            bisectorX /= bisectorLength;
-            bisectorY /= bisectorLength;
-        }
-
-        const textOffset = ANGLE_ARC_RADIUS_PX + ANGLE_ARC_TEXT_GAP_PX;
 
         styles.push(
-            ...createAngleArcStyles(vertex, bisectorX, bisectorY, resolution, arcColor, arcHaloColor),
-            ...createAngleArcStyles(vertex, -bisectorX, -bisectorY, resolution, arcColor, arcHaloColor),
-            createMeasurementStyle(
-                vertex,
-                `${first}°`,
-                bisectorX * textOffset,
-                bisectorY * textOffset,
-                textColor,
-                haloColor,
-            ),
-            createMeasurementStyle(
-                vertex,
-                `${secondAngle}°`,
-                -bisectorX * textOffset,
-                -bisectorY * textOffset,
-                textColor,
-                haloColor,
-            ),
+            ...createAngleArcStyles(points[index], angle.bisectorX, angle.bisectorY, resolution, arcColor, arcHaloColor),
+            ...createAngleArcStyles(points[index], -angle.bisectorX, -angle.bisectorY, resolution, arcColor, arcHaloColor),
         );
     }
 
-    // Height labels come last so their halo is never covered by the arcs.
-    for (let index = 0; index < points.length; index++) {
-        const height = heightAt(index);
-        if (height === null) {
+    for (const label of labels) {
+        if (label.kind !== 'height') {
+            continue;
+        }
+
+        const placement = placements?.get(label.index);
+        if (placement === null) {
             continue;
         }
 
         styles.push(
-            ...createHeightLabelStyles(points[index], height, resolution, textColor, haloColor),
+            ...createHeightLabelStyles(
+                label.anchor,
+                label.text,
+                label.offsetX + (placement?.dx ?? 0),
+                label.offsetY + (placement?.dy ?? 0),
+                resolution,
+                textColor,
+                haloColor,
+            ),
         );
     }
 
