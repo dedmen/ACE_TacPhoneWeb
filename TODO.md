@@ -228,8 +228,6 @@ items below are therefore debug-only cleanup unless stated otherwise.
 - [ ] **[robustness]** TFAR channel-base assumptions (`set*Channel`,
   `do*Transmit`) must be re-verified on every TFAR major version (see
   [`AGENTS/radio.md`](AGENTS/radio.md)).
-- [ ] **[cleanup]** `TF_tangent_*_pressed` are TFAR internals used only as a
-  fallback; prefer the event-tracked state if TFAR ever stops setting them.
 - [ ] **[robustness]** In-game volume and speaker changes produce no push: the
   verified TFAR CBA event list (see `AGENTS/radio.md`) has no
   volume/speakers-changed event, so the panel only reflects them on the next
@@ -238,6 +236,29 @@ items below are therefore debug-only cleanup unless stated otherwise.
   `Radio.Debug.State` on a real SR and LR radio to record the actual channel
   bases for `set*Channel`/`do*Transmit` (plan §5.1), and work through the
   transmit-safety checklist (plan §11 phase 4).
+
+## Vehicle app (`ACE_TacPhone_Vehicle`)
+
+- [ ] **[tests]** In-game live verification after the vector-attitude rework:
+  the vector-derived horizon (pitch/roll from `setVectorDirAndUp`), the 10 km
+  baro altitude and the velocity-derived AOA (`setVelocityModelSpace`) are now
+  automated in the UI suite (`vehicle-air-hud-attitude`,
+  `vehicle-airplane-aoa` — debug-only `Debug.ApplyFlight` + the
+  `window.__TACPHONE_VEHICLE_TEST__` frame probe); what remains is VS/G live
+  values, auto-hover toggling, dismount showing the on-foot state and the HUD
+  close button closing the popup (`test:vehicle-interactive` + a visual pass).
+- [ ] **[tests]** Resolve the `Light` and `AutoHover` action names with a live
+  A/B via the SQF eval tool (`tacphone-eval.mjs`, skill `tacphone-sqf-eval`):
+  the current `LightOff` / `autoHoverCancel` dispatch actions are no-ops on the
+  user's helicopter; enumerate the vehicle's actual config Actions.
+- [ ] **[robustness]** 20 Hz relay push budget: measure relay bandwidth with
+  the state stream held and document the cost.
+- [ ] **[decision]** `vertSpeed` is a fallback animation source (VS and G are
+  derived on the web); confirm its units/scale on a helicopter before trusting
+  it. `horizonBank`/`horizonDive` are removed (2026-11-20): the visual vectors
+  are the sole attitude source in both payloads. `altBaro`/`altRadar` are
+  resolved: engine-provided at runtime (verified live against `posATL`), read
+  unconditionally by both payload builders, no capability flags.
 
 ## Notifications
 

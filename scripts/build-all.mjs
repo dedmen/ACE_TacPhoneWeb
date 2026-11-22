@@ -91,6 +91,36 @@ const APPS = [
             path.join(ACE3, 'addons', 'tacphone', 'apps', 'SampleApp', 'data', 'ace_tacphone_sampleapp.js'),
         ]],
     },
+    {
+        name: 'radio',
+        workspace: 'ace-tacphone-radio',
+        dir: path.join(ROOT, 'ACE_TacPhone_Radio'),
+        dist: [path.join(ROOT, 'ACE_TacPhone_Radio', 'dist', 'ace_tacphone_radio.js')],
+        data: [[
+            path.join(ROOT, 'ACE_TacPhone_Radio', 'dist', 'ace_tacphone_radio.js'),
+            path.join(ACE3, 'addons', 'tacphone', 'apps', 'radio', 'data', 'ace_tacphone_radio.js'),
+        ]],
+    },
+    {
+        name: 'vehicle',
+        workspace: 'ace-tacphone-vehicle',
+        dir: path.join(ROOT, 'ACE_TacPhone_Vehicle'),
+        dist: [path.join(ROOT, 'ACE_TacPhone_Vehicle', 'dist', 'ace_tacphone_vehicle.js')],
+        data: [[
+            path.join(ROOT, 'ACE_TacPhone_Vehicle', 'dist', 'ace_tacphone_vehicle.js'),
+            path.join(ACE3, 'addons', 'tacphone', 'apps', 'vehicle', 'data', 'ace_tacphone_vehicle.js'),
+        ]],
+    },
+    {
+        name: 'logistics',
+        workspace: 'ace-tacphone-logistics',
+        dir: path.join(ROOT, 'ACE_TacPhone_Logistics'),
+        dist: [path.join(ROOT, 'ACE_TacPhone_Logistics', 'dist', 'ace_tacphone_logistics.js')],
+        data: [[
+            path.join(ROOT, 'ACE_TacPhone_Logistics', 'dist', 'ace_tacphone_logistics.js'),
+            path.join(ACE3, 'addons', 'tacphone', 'apps', 'logistics', 'data', 'ace_tacphone_logistics.js'),
+        ]],
+    },
 ];
 
 const WEB_SOURCE_EXCLUDES = new Set([

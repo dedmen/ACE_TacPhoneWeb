@@ -19,6 +19,9 @@ const SCAN_DIRS = [
     'ACE_TacPhone_Map/src',
     'MessagingApp/src',
     'SampleApp/src',
+    'ACE_TacPhone_Radio/src',
+    'ACE_TacPhone_Vehicle/src',
+    'ACE_TacPhone_Logistics/src',
 ]
 
 /** File extensions that can contain a `t()` call. */

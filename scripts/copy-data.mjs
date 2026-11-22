@@ -45,6 +45,21 @@ const COPIES = [
         from: 'SampleApp/dist/ace_tacphone_sampleapp.js',
         to: '../apps/SampleApp/data/ace_tacphone_sampleapp.js',
     },
+    {
+        group: 'apps',
+        from: 'ACE_TacPhone_Radio/dist/ace_tacphone_radio.js',
+        to: '../apps/radio/data/ace_tacphone_radio.js',
+    },
+    {
+        group: 'apps',
+        from: 'ACE_TacPhone_Vehicle/dist/ace_tacphone_vehicle.js',
+        to: '../apps/vehicle/data/ace_tacphone_vehicle.js',
+    },
+    {
+        group: 'apps',
+        from: 'ACE_TacPhone_Logistics/dist/ace_tacphone_logistics.js',
+        to: '../apps/logistics/data/ace_tacphone_logistics.js',
+    },
 ];
 
 if (!['all', 'host', 'apps'].includes(requestedGroup)) {

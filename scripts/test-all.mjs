@@ -71,6 +71,39 @@ const SUITES = [
         accepts: ['url', 'page-url', 'timeout', 'verbose', 'headed', 'slow', 'slow-ms', 'no-browser', 'no-node'],
         browser: true,
     },
+    {
+        name: 'radio',
+        script: 'ACE_TacPhone_Radio/test/run-tests.mjs',
+        description: 'Radio state protocol, transmit safety, PTT UI, frequency sharing',
+        accepts: ['url', 'page-url', 'timeout', 'verbose', 'headed', 'slow', 'slow-ms', 'no-browser', 'no-node'],
+        browser: true,
+    },
+    {
+        name: 'vehicle',
+        script: 'ACE_TacPhone_Vehicle/test/run-tests.mjs',
+        description: 'Vehicle state protocol, driver gate, control commands, interest streams',
+        accepts: ['url', 'timeout', 'verbose'],
+    },
+    {
+        name: 'vehicle-ui',
+        script: 'ACE_TacPhone_Vehicle/test/run-browser-tests.mjs',
+        description: 'Vehicle UI: control panel, HUD canvas, resize, stale banner, capability tiles',
+        accepts: ['page-url', 'verbose', 'headed', 'slow', 'slow-ms', 'no-browser'],
+        browser: true,
+    },
+    {
+        name: 'logistics',
+        script: 'ACE_TacPhone_Logistics/test/run-tests.mjs',
+        description: 'Logistics queue protocol: create/state/cancel, roles, request rooms, debug reset',
+        accepts: ['url', 'timeout', 'verbose'],
+    },
+    {
+        name: 'logistics-ui',
+        script: 'ACE_TacPhone_Logistics/test/run-browser-tests.mjs',
+        description: 'Logistics UI: role control, queue rows, filters, request dialog, history and toasts',
+        accepts: ['page-url', 'verbose', 'headed', 'slow', 'slow-ms', 'no-browser'],
+        browser: true,
+    },
 ];
 
 const VALUE_OPTIONS = new Set(['url', 'page-url', 'timeout', 'slow-ms', 'browsers']);

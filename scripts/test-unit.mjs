@@ -53,6 +53,31 @@ const RUNNERS = [
             'terrain-layer-priority',
         ],
     },
+    {
+        name: 'radio',
+        script: 'ACE_TacPhone_Radio/test/run-unit-tests.mjs',
+        description: 'frequency codec, radio id, PTT machine, snapshot reducer, debounce',
+        modules: [
+            'frequency',
+            'radio-id',
+            'ptt-machine',
+            'radio-state',
+            'debounce',
+            'radio-frequency-object',
+        ],
+    },
+    {
+        name: 'vehicle',
+        script: 'ACE_TacPhone_Vehicle/test/run-unit-tests.mjs',
+        description: 'airdrop state machine, attitude math, HUD geometry, stream buffer, sling scope model, control gating, HUD view model, derivatives',
+        modules: ['airdrop-state', 'attitude-math', 'hud-geometry', 'stream-buffer', 'sling-model', 'control-gating', 'hud-view-model', 'derivatives'],
+    },
+    {
+        name: 'logistics',
+        script: 'ACE_TacPhone_Logistics/test/run-unit-tests.mjs',
+        description: 'queue model: sort, filter, excerpt, epoch-string time formatting, CreateRequest validation, module stop/start lifecycle',
+        modules: ['request-model', 'logistics-module'],
+    },
 ];
 
 const FLAG_OPTIONS = new Set(['verbose', 'fail-fast']);
