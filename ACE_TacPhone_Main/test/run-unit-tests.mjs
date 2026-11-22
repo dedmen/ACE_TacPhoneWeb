@@ -22,6 +22,26 @@ const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 
 const MODULES = [
     {
+        name: 'app-options',
+        description: 'Options registration, coercion, change events and the layout envelope',
+        file: path.join(APP_ROOT, 'test/unit/app-options.unit.mjs'),
+    },
+    {
+        name: 'compression',
+        description: 'Gzip round-trip, size sanity and malformed-payload rejection',
+        file: path.join(APP_ROOT, 'test/unit/compression.unit.mjs'),
+    },
+    {
+        name: 'game-text',
+        description: 'Engine text decoding: UTF-8 byte runs, ASCII passthrough, deep decode',
+        file: path.join(APP_ROOT, 'test/unit/game-text.unit.mjs'),
+    },
+    {
+        name: 'internal',
+        description: 'withTimeout settle/timeout semantics and game path normalization',
+        file: path.join(APP_ROOT, 'test/unit/internal.unit.mjs'),
+    },
+    {
         name: 'message-router',
         description: 'Command routing, one warn per unsubscribed command',
         file: path.join(APP_ROOT, 'test/unit/message-router.unit.mjs'),
@@ -35,6 +55,11 @@ const MODULES = [
         name: 'relay-manager',
         description: 'Hub transport decode, request correlation, broadcast and interests',
         file: path.join(APP_ROOT, 'test/unit/relay-manager.unit.mjs'),
+    },
+    {
+        name: 'sha256',
+        description: 'SHA-256 fixed vectors plus cross-check against Node crypto',
+        file: path.join(APP_ROOT, 'test/unit/sha256.unit.mjs'),
     },
 ];
 
