@@ -1,0 +1,833 @@
+/* Styles for both Vehicle panels (control panel and Air HUD).
+   Tokens only (see ACE_TacPhone_Main/src/theme/tokens.css). The game draws the
+   device bezel, so neither panel draws its own frame. */
+
+// ---------------------------------------------------------------------------
+// Control panel
+// ---------------------------------------------------------------------------
+
+.panel {
+    position: relative;
+    height: 100%;
+    box-sizing: border-box;
+    overflow-y: auto;
+    padding: var(--tp-space-5) var(--tp-space-5) var(--tp-space-7);
+
+    background: var(--tp-bg);
+    color: var(--tp-text);
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size);
+    line-height: 1.4;
+
+    scrollbar-width: thin;
+    scrollbar-color: var(--tp-line-strong) transparent;
+}
+
+.emptyState {
+    padding: var(--tp-space-8) var(--tp-space-5);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    text-align: center;
+    color: var(--tp-text-faint);
+}
+
+/* Header: picture, identity, Open HUD button */
+
+.header {
+    display: flex;
+    align-items: center;
+    gap: var(--tp-space-4);
+    margin-bottom: var(--tp-space-5);
+    padding-bottom: var(--tp-space-4);
+    border-bottom: 1px solid var(--tp-line);
+}
+
+.picture {
+    flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
+    box-sizing: border-box;
+    padding: 3px;
+    object-fit: contain;
+    background: var(--tp-icon-plate);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+}
+
+.idBlock {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.displayName {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+    color: var(--tp-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.vehicleClass {
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.openHud {
+    flex: 0 0 auto;
+    min-height: var(--tp-touch);
+    padding: 0 var(--tp-space-4);
+
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text);
+    background: var(--tp-surface);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    cursor: pointer;
+    transition: background-color var(--tp-duration) var(--tp-ease);
+}
+
+.openHud:hover:not(:disabled) {
+    background: var(--tp-raised);
+    border-color: var(--tp-accent);
+}
+
+.openHud:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 2px;
+}
+
+.openHud:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* Non-driver notice (replaces the switch grid) */
+
+.notice {
+    margin-bottom: var(--tp-space-5);
+    padding: var(--tp-space-3) var(--tp-space-4);
+
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text);
+    background: var(--tp-accent-soft);
+    border: 1px solid var(--tp-accent);
+    border-left-width: 3px;
+    border-radius: var(--tp-radius-sm);
+}
+
+/* Switch grid: one tile per capable control */
+
+.sectionTitle {
+    margin: 0 0 var(--tp-space-3);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text-muted);
+}
+
+.sectionTitle::before {
+    content: "// ";
+    color: var(--tp-accent);
+}
+
+.switchGrid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: var(--tp-space-2);
+    margin-bottom: var(--tp-space-5);
+}
+
+.switchTile {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--tp-space-1);
+    min-height: 44px;
+    padding: var(--tp-space-3);
+
+    font: inherit;
+    text-align: left;
+    color: var(--tp-text);
+    background: var(--tp-surface);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    cursor: pointer;
+    transition:
+        border-color var(--tp-duration) var(--tp-ease),
+        background-color var(--tp-duration) var(--tp-ease),
+        opacity var(--tp-duration) var(--tp-ease);
+}
+
+.switchTile:hover:not(:disabled) {
+    border-color: var(--tp-line-strong);
+    background: var(--tp-raised);
+}
+
+.switchTile:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 2px;
+}
+
+.switchTile:disabled {
+    cursor: default;
+    opacity: 0.45;
+}
+
+/* Confirmed active state from the 5 Hz sample (never flipped optimistically) */
+.tileActive,
+.tileActive:hover:not(:disabled) {
+    color: var(--tp-text);
+    background: var(--tp-accent-soft);
+    border-color: var(--tp-accent);
+    box-shadow: inset 2px 0 0 var(--tp-accent);
+}
+
+/* Command went out, awaiting the confirming sample */
+.tilePending {
+    border-style: dashed;
+    border-color: var(--tp-line-strong);
+    opacity: 0.55;
+}
+
+.switchLabel {
+    font-size: var(--tp-font-size-sm);
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+/* State word is always visible; the colour is only secondary. */
+.tileState {
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-accent-strong);
+}
+
+.tilePending .tileState {
+    color: var(--tp-warn);
+}
+
+.hookNote {
+    max-width: 100%;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    color: var(--tp-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Compact layout: the observed panel width is below the panel's compact
+   threshold (the small HUD phone frame, 461x214). The identity header
+   disappears and the controls collapse to one row of small icon tiles, so
+   the sling scope keeps its space. The Open HUD button moves into the tile
+   row as an icon and the scope canvas caps smaller. */
+
+.compact {
+    padding: var(--tp-space-4) var(--tp-space-4) var(--tp-space-5);
+}
+
+.switchGridCompact {
+    grid-template-columns: repeat(auto-fill, 34px);
+}
+
+.compact .switchTile {
+    min-height: 34px;
+    aspect-ratio: 1 / 1;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+}
+
+.compact .slingCanvasHost {
+    width: min(100%, 148px);
+}
+
+/* Sling scope (slingloadable-driver window; 5 Hz interest held for the
+   section) */
+
+.slingScope {
+    margin-bottom: var(--tp-space-5);
+}
+
+.slingHead {
+    display: flex;
+    align-items: center;
+    gap: var(--tp-space-2);
+    margin-bottom: var(--tp-space-2);
+}
+
+/* The section title inside the head row loses its own bottom margin. */
+.slingHead .sectionTitle {
+    margin: 0;
+}
+
+.hzTag {
+    margin-left: auto;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    font-variant-numeric: tabular-nums;
+    color: var(--tp-text-faint);
+    white-space: nowrap;
+}
+
+/* Mini segmented view-range toggle (transient React state, not an option) */
+.rangeToggle {
+    display: inline-flex;
+    gap: 1px;
+    background: var(--tp-surface);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    overflow: hidden;
+}
+
+.rangeBtn {
+    min-height: 20px;
+    padding: 0 var(--tp-space-2);
+
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    font-variant-numeric: tabular-nums;
+    color: var(--tp-text-muted);
+    background: transparent;
+    border: 0;
+    cursor: pointer;
+    transition:
+        background-color var(--tp-duration) var(--tp-ease),
+        color var(--tp-duration) var(--tp-ease);
+}
+
+.rangeBtn:hover:not(:disabled) {
+    color: var(--tp-text);
+}
+
+.rangeBtn:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: -2px;
+}
+
+.rangeBtnOn,
+.rangeBtnOn:hover:not(:disabled) {
+    color: var(--tp-accent-strong);
+    background: var(--tp-accent-soft);
+}
+
+/* Centered square, capped so the scope stays a sub-panel element (the
+   in-game browser pane is wider than a phone) */
+.slingCanvasHost {
+    position: relative;
+    width: min(100%, 240px);
+    aspect-ratio: 1 / 1;
+    margin: 0 auto 4px;
+    background: var(--tp-black);
+    border: 1px solid var(--tp-line);
+    border-radius: 2px;
+}
+
+.slingCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+/* Readout under the canvas, instrumentRow-style: name left, mono right */
+.slingReadout {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tp-space-3);
+    min-height: 26px;
+    border-bottom: 1px dotted var(--tp-line);
+}
+
+.slingReadoutName {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.slingReadoutValue {
+    flex: 0 0 auto;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--tp-accent-strong);
+    white-space: nowrap;
+}
+
+.slingReadoutEmpty .slingReadoutName {
+    color: var(--tp-text-faint);
+}
+
+/* Attach/release: the same Hook flip the tile sends, scoped under the
+   readout so the scope reads as "look, then act" */
+.slingAction {
+    width: 100%;
+    margin-top: var(--tp-space-2);
+    min-height: 32px;
+
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text);
+    background: var(--tp-surface);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    cursor: pointer;
+    transition:
+        border-color var(--tp-duration) var(--tp-ease),
+        background-color var(--tp-duration) var(--tp-ease),
+        opacity var(--tp-duration) var(--tp-ease);
+}
+
+.slingAction:hover:not(:disabled) {
+    background: var(--tp-raised);
+    border-color: var(--tp-accent);
+}
+
+.slingAction:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 2px;
+}
+
+.slingAction:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+/* Cargo section (collapsible; event-driven interest while expanded) */
+
+.cargoSection {
+    margin-bottom: var(--tp-space-5);
+}
+
+.cargoHead {
+    display: flex;
+    align-items: center;
+    gap: var(--tp-space-3);
+    min-height: 28px;
+    padding: var(--tp-space-1) 0;
+    cursor: pointer;
+    user-select: none;
+}
+
+.cargoHead:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 2px;
+}
+
+.cargoTitle {
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text-muted);
+    transition: color var(--tp-duration) var(--tp-ease);
+}
+
+.cargoTitle::before {
+    content: "// ";
+    color: var(--tp-accent);
+}
+
+.cargoHead:hover .cargoTitle {
+    color: var(--tp-text);
+}
+
+.cargoSpace {
+    margin-left: auto;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    font-variant-numeric: tabular-nums;
+    color: var(--tp-text-faint);
+    white-space: nowrap;
+}
+
+.cargoChev {
+    flex: 0 0 auto;
+    width: 0;
+    height: 0;
+    border-left: 4px solid transparent;
+    border-right: 4px solid transparent;
+    border-top: 5px solid var(--tp-text-muted);
+    transition: transform var(--tp-duration) var(--tp-ease);
+}
+
+.cargoSectionClosed .cargoChev {
+    transform: rotate(-90deg);
+}
+
+// display:none (not a max-height clip): a collapsed row must leave the layout
+// and the tab order entirely, so its Airdrop button stays unfocusable.
+.cargoSectionClosed .cargoBody {
+    display: none;
+}
+
+.cargoHint {
+    padding: var(--tp-space-1) 0 var(--tp-space-2);
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    color: var(--tp-warn);
+}
+
+.cargoRow {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--tp-space-3);
+    min-height: 32px;
+    padding: var(--tp-space-1) 0;
+    border-bottom: 1px dotted var(--tp-line);
+}
+
+.cargoRow:last-child {
+    border-bottom: 0;
+}
+
+.cargoName {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cargoSize {
+    flex: 0 0 auto;
+    min-width: 34px;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-sm);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+    color: var(--tp-text);
+}
+
+.cargoRowDropping .cargoSize {
+    color: var(--tp-warn);
+}
+
+.airdropBtn {
+    flex: 0 0 auto;
+    min-height: 28px;
+    padding: 0 var(--tp-space-3);
+
+    font-family: var(--tp-font-ui);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-text);
+    background: var(--tp-surface);
+    border: 1px solid var(--tp-line-strong);
+    border-radius: var(--tp-radius-sm);
+    cursor: pointer;
+    transition:
+        border-color var(--tp-duration) var(--tp-ease),
+        background-color var(--tp-duration) var(--tp-ease),
+        opacity var(--tp-duration) var(--tp-ease);
+}
+
+.airdropBtn:hover:not(:disabled) {
+    background: var(--tp-raised);
+    border-color: var(--tp-accent);
+}
+
+.airdropBtn:focus-visible {
+    outline: 2px solid var(--tp-focus);
+    outline-offset: 2px;
+}
+
+.airdropBtn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.dropState {
+    flex: 0 0 auto;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-warn);
+}
+
+.dropStateFailed {
+    color: var(--tp-danger-text);
+}
+
+.dropTrack {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    overflow: hidden;
+    background: var(--tp-inset);
+}
+
+.dropFill {
+    display: block;
+    height: 100%;
+    width: 0;
+    background: var(--tp-accent);
+}
+
+/* Damage chips */
+
+.chipRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--tp-space-2);
+    margin-bottom: var(--tp-space-5);
+}
+
+.chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--tp-space-1);
+    min-height: 20px;
+    padding: 0 var(--tp-space-3);
+
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-danger-text);
+    background: var(--tp-danger-soft);
+    border: 1px solid var(--tp-danger);
+    border-radius: var(--tp-radius-sm);
+}
+
+/* Instrument rows */
+
+.instrumentList {
+    margin-bottom: var(--tp-space-5);
+}
+
+.instrumentRow {
+    display: flex;
+    align-items: center;
+    gap: var(--tp-space-3);
+    min-height: 26px;
+    border-bottom: 1px dotted var(--tp-line);
+}
+
+.instrumentRow:last-child {
+    border-bottom: 0;
+}
+
+.instrumentLabel {
+    flex: 0 0 88px;
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-muted);
+}
+
+.instrumentValue {
+    margin-left: auto;
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--tp-text);
+    white-space: nowrap;
+}
+
+.fuelBar {
+    flex: 1 1 auto;
+    height: 4px;
+    overflow: hidden;
+    background: var(--tp-inset);
+    border: 1px solid var(--tp-line);
+    border-radius: 0;
+}
+
+.fuelFill {
+    display: block;
+    height: 100%;
+    background: var(--tp-accent);
+}
+
+/* Crew */
+
+.crew {
+    margin-bottom: var(--tp-space-5);
+}
+
+/* The "filled / total" seat count in the crew title (bare numbers). */
+.crewCount {
+    margin-left: var(--tp-space-2);
+    font-family: var(--tp-font-data);
+    font-variant-numeric: tabular-nums;
+    color: var(--tp-text-faint);
+    white-space: nowrap;
+}
+
+.crewList {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.crewRow {
+    display: flex;
+    align-items: baseline;
+    gap: var(--tp-space-3);
+    min-height: 28px;
+    padding: var(--tp-space-1) 0;
+    border-bottom: 1px dotted var(--tp-line);
+}
+
+.crewRow:last-child {
+    border-bottom: 0;
+}
+
+.crewName {
+    color: var(--tp-text);
+}
+
+.crewRole {
+    font-size: var(--tp-font-size-sm);
+    color: var(--tp-text-muted);
+}
+
+/* The player's row: an amber dot marker plus a localized YOU tag. */
+.crewYou {
+    align-items: center;
+}
+
+.crewYou::before {
+    content: "";
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--tp-accent);
+}
+
+.crewYou .crewName {
+    font-weight: 700;
+}
+
+.crewYouLabel {
+    margin-left: auto;
+    padding: 0 var(--tp-space-2);
+    min-height: 16px;
+
+    display: inline-flex;
+    align-items: center;
+
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    color: var(--tp-on-accent);
+    background: var(--tp-accent);
+    border-radius: var(--tp-radius-sm);
+}
+
+/* Error toast (transient Do-failure message) */
+
+.errorToast {
+    position: sticky;
+    bottom: var(--tp-space-4);
+    margin-top: var(--tp-space-5);
+    padding: var(--tp-space-3) var(--tp-space-4);
+
+    font-size: var(--tp-font-size-sm);
+    line-height: 1.4;
+    text-align: left;
+    color: var(--tp-danger-text);
+    background: var(--tp-panel);
+    border: 1px solid var(--tp-danger);
+    border-left-width: 3px;
+    border-radius: var(--tp-radius-sm);
+}
+
+/* Stale overlay: dims the panel while the anim stream is silent */
+
+.staleOverlay {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--tp-space-6);
+    background: color-mix(in srgb, var(--tp-bg) 86%, transparent);
+}
+
+.staleText {
+    padding: var(--tp-space-3) var(--tp-space-5);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    text-align: center;
+    color: var(--tp-warn);
+    background: var(--tp-panel);
+    border: 1px solid var(--tp-warn);
+    border-radius: var(--tp-radius-sm);
+}
+
+// ---------------------------------------------------------------------------
+// Air HUD panel
+// ---------------------------------------------------------------------------
+
+.hudPanel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+    background: var(--tp-black);
+}
+
+/* Thin banner above the canvas while the stream is stale/silent */
+.hudBanner {
+    flex: 0 0 auto;
+    padding: var(--tp-space-1) var(--tp-space-3);
+    font-size: var(--tp-font-size-label);
+    font-weight: 700;
+    letter-spacing: var(--tp-tracking-label);
+    text-transform: uppercase;
+    text-align: center;
+    color: var(--tp-warn);
+    background: var(--tp-black);
+    border-bottom: 1px solid var(--tp-warn);
+}
+
+.hudCanvasHost {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.hudCanvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
