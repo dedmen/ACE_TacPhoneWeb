@@ -84,7 +84,10 @@ The flexlayout model is saved per browser profile. Outside the game it lives in
 `localStorage` under `tacphone.layout`. In-game it is gzipped and stored through
 the `main` app's `SaveLayout`/`GetLayout` in `profileNamespace`. Both paths
 coalesce changes (at most one save every 5 seconds, flushed when the page hides),
-and panel ids are part of the layout, so tabs reopen the same apps.
+and panel ids are part of the layout, so tabs reopen the same apps. A failed
+`GetLayout` at startup cannot clobber the stored layout: a save that would reach
+the game re-reads it first, and applies the stored layout when the re-read
+succeeds.
 
 ## Developing apps
 

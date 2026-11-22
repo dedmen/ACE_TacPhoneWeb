@@ -34,16 +34,28 @@ const HOST_MODEL_ATTRIBUTES: NonNullable<IJsonModel["global"]> = {
 };
 
 // localStorage is unavailable in the sandboxed in-game browser, so probe it before using it.
+// Availability does not change for the life of the page, so the probe (a real
+// setItem/removeItem round-trip) runs once and its result is cached.
+let layoutStorage: Storage | undefined | null = null;
+
 function getLayoutStorage(): Storage | undefined {
+    if (layoutStorage !== null)
+        return layoutStorage;
+
+    let storage: Storage | undefined;
+
     try {
-        const storage = window.localStorage;
+        const candidate = window.localStorage;
         const testKey = `${LAYOUT_STORAGE_KEY}.test`;
-        storage.setItem(testKey, testKey);
-        storage.removeItem(testKey);
-        return storage;
+        candidate.setItem(testKey, testKey);
+        candidate.removeItem(testKey);
+        storage = candidate;
     } catch {
-        return undefined;
+        storage = undefined;
     }
+
+    layoutStorage = storage;
+    return storage;
 }
 
 interface ParsedLayout {
@@ -186,8 +198,17 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
     private saving = false;
     /** False until the initial layout/options load finished; blocks accidental overwrites. */
     private persistenceReady = false;
+    /**
+     * False until the game's stored layout has been read (or confirmed absent).
+     * While false a save that would reach the game re-reads it first, so a
+     * failed GetLayout cannot be healed by writing the default layout over the
+     * user's saved one.
+     */
+    private storedLayoutRead = false;
     /** Releases the app options subscription. */
     private unsubscribeOptions: (() => void) | undefined;
+    /** Releases the host screen options (wake lock + fullscreen) wiring. */
+    private unsubscribeScreenOptions: (() => void) | undefined;
     /** Releases the localization subscription. */
     private unsubscribeLocalization: (() => void) | undefined;
 
@@ -295,19 +316,35 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
         return undefined;
     }
 
-    private loadLayoutFromGame = async (): Promise<Model | undefined> => {
-        // With working localStorage the layout is already loaded in createLayoutModel().
+    /**
+     * Reads the game's stored layout and applies it to `this.model`.
+     *
+     * Returns false only when the GetLayout request itself failed; the stored
+     * state is then still unknown and a write would destroy it, so `saveState`
+     * re-reads it before the first write. An answer of "" (nothing saved) or a
+     * corrupt payload counts as read: the default model is the baseline from
+     * now on, because there is no usable stored layout left to protect.
+     */
+    private readGameLayout = async (): Promise<boolean> => {
+        // With working localStorage the layout is already loaded in createLayoutModel();
+        // the game stores no layout of its own.
         if (getLayoutStorage())
-            return undefined;
+            return true;
+
+        let stored: unknown;
+        try {
+            stored = await window.TacPhone.networking.Request({a: "main", c: "GetLayout"});
+        } catch (error) {
+            console.warn("Failed to request the TacPhone layout from the game.", error);
+            return false;
+        }
 
         try {
-            const stored: unknown = await window.TacPhone.networking.Request({a: "main", c: "GetLayout"});
-
             // The game stores the layout gzipped and base64-encoded; an empty string
             // means nothing was saved yet. An older game may answer with the JSON
             // text or an object, which parsePersistedLayout still accepts.
             if (typeof stored === "string" && stored.length === 0)
-                return undefined;
+                return true;
 
             const json = typeof stored === "string"
                 ? await decompressFromBase64(stored)
@@ -315,13 +352,23 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
 
             const parsed = parsePersistedLayout(json);
             if (!parsed)
-                return undefined;
+                return true;
 
             appOptions.load(parsed.options);
-            return createModelFromLayout(parsed.layout);
+
+            const model = createModelFromLayout(parsed.layout);
+            if (!model)
+                return true;
+
+            // The layout from the game replaces the current model; the directory
+            // must follow it or it reports stale rects.
+            this.model = model;
+            panelDirectory.attach(this.model);
+            this.savedStateJson = this.buildStateJson();
+            return true;
         } catch (error) {
-            console.warn("Failed to request the TacPhone layout from the game.", error);
-            return undefined;
+            console.warn("Failed to read the TacPhone layout from the game.", error);
+            return true;
         }
     }
 
@@ -375,21 +422,50 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
 
         this.saving = true;
         this.stateDirty = false;
+        let deferred = false;
 
         try {
+            const storage = getLayoutStorage();
+
+            // A write that would reach the game must not run before the game's
+            // stored layout has been read: a failed GetLayout at startup must
+            // not be healed by writing the default layout over the user's saved
+            // one. The re-read applies the stored layout when it succeeds.
+            if (!storage && !this.storedLayoutRead) {
+                if (!await this.readGameLayout()) {
+                    // Still unreadable; keep the change pending for the next
+                    // change or the pagehide flush instead of retrying in a
+                    // tight loop.
+                    this.stateDirty = true;
+                    deferred = true;
+                    return;
+                }
+                this.storedLayoutRead = true;
+
+                // The re-read may have replaced the model with the stored layout.
+                if (this.mounted)
+                    this.forceUpdate();
+            }
+
             const json = this.buildStateJson();
             if (json === this.savedStateJson)
                 return;
 
             this.savedStateJson = json;
 
-            const storage = getLayoutStorage();
             if (storage) {
                 try {
                     storage.setItem(LAYOUT_STORAGE_KEY, json);
                     return;
                 } catch (error) {
                     console.warn("Failed to save the TacPhone layout to local storage.", error);
+
+                    // Do not fall through to the game: the load path reads
+                    // localStorage whenever it is available, so a game-side
+                    // copy would diverge from it and never be restored. Reset
+                    // the last-written state so the next change retries.
+                    this.savedStateJson = undefined;
+                    return;
                 }
             }
 
@@ -404,20 +480,27 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
         } finally {
             this.saving = false;
 
-            // A change made while the save was in flight gets its own write.
-            if (this.stateDirty)
+            // A change made while the save was in flight gets its own write; a
+            // deferred one (layout still unreadable) waits for the next change.
+            if (!deferred && this.stateDirty)
                 this.scheduleSave(OPTIONS_SAVE_INTERVAL_MS);
         }
     }
 
-    /** Flushes a change that is still waiting for the save window. */
+    /**
+     * Flushes a change that is still waiting for the save window. Also gives a
+     * deferred change (its write waited for the stored layout to become
+     * readable) one last try at page shutdown.
+     */
     private flushPendingSave = (): void => {
-        if (this.saveTimer === undefined)
+        if (this.saveTimer !== undefined) {
+            clearTimeout(this.saveTimer);
+            this.saveTimer = undefined;
+            this.saveDeadline = undefined;
+        } else if (!this.stateDirty) {
             return;
+        }
 
-        clearTimeout(this.saveTimer);
-        this.saveTimer = undefined;
-        this.saveDeadline = undefined;
         void this.saveState();
     }
 
@@ -495,17 +578,10 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
             // one batch before the panels render.
             await host.localization.load(HOST_BASE_GAME_STRINGS);
 
-            const [layout] = await Promise.all([
-                this.loadLayoutFromGame(),
+            const [storedLayoutRead] = await Promise.all([
+                this.readGameLayout(),
                 host.gameInfo.whenReady()
             ]);
-
-            // The layout from the game replaces the model built in the
-            // constructor; the directory must follow it or it reports stale rects.
-            if (layout) {
-                this.model = layout;
-                panelDirectory.attach(this.model);
-            }
 
             // Remember the state that was actually loaded, before apps run their
             // init(). An init() that changes an option then becomes a real change
@@ -517,6 +593,9 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
             await host.apps.LoadAvailableApps();
 
             this.persistenceReady = true;
+            // A failed GetLayout leaves the stored state unknown; the first save
+            // re-reads it before it may write (see saveState).
+            this.storedLayoutRead = storedLayoutRead;
 
             // Changes made while loading (an app init() migration, for example)
             // are now safe to persist.
