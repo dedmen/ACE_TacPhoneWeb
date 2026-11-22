@@ -68,7 +68,8 @@ export class Localization {
     private readonly loadingPaths = new Map<string, Promise<void>>()
 
     private defaultsPromise: Promise<void> | undefined
-    private readyPromise: Promise<void> | undefined
+    /** In-flight host table load, shared by whenReady() and the reconnect retry. */
+    private hostLoad: Promise<void> | undefined
 
     /** Keys queued for an on-demand lookup. */
     private readonly pendingKeys = new Set<string>()
@@ -86,8 +87,17 @@ export class Localization {
     constructor() {
         networking.OnConnectionChange(connected => {
             this.connected = connected
-            if (connected && this.pendingKeys.size > 0)
+            if (!connected)
+                return
+
+            if (this.pendingKeys.size > 0)
                 this.scheduleFlush()
+
+            // A failed first load keeps the browser language for the page;
+            // replay the game table on the next connection while it is still
+            // missing. A load already in flight is shared, not duplicated.
+            if (!this.gameTableLoaded && this.hostLoad === undefined)
+                void this.ensureHostLoad()
         })
     }
 
@@ -131,18 +141,36 @@ export class Localization {
     /**
      * Loads the host stringtable and merges it into the active table.
      * Never rejects: a failure keeps the bundled table and enables on-demand
-     * lookups, and logs one warning that survives release builds.
+     * lookups, and logs one warning that survives release builds. A failed
+     * load is replayed on the next transport connection (see the
+     * OnConnectionChange handler), so the browser language is not pinned for
+     * the page's life by one flaky `Localization.Info`.
      */
     whenReady(): Promise<void> {
-        this.readyPromise ??= this.loadHost().catch(error => {
+        return this.ensureHostLoad()
+    }
+
+    /** One shared host-table load; a failure clears it so the next connection retries. */
+    private ensureHostLoad(): Promise<void> {
+        this.hostLoad ??= this.loadHost().catch(error => {
             console.warn(`${LOG_PREFIX} could not load the host stringtable:`, error)
+
+            // Keep the settled promise (never rejects) but allow a retry.
+            this.hostLoad = undefined
         })
 
-        return this.readyPromise
+        return this.hostLoad
     }
 
     private async loadHost(): Promise<void> {
         await networking.WhenReady()
+
+        // The game language is picked from the bundled table; decode it first.
+        // If `Localization.Info` answered before the decode finished,
+        // `pickLanguage` would run on an empty table and the late defaults
+        // would never be applied (a loaded game table blocks the browser
+        // language), leaving every string to the on-demand fallback.
+        await this.loadDefaults()
 
         const info = await withTimeout(
             networking.Request({ a: 'main', c: 'Localization.Info' }),
