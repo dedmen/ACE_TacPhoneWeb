@@ -14,40 +14,15 @@
  */
 
 import { assert, deepEqual, equal, includes, ok } from '../lib/assertions.mjs';
+// `Compression.ts` uses FileReader, which Node does not provide globally; the
+// terrain branch of the hub uses it through `encodeTerrainChunks`.
+import '../lib/node-globals.mjs';
 import { RelayManager } from '../../src/Backend/RelayManager.ts';
 
 export const name = 'relay-manager';
 export const description = 'hub transport decode, request correlation, broadcast, interests';
 
 let keyCounter = 0;
-
-// `Compression.ts` uses FileReader, which Node does not provide globally. The
-// terrain branch of the hub uses it through `encodeTerrainChunks`.
-if (typeof globalThis.FileReader === 'undefined') {
-    globalThis.FileReader = class FileReader {
-        result = null;
-        onloadend = null;
-        onerror = null;
-
-        readAsDataURL(blob) {
-            blob.arrayBuffer()
-                .then(buffer => {
-                    this.result = `data:${blob.type};base64,${Buffer.from(buffer).toString('base64')}`;
-                    this.onloadend?.();
-                })
-                .catch(error => this.onerror?.(error));
-        }
-
-        readAsArrayBuffer(blob) {
-            blob.arrayBuffer()
-                .then(buffer => {
-                    this.result = buffer;
-                    this.onloadend?.();
-                })
-                .catch(error => this.onerror?.(error));
-        }
-    };
-}
 
 function encode(text) {
     return Buffer.from(text, 'utf8').toString('base64');
@@ -231,6 +206,18 @@ export async function run() {
     {
         const { manager, direct } = await onlineManager();
 
+        // The relay peer gives the stop sweep an observable event to settle
+        // on: the negative assertion below waits for that disconnect instead
+        // of guessing a wall-clock window.
+        manager.OnTransportMessage(relayMessage(JSON.stringify({
+            t: 'peer-joined',
+            peerId: 'p_lancheck',
+            label: 'phone',
+            via: 'share',
+            connectedAt: '2026-11-05T10:00:00Z',
+            firstSeenAt: '2026-11-05T09:00:00Z',
+        })));
+
         manager.OnTransportMessage(webhostMessage(JSON.stringify({
             s: 'LOCAL_9',
             k: 'lan-key',
@@ -243,7 +230,10 @@ export async function run() {
         );
 
         await manager.TryHandleLocalRequest({ a: 'main', c: 'RemoteAccess.Stop' });
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await until(
+            () => direct.some(entry => entry.c === 'Client.Disconnected' && entry.clientId === 'p_lancheck'),
+            'the stopped relay peer disconnect',
+        );
 
         assert(
             !direct.some(entry => entry.c === 'Client.Disconnected' && entry.clientId === 'LOCAL_9'),

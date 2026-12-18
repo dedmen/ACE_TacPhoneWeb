@@ -9,6 +9,14 @@
  *      (`addons/tacphone/dev/tacphone_eval_<id>.sqf`) so the HEMTT workspace
  *      lints it against the project (the HLS only lints files under
  *      `addons/` or `optionals/`; both relative and `\z\...` includes resolve).
+ *      Not a convenience: a document outside the workspace root is silently
+ *      invisible to the HLS (measured on v1.23.1 - no diagnostics at all, and
+ *      `hemtt/processed` answers null), so a scratch on another drive would
+ *      report every probe as clean, broken ones included. Staging is refused
+ *      outright while a `hemtt.exe` process is alive (build, check or dev),
+ *      on every path that stages - the eval, a daemon request and the
+ *      daemon's own warmup - because a scratch appearing or vanishing
+ *      mid-build is what makes the workspace VFS lose a file.
  *   2. Lint diagnostics are collected from `textDocument/publishDiagnostics`.
  *      Errors block the run unless --force.
  *   3. The preprocessed (macro-expanded, comment-free) text is requested via
@@ -22,7 +30,12 @@
  * Speed: by default the lint/preprocess step runs through a persistent
  * daemon (one HEMTT language server, one registered ACE3 workspace) that is
  * reused across runs. The daemon is started on demand, idles out after
- * 5 minutes, and `--foreground` forces a one-shot in-process session.
+ * 30 minutes of no requests, and `--foreground` forces a one-shot in-process
+ * session. A clean lint costs a fixed quiet window (WARM_SETTLE_MS below),
+ * not a scan: hls publishes nothing for a clean file, so "clean" can only be
+ * inferred from silence. The daemon runs the code as it was when *it*
+ * started, so an edit here needs the daemon restarted (delete
+ * tools/temp/tacphone-eval-daemon.json, or kill its pid) to take effect.
  *
  * The HLS binary (hls-windows-x64) speaks LSP over TCP: it dials
  * 127.0.0.1:<port> and this script acts as the LSP "editor" side.
@@ -52,7 +65,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, unlinkSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
@@ -338,15 +351,15 @@ class HlsSession {
      * out without a definitive answer — the caller must treat null as
      * "unknown", never as clean.
      *
-     * The re-open nudge (didClose + didOpen) lands once the server's
-     * project context is known-good and forces a fresh pass, which hls
-     * publishes for a dirty file; a clean file never publishes, so a quiet
-     * window after the re-open is the clean signal. A non-empty snapshot is
-     * accepted before the re-open only with known-good context (a scan
-     * already settled in this session, or no scan activity ever seen):
-     * mid-scan snapshots flicker, and accepting one can only over-report
-     * (spurious diagnostics on a clean file) — safe; under-reporting (dirty
-     * passed as clean) is what this whole dance prevents.
+     * The re-open nudge (didClose + didOpen) only lands for a session that is
+     * still settling a scan; a warm, quiet session skips it (see needsNudge
+     * below). It forces a fresh pass, which hls publishes for a dirty file; a
+     * clean file never publishes, so a quiet window is the clean signal. A
+     * non-empty snapshot is accepted before any nudge only with known-good
+     * context (a scan already settled in this session, or no scan activity
+     * ever seen): mid-scan snapshots flicker, and accepting one can only
+     * over-report (spurious diagnostics on a clean file) — safe;
+     * under-reporting (dirty passed as clean) is what this dance prevents.
      */
     async openFile(file, text) {
         const uri = pathToFileURL(file).href;
@@ -404,10 +417,14 @@ class HlsSession {
                 continue;
             }
             this.scanSettled = true;
-            if (!nudgedAt) {
-                // Close + re-open: a didChange of identical content re-lints
-                // but republishes nothing (the set is unchanged); a fresh
-                // document state always publishes a first pass when dirty.
+            // A re-open only buys something for a document the session has
+            // already seen (a didChange of identical content republishes
+            // nothing). A fresh scratch name is new every time, so its first
+            // pass is never gate-suppressed - and nudging it makes hls
+            // republish ~190 other files, which flags the open as scan-active
+            // and costs a clean verdict COLD (10 s) instead of WARM (4 s).
+            const needsNudge = !nudgedAt && !(this.sawOtherEver && !sawOtherThisOpen);
+            if (needsNudge) {
                 this.notify('textDocument/didClose', { textDocument: { uri } });
                 this.notify('textDocument/didOpen', {
                     textDocument: { uri, languageId: 'sqf', version: 1, text },
@@ -415,9 +432,9 @@ class HlsSession {
                 nudgedAt = now;
                 continue;
             }
-            // No non-empty pass after the re-open: quiet window = clean.
+            // No non-empty pass: quiet window = clean.
             const cleanWindow = sawOtherThisOpen ? COLD_SETTLE_MS : WARM_SETTLE_MS;
-            if (now - nudgedAt >= cleanWindow) return [];
+            if (now - (nudgedAt || openedAt) >= cleanWindow) return [];
             await sleep(250);
         }
     }
@@ -506,7 +523,40 @@ function stripLineDirectives(processed) {
 
 // --- Scratch files -------------------------------------------------------------------
 
+// tasklist costs ~0.2 s, so one answer covers the client's two guard calls.
+let hemttSeen = { at: 0, running: false };
+
+/** True while a hemtt process (build, check or dev) owns the workspace VFS. */
+function hemttBuildRunning() {
+    if (Date.now() - hemttSeen.at < 2000) return hemttSeen.running;
+    let running = false;
+    if (process.platform === 'win32') {
+        try {
+            // Match the image name, never a command line: the tool's own node
+            // process, or any path that merely contains "hemtt", must not trip it.
+            const { stdout } = spawnSync('tasklist', ['/NH', '/FO', 'CSV', '/FI', 'IMAGENAME eq hemtt.exe'], {
+                encoding: 'utf8',
+                windowsHide: true,
+            });
+            running = /^"hemtt\.exe"/im.test(stdout ?? '');
+        } catch { /* no tasklist: nothing to guard against */ }
+    }
+    hemttSeen = { at: Date.now(), running };
+    return running;
+}
+
+/** Refuses to stage while a build could lose the scratch file from its VFS. */
+function assertNoHemttBuild() {
+    if (!hemttBuildRunning()) return;
+    throw new ToolError(
+        1,
+        'a hemtt process is running (build, check or dev); refusing to stage a probe into addons/tacphone/dev/',
+        'retry after it finishes: staging or deleting a scratch file mid-build makes the workspace VFS lose it (VfsError: Could not get metadata)',
+    );
+}
+
 function writeScratch(source) {
+    assertNoHemttBuild();
     const scratchName = `tacphone_eval_${randomBytes(3).toString('hex')}.sqf`;
     const scratchFile = path.join(scratchDir, scratchName);
     mkdirSync(scratchDir, { recursive: true });
@@ -616,7 +666,14 @@ async function runViaDaemon(source) {
             continue;
         }
         if (reply.ok) return reply;
-        if (!reply.scanBusy) throw new ToolError(1, `eval daemon: ${reply.error}`);
+        if (!reply.scanBusy) {
+            // A build refusal must not fall back either: the one-shot path
+            // would start a second language server and scan the workspace
+            // while the build is running.
+            const err = new ToolError(1, `eval daemon: ${reply.error}`);
+            err.buildBusy = /hemtt process is running/.test(reply.error ?? '');
+            throw err;
+        }
         if (Date.now() >= totalDeadline) {
             throw new ToolError(1, 'timed out waiting for the eval daemon (workspace scan too long)');
         }
@@ -665,11 +722,16 @@ function requestOnce(state, source, timeoutMs) {
 
 /** Lint + preprocess with automatic daemon fallback to the foreground path. */
 async function lintAndPreprocess(source) {
+    // Refuse before contacting or starting the daemon: a warmup would stage a
+    // scratch file just as loudly as a real probe, and a build that starts in
+    // the gap is still caught by the guard inside writeScratch.
+    assertNoHemttBuild();
     if (!options.foreground) {
         try {
             const reply = await runViaDaemon(source);
             return { diagnostics: reply.diagnostics, processed: reply.processed ?? null, scratchFile: reply.scratch };
         } catch (error) {
+            if (error.buildBusy) throw error;
             info(`daemon unavailable (${error.message}); falling back to a one-shot session`);
         }
     }

@@ -29,9 +29,19 @@ const RUNNERS = [
         name: 'host',
         script: 'ACE_TacPhone_Main/test/run-unit-tests.mjs',
         description:
-            'Command routing, relay hub transport, request correlation, broadcast, interests, ' +
-            'in-game notification request mapping',
-        modules: ['message-router', 'notify-request', 'relay-manager'],
+            'App options schema, payload compression, game text, internal command routing, ' +
+            'message router, in-game notification request mapping, relay hub transport ' +
+            '(request correlation, broadcast, interests), SHA-256',
+        modules: [
+            'app-options',
+            'compression',
+            'game-text',
+            'internal',
+            'message-router',
+            'notify-request',
+            'relay-manager',
+            'sha256',
+        ],
     },
     {
         name: 'messaging',

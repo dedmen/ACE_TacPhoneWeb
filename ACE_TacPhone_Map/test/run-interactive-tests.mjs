@@ -24,6 +24,7 @@
  */
 
 import { DEFAULT_PAGE_URL, browserChannel } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import {
     armScriptErrorGuard,
@@ -230,6 +231,7 @@ async function main() {
         return;
     }
 
+    await requireDevServer();
     console.log(`TacPhone Map interactive GPS tests (Node ${process.version})`);
     console.log(`Page: ${options.pageUrl} (browser channel: ${browserChannel()}, visible window)`);
 

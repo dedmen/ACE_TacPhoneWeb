@@ -5,8 +5,9 @@ the single shared module list, the app dependency/facade tooling, and the one
 custom single-file plugin.
 
 The package is a workspace dependency of `ACE_TacPhone_Main`, `ACE_TacPhone_Map`,
-and `SampleApp`. It is `private` and never published; it holds build-time code
-only and must not import host or app source.
+`ACE_TacPhone_Radio`, `ACE_TacPhone_Vehicle`, `ACE_TacPhone_Logistics`,
+`MessagingApp` and `SampleApp`. It is `private` and never published; it holds
+build-time code only and must not import host or app source.
 
 ## CLI
 
@@ -117,7 +118,9 @@ been built yet.
 ### `check-strings`
 
 Safety net for localization. Scans `ACE_TacPhone_Main/src`, `ACE_TacPhone_Map/src`,
-`MessagingApp/src` and `SampleApp/src` for `STR_ACE_Tacphone_*` keys, parses
+`MessagingApp/src`, `SampleApp/src`, `ACE_TacPhone_Radio/src`,
+`ACE_TacPhone_Vehicle/src` and `ACE_TacPhone_Logistics/src` for
+`STR_ACE_Tacphone_*` keys, parses
 `../stringtable.xml`, and fails when a key is used but not defined, or has no
 English text. Keys that exist but are not referenced from web code are listed as
 a note (game-only keys are expected there). It runs as part of `npm run check` and

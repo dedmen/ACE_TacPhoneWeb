@@ -105,7 +105,11 @@ section in the same change.
   artifacts. Never edit them by hand. Live runtime suites need the game and web
   host running (`npm run test:host`, `npm run test:host-ui`,
   `npm run test:messaging`, `npm run test:messaging-ui`, `npm run test:map`, or
-  `npm run test:all`); `npm run test:unit` needs neither game nor browser, and
+  `npm run test:all`), plus the Vite dev server on `localhost:5173`
+  (`npm run dev`): the TacPhone pages load the web apps from it, so every
+  live runner calls `requireDevServer()` (`test/lib/dev-server.mjs`) at the
+  start of the test block and aborts before any scenario when it is
+  unreachable. `npm run test:unit` needs neither game nor browser, and
   `npm run test:gps-interactive` is opt-in and needs a human in a vehicle.
   Release builds strip `console.log/debug/info` and keep `warn`/`error`. Node
   20.19+ or 22.12+.
@@ -132,7 +136,43 @@ section in the same change.
   before blaming product code for probe anomalies (the player suddenly on foot,
   interests vanishing, the host connection dropping), rule out a parallel
   driver of the same game, and check `Get-Process *arma*` when the host stops
-  responding.
+  responding. **A probe you run yourself is such a driver**: never run
+  `tacphone-eval.mjs` (or any `Debug.Eval` snippet) while a live suite is
+  running. Its script errors are logged into the suite's guard window and fail
+  an otherwise green suite, and its interest/vehicle writes corrupt the
+  scenarios (seen 2026-12-17: a Map run passed all 10 Firefox scenarios and
+  still failed on a probe's `!: Type Object, expected Bool`). A probe that moves
+  or lifts the player must also arm `player allowDamage false` for its own
+  duration and restore `true` at the end, and must never leave the player in or
+  falling from a vehicle: re-pin a lifted vehicle to the ground *before*
+  dismounting, because unlocking at altitude drops the wreck onto the player and
+  dismounting from a hovering one is equally fatal. The same rule covers
+  **builds**: `tacphone-eval.mjs` stages each probe as
+  `addons/tacphone/dev/tacphone_eval_<id>.sqf` and deletes it afterwards, so a
+  probe running during `hemtt build` makes the workspace VFS lose a file it has
+  already listed (`VfsError: Could not get metadata …`) and the build fails.
+  The tool enforces the first half itself: it refuses to stage while a
+  `hemtt.exe` process is alive, on every path that stages - a real eval, a
+  daemon request and the daemon's warmup alike - so a probe can no longer
+  collide with a build. The second half is still on you: never let a build's
+  scratch files outlive the run that made them, because a probe that dies
+  mid-flight (a closed WebSocket, a killed launcher) leaves one behind. `hemtt` **compiles** `dev/`
+  too, so a syntax error in a throwaway probe fails the whole build: lint
+  before building. A probe that looks up a game-side global by name must match
+  it **case-insensitively** - `PREP` and `GVAR` both lowercase the entire name,
+  so `ace_tacphone_map_fnc_getMarkerChannels` is really
+  `ace_tacphone_map_fnc_getmarkerchannels` and
+  `GVAR(AppDataInterests)` is `ace_tacphone_appdatainterests`. A
+  case-sensitive `find` on the declared spelling silently finds nothing and the
+  probe reports an empty result instead of failing. The same silence applies to
+  a CBA listener: `CBA_fnc_addEventHandler` takes `[eventName, handler]`, so a
+  tag in the first slot registers a handler for an event called by the tag's
+  name and never fires. **A probe that observes "nothing happened" is only
+  evidence once a control proves its own observer works** - fire the event by
+  hand in the same probe, or cross-check against the RPT, before concluding the
+  product path is dead (2026-12-17: three probe iterations "proved" the
+  `interestClientActivated` join event was dead; it fires correctly, and the RPT
+  showed the cargo push going out at the very second the test timed out).
 - **Interactive tests**: a scenario that needs a human watching or playing
   (currently only `npm run test:gps-interactive`) must be opt-in through both an
   environment variable and a `--opt-in` flag, must print what the human has to do,

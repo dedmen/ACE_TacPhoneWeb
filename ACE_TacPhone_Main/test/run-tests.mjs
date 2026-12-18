@@ -12,9 +12,11 @@
  * import app source or patch the game; it is safe to store and rerun.
  */
 
-import { DEFAULT_URL, WsClient, openClient } from './lib/ws-client.mjs';
+import { DEFAULT_URL, WsClient } from './lib/ws-client.mjs';
 import { runSuite } from './lib/assertions.mjs';
+import { parseCliArgs, selectByName } from './lib/cli-args.mjs';
 import { ensureLocalCertificate } from './lib/certificate.mjs';
+import { requireDevServer } from './lib/dev-server.mjs';
 import {
     armScriptErrorGuard,
     finishScriptErrorGuard,
@@ -59,86 +61,19 @@ Prerequisites:
     prints its PEM path. Set NODE_EXTRA_CA_CERTS only for manual Node runs.
   - Close the in-game TacPhone page before the layout test, or use a scratch
     mission: an open page may save its own layout during the round trip.
-  - The remote-access and display-mode scenarios need an __A3_DEBUG__ build
-    with the server-controlled "Allow debug mode" setting. Without it they are
-    skipped unless you request one explicitly.`);
+  - The remote-access, display-mode and notify scenarios need an
+    __A3_DEBUG__ build with the server-controlled "Allow debug mode" setting.
+    Without it they are skipped unless you request one explicitly.`);
 }
 
 function parseArgs(argv) {
-    const options = {
-        url: DEFAULT_URL,
-        timeout: 8000,
-        scenarios: [],
-        list: false,
-        verbose: false,
-        help: false,
-    };
-
-    for (let index = 0; index < argv.length; index += 1) {
-        const argument = argv[index];
-
-        const nextValue = () => {
-            index += 1;
-
-            if (index >= argv.length) {
-                throw new Error(`Missing value after ${argument}`);
-            }
-
-            return argv[index];
-        };
-
-        if (argument === '--help' || argument === '-h') {
-            options.help = true;
-            continue;
-        }
-
-        if (argument === '--list') {
-            options.list = true;
-            continue;
-        }
-
-        if (argument === '--verbose') {
-            options.verbose = true;
-            continue;
-        }
-
-        if (argument === '--url') {
-            options.url = nextValue();
-            continue;
-        }
-
-        if (argument.startsWith('--url=')) {
-            options.url = argument.slice('--url='.length);
-            continue;
-        }
-
-        if (argument === '--timeout') {
-            options.timeout = Number(nextValue());
-            continue;
-        }
-
-        if (argument.startsWith('--timeout=')) {
-            options.timeout = Number(argument.slice('--timeout='.length));
-            continue;
-        }
-
-        if (argument === '--scenario' || argument === '--only') {
-            options.scenarios.push(...nextValue().split(',').map(value => value.trim()));
-            continue;
-        }
-
-        if (argument.startsWith('--scenario=')) {
-            options.scenarios.push(
-                ...argument
-                    .slice('--scenario='.length)
-                    .split(',')
-                    .map(value => value.trim()),
-            );
-            continue;
-        }
-
-        throw new Error(`Unknown argument: ${argument}`);
-    }
+    const options = parseCliArgs(argv, {
+        url: { flag: 'url', type: 'string', default: DEFAULT_URL },
+        timeout: { flag: 'timeout', type: 'number', default: 8000 },
+        scenarios: { flag: 'scenario', alias: 'only', repeat: true },
+        list: { flag: 'list', type: 'boolean' },
+        verbose: { flag: 'verbose', type: 'boolean' },
+    });
 
     if (!Number.isFinite(options.timeout) || options.timeout <= 0) {
         throw new Error('--timeout must be a positive number of milliseconds');
@@ -148,33 +83,7 @@ function parseArgs(argv) {
 }
 
 function selectScenarios(requested) {
-    if (requested.length === 0) {
-        return ALL_SCENARIOS;
-    }
-
-    const selected = [];
-
-    for (const name of requested) {
-        const match = ALL_SCENARIOS.find(
-            scenario =>
-                scenario.name === name ||
-                `${scenario.name}.test.mjs` === name ||
-                scenario.name.replaceAll('-', '') === name.replaceAll('-', ''),
-        );
-
-        if (!match) {
-            throw new Error(
-                `Unknown scenario "${name}". Available: ` +
-                    ALL_SCENARIOS.map(scenario => scenario.name).join(', '),
-            );
-        }
-
-        if (!selected.includes(match)) {
-            selected.push(match);
-        }
-    }
-
-    return selected;
+    return selectByName(ALL_SCENARIOS, requested, { suffix: '.test.mjs', label: 'scenario' });
 }
 
 function printConnectionHelp(url, error) {
@@ -299,21 +208,7 @@ async function main() {
 
         const result = await runSuite(
             scenarios,
-            {
-                client,
-                url: options.url,
-                options,
-                openClient: overrides =>
-                    openClient(options.url, {
-                        app: 'main',
-                        name: 'secondary',
-                        connectTimeout: options.timeout,
-                        requestTimeout: options.timeout,
-                        pushTimeout: options.timeout,
-                        debug: options.verbose,
-                        ...overrides,
-                    }),
-            },
+            { client },
             { title: `TacPhone host scenarios against ${options.url}` },
         );
 
@@ -344,5 +239,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

@@ -16,8 +16,10 @@
  */
 
 import { DEFAULT_PAGE_URL } from './lib/browser.mjs';
+import { parseCliArgs, selectByName } from './lib/cli-args.mjs';
 import { SkipError } from './lib/skip.mjs';
 import { ensureLocalCertificate } from './lib/certificate.mjs';
+import { requireDevServer } from './lib/dev-server.mjs';
 import {
     armScriptErrorGuard,
     finishScriptErrorGuard,
@@ -59,59 +61,17 @@ Prerequisites:
 }
 
 function parseArgs(argv) {
-    const options = {
-        pageUrl: process.env.TACPHONE_TEST_URL || DEFAULT_PAGE_URL,
-        headed: false,
-        slow: 0,
-        scenarios: [],
-        list: false,
-        verbose: false,
-        noBrowser: false,
-        help: false,
-    };
-
-    for (let index = 0; index < argv.length; index += 1) {
-        const argument = argv[index];
-
-        const nextValue = () => {
-            index += 1;
-            if (index >= argv.length) {
-                throw new Error(`Missing value after ${argument}`);
-            }
-
-            return argv[index];
-        };
-
-        if (argument === '--help' || argument === '-h') {
-            options.help = true;
-        } else if (argument === '--list') {
-            options.list = true;
-        } else if (argument === '--verbose') {
-            options.verbose = true;
-        } else if (argument === '--headed') {
-            options.headed = true;
-        } else if (argument === '--no-browser') {
-            options.noBrowser = true;
-        } else if (argument === '--slow') {
-            options.slow = 700;
-        } else if (argument === '--slow-ms') {
-            options.slow = Number(nextValue());
-        } else if (argument.startsWith('--slow=')) {
-            options.slow = Number(argument.slice('--slow='.length));
-        } else if (argument === '--page-url') {
-            options.pageUrl = nextValue();
-        } else if (argument.startsWith('--page-url=')) {
-            options.pageUrl = argument.slice('--page-url='.length);
-        } else if (argument === '--scenario' || argument === '--only') {
-            options.scenarios.push(...nextValue().split(',').map((value) => value.trim()));
-        } else if (argument.startsWith('--scenario=')) {
-            options.scenarios.push(
-                ...argument.slice('--scenario='.length).split(',').map((value) => value.trim()),
-            );
-        } else {
-            throw new Error(`Unknown argument: ${argument}`);
-        }
-    }
+    const options = parseCliArgs(argv, {
+        pageUrl: { flag: 'page-url', type: 'string', default: process.env.TACPHONE_TEST_URL || DEFAULT_PAGE_URL },
+        // Bare `--slow` means 700 ms; `--slow <ms>` / `--slow-ms <ms>` /
+        // `--slow=<ms>` take an explicit value.
+        slow: { flag: 'slow', alias: 'slow-ms', type: 'number', bareValue: 700, default: 0 },
+        headed: { flag: 'headed', type: 'boolean' },
+        noBrowser: { flag: 'no-browser', type: 'boolean' },
+        scenarios: { flag: 'scenario', alias: 'only', repeat: true },
+        list: { flag: 'list', type: 'boolean' },
+        verbose: { flag: 'verbose', type: 'boolean' },
+    });
 
     if (!Number.isFinite(options.slow) || options.slow < 0) {
         throw new Error('--slow-ms must be zero or a positive number of milliseconds');
@@ -161,21 +121,12 @@ async function main() {
     let scenarios = ALL_SCENARIOS;
 
     if (options.scenarios.length > 0) {
-        scenarios = ALL_SCENARIOS.filter((scenario) => (
-            options.scenarios.some((name) => (
-                scenario.name === name ||
-                `${scenario.name}.test.mjs` === name ||
-                scenario.name.replaceAll('-', '') === name.replaceAll('-', '')
-            ))
-        ));
-
-        const unknown = options.scenarios.filter(
-            (name) => !scenarios.some((scenario) => scenario.name === name),
-        );
-
-        if (unknown.length > 0) {
-            console.error(`Unknown scenario(s): ${unknown.join(', ')}`);
-            console.error(`Available: ${ALL_SCENARIOS.map((scenario) => scenario.name).join(', ')}`);
+        try {
+            // The same name matcher as the selection: `--scenario audio.test.mjs`
+            // is an accepted form, not an unknown name.
+            scenarios = selectByName(ALL_SCENARIOS, options.scenarios, { suffix: '.test.mjs', label: 'scenario' });
+        } catch (error) {
+            console.error(error.message);
             process.exitCode = 2;
             return;
         }
@@ -244,5 +195,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

@@ -135,6 +135,14 @@ const WEBHOST_PUBLISH = path.join(
     WEBHOST_DIR,
     'bin', 'x64', 'Release', 'net10.0', 'win-x64', 'publish', 'arma_webhost_x64.dll',
 );
+// Every .NET project in the add-on writes generated files with a BOM into
+// obj/ (restore's .nuget.g.props, the AOT linker's link.rsp); HEMTT refuses
+// them during the PBO build. Strip each project's obj before building.
+const BOM_OBJ_DIRS = [
+    WEBHOST_OBJ,
+    path.join(ROOT, 'RemoteServer', 'src', 'TacPhone.RemoteServer', 'obj'),
+    path.join(ROOT, 'RemoteServer', 'tests', 'TacPhone.RemoteServer.Tests', 'obj'),
+];
 const BOM_FILE_EXTENSIONS = new Set(['.rsp', '.txt', '.json', '.xml', '.def', '.props', '.targets', '.cs']);
 
 function parseArgs(argv) {
@@ -340,8 +348,9 @@ function mtime(file) {
 }
 
 /**
- * HEMTT refuses text files with a UTF-8 BOM. The NativeAOT linker writes one
- * into obj/.../native/link.rsp; strip generated BOMs before the PBO build.
+ * HEMTT refuses text files with a UTF-8 BOM. .NET tooling writes them into
+ * generated obj/ files (restore's .nuget.g.props, the AOT linker's link.rsp);
+ * strip them before the PBO build.
  */
 function stripGeneratedBoms(root) {
     if (!existsSync(root)) {
@@ -555,7 +564,9 @@ function main() {
 
     if (pboBuild) {
         log?.(`building ace_tacphone PBO (${mode})`);
-        stripGeneratedBoms(WEBHOST_OBJ);
+        for (const dir of BOM_OBJ_DIRS) {
+            stripGeneratedBoms(dir);
+        }
         const pboArgs = mode === 'release'
             ? ['build', '--just', 'tacphone']
             : ['build', '--no-bin', '--just', 'tacphone'];

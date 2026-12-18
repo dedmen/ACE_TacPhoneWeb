@@ -9,9 +9,9 @@
 
 import { existsSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
-import { dirname, extname, join, relative, resolve } from 'node:path'
+import { extname, join, relative } from 'node:path'
 import { findWorkspaceRoot } from './paths.mjs'
-import { readStringtable } from './stringtable.mjs'
+import { addonStringtablePath, readStringtable } from './stringtable.mjs'
 
 /** Source folders that may reference a translation key. */
 const SCAN_DIRS = [
@@ -59,8 +59,7 @@ async function listSourceFiles(dir) {
  */
 export async function runCheckStrings() {
     const rootDir = findWorkspaceRoot()
-    const addonDir = resolve(rootDir, '..')
-    const stringtablePath = join(addonDir, 'stringtable.xml')
+    const stringtablePath = addonStringtablePath(rootDir)
 
     if (!existsSync(stringtablePath)) {
         console.error(`FAIL stringtable not found at ${stringtablePath}`)

@@ -70,7 +70,20 @@ first).
 
 ## Workflow notes
 
+- `--last` reuses the previous command line, and the MP preview flag
+  (`-preprocDefine=CMD__ACE3DEBUG_MP`) is **not** part of it: add `--mp`
+  explicitly or you get the *local* preview instead. The local preview never
+  shows the host-server dialog, the role screen or the briefing, so anything
+  that automates or tests those screens silently does nothing and the run looks
+  like it succeeded (`isMultiplayer` and `isMultiplayerSolo` both `false`,
+  `players` 1). Use `--last --mp` whenever the role/lobby flow matters.
 - After rebuilding (`hemtt build` or `--build`), relaunch with `--kill` so
   the game runs the new code.
 - To probe SQF in the now-running game, use the `tacphone-sqf-eval` skill —
   the launcher's job ends at world entry.
+- The live test suites (`npm run test:all` etc.) also need the Vite dev
+  server: start it first with `npm run dev` from
+  `addons/tacphone/websource`. Without it every scenario fails on
+  `localhost:5173` (and the in-game page script-errors). Each runner now
+  checks `localhost:5173` at the start of the test block and aborts with an
+  actionable message instead of running a doomed suite.

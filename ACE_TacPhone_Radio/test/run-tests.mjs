@@ -14,7 +14,9 @@
  *   - `browser` drives the TacPhone host page with Playwright (installed Chrome
  *               channel). A missing Playwright install or browser is a SKIP.
  *
- * The suite never imports app or SQF source and never edits the game.
+ * The suite never imports app or SQF source; it drives the game only through
+ * the public protocol and the debug hooks, which do mutate the test player's
+ * radio state (the write scenarios restore their settings where possible).
  *
  * The opt-in TFAR tier (a human in the game) is a separate runner:
  * `ACE_TacPhone_Radio/test/run-interactive-tests.mjs`.
@@ -24,6 +26,7 @@ import { DEFAULT_PAGE_URL, browserChannel } from '../../ACE_TacPhone_Main/test/l
 import { DEFAULT_URL, WsClient } from '../../ACE_TacPhone_Main/test/lib/ws-client.mjs';
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import {
     armScriptErrorGuard,
     finishScriptErrorGuard,
@@ -368,5 +371,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

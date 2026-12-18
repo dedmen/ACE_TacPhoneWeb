@@ -15,6 +15,7 @@
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { DEFAULT_PAGE_URL } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import {
     armScriptErrorGuard,
     finishScriptErrorGuard,
@@ -22,6 +23,7 @@ import {
     reportScriptErrors,
 } from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
 import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
+import { acquireRunLock, makeRunOwner, releaseRunLock } from './lib/run-lock.mjs';
 import * as browserUi from './scenarios/browser-ui.test.mjs';
 import * as layoutScrollbars from './scenarios/layout-scrollbars.test.mjs';
 import * as audioNotifications from './scenarios/audio-notifications.test.mjs';
@@ -121,6 +123,15 @@ function indent(text, prefix = '  ') {
     return String(text).split('\n').map((line) => `${prefix}${line}`).join('\n');
 }
 
+/** Same fuzzy name match the runner uses to select scenarios. */
+function scenarioMatches(scenario, name) {
+    return (
+        scenario.name === name ||
+        `${scenario.name}.test.mjs` === name ||
+        scenario.name.replaceAll('-', '') === name.replaceAll('-', '')
+    );
+}
+
 async function main() {
     let options;
 
@@ -152,18 +163,21 @@ async function main() {
 
     let scenarios = ALL_SCENARIOS;
     if (options.scenarios.length > 0) {
-        scenarios = ALL_SCENARIOS.filter((scenario) => (
-            options.scenarios.some((name) => (
-                scenario.name === name ||
-                `${scenario.name}.test.mjs` === name ||
-                scenario.name.replaceAll('-', '') === name.replaceAll('-', '')
-            ))
-        ));
-
-        const unknown = options.scenarios.filter((name) => !scenarios.some((scenario) => scenario.name === name));
+        // The unknown check must use the same fuzzy match as the filter, or
+        // a valid alias (e.g. "messengerui" for "messenger-ui") is rejected.
+        const unknown = options.scenarios.filter(
+            (name) => !ALL_SCENARIOS.some((scenario) => scenarioMatches(scenario, name)),
+        );
         if (unknown.length > 0) {
-            throw new Error(`Unknown scenario(s): ${unknown.join(', ')}`);
+            throw new Error(
+                `Unknown scenario(s): ${unknown.join(', ')}. Available: ` +
+                    ALL_SCENARIOS.map((scenario) => scenario.name).join(', '),
+            );
         }
+
+        scenarios = ALL_SCENARIOS.filter((scenario) => (
+            options.scenarios.some((name) => scenarioMatches(scenario, name))
+        ));
     }
 
     console.log(`TacPhone Messenger Playwright tests (Node ${process.version})`);
@@ -186,6 +200,32 @@ async function main() {
         : null;
     if (playerGuard && !playerGuard.armed) {
         console.log(`Player guard: not armed (${playerGuard.reason})`);
+    }
+
+    // The scenarios reset fake players and rooms, so only one Messaging run
+    // may own the shared game at a time (see lib/run-lock.mjs).
+    const lockOwner = makeRunOwner('messaging-ui');
+    let runLockHeld = false;
+
+    if (guardClient) {
+        const runLock = await acquireRunLock(guardClient, lockOwner);
+
+        if (!runLock.available) {
+            console.log('Run lock: unavailable; the suite runs unguarded.');
+        } else if (!runLock.held) {
+            console.log(
+                `SKIP: another Messaging test run holds the game run lock ("${runLock.foreignOwner}"); ` +
+                    'rerun once it finishes.',
+            );
+            await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
+            await finishPlayerGuard(playerGuard, { timeout: 5000 });
+            await guardClient.close().catch(() => {});
+            return;
+        }
+
+        runLockHeld = true;
+    } else {
+        console.log('Run lock: unavailable (no debug bridge); the suite runs unguarded.');
     }
 
     let passed = 0;
@@ -217,6 +257,9 @@ async function main() {
 
     const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
     await finishPlayerGuard(playerGuard, { timeout: 5000 });
+    if (runLockHeld) {
+        await releaseRunLock(guardClient, lockOwner);
+    }
     await guardClient?.close().catch(() => {});
 
     console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped, ${scenarios.length} total`);
@@ -228,5 +271,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

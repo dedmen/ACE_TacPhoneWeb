@@ -22,12 +22,14 @@ import {
 import { FakePlayers } from './lib/fake-players.mjs';
 import { runSuite } from '../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import {
     armScriptErrorGuard,
     finishScriptErrorGuard,
     reportScriptErrors,
 } from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
 import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
+import { acquireRunLock, makeRunOwner, releaseRunLock } from './lib/run-lock.mjs';
 
 import * as connection from './scenarios/connection.test.mjs';
 import * as rooms from './scenarios/rooms.test.mjs';
@@ -265,6 +267,9 @@ async function main() {
     let connected = false;
     let scriptErrorGuard;
     let playerGuard;
+    const runOwner = makeRunOwner('messaging-node');
+    let runLockHeld = false;
+    let runLockBlocked = false;
 
     try {
         await client.open();
@@ -290,6 +295,26 @@ async function main() {
 
         // Fail before any scenario if the game was not built with __A3_DEBUG__.
         await fake.status();
+
+        // The scenarios reset the fake roster and room state, so only one
+        // Messaging run may own the shared game at a time (see lib/run-lock.mjs).
+        const runLock = await acquireRunLock(client, runOwner, { timeout: options.timeout });
+
+        if (runLock.available && !runLock.held) {
+            runLockBlocked = true;
+            console.log(
+                `SKIP: another Messaging test run holds the game run lock ("${runLock.foreignOwner}"); ` +
+                    'rerun once it finishes.',
+            );
+            process.exitCode = 0;
+            return;
+        }
+
+        if (!runLock.available) {
+            console.log('Run lock: unavailable; the suite runs unguarded.');
+        } else {
+            runLockHeld = true;
+        }
 
         const context = {
             client,
@@ -333,13 +358,19 @@ async function main() {
         const guardResult = await finishScriptErrorGuard(scriptErrorGuard, { timeout: 5000 });
         await finishPlayerGuard(playerGuard, { timeout: 5000 });
 
-        if (fake) {
+        // A run blocked by the lock changed no game state; its cleanup must
+        // not reset the fakes the other run is using.
+        if (fake && !runLockBlocked) {
             try {
                 await fake.setAllowEnemyChat(false);
                 await fake.reset();
             } catch {
                 // Cleanup must not hide the real result.
             }
+        }
+
+        if (runLockHeld) {
+            await releaseRunLock(client, runOwner);
         }
 
         await client.close().catch(() => {});
@@ -351,5 +382,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

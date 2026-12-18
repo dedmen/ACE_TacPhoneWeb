@@ -77,8 +77,12 @@ export async function openPanelOnPage(page, {
 
 /**
  * Launches the host and opens one Map-family panel in it.
+ *
+ * With `quiescence` (the default) the panel must open on a still player:
+ * the browser scenarios drive the shared in-game player, so a moving one
+ * means a foreign driver (see {@link assertGameQuiescence}).
  * @param {string} pageUrl
- * @param {{ appName: string, tileTitle: string | ((page: any) => Promise<string>), label?: string, headed?: boolean, slowMo?: number, hasTouch?: boolean, viewport?: { width: number, height: number }, log?: (message: string) => void, waitForMapState?: boolean }} options
+ * @param {{ appName: string, tileTitle: string | ((page: any) => Promise<string>), label?: string, headed?: boolean, slowMo?: number, hasTouch?: boolean, viewport?: { width: number, height: number }, log?: (message: string) => void, waitForMapState?: boolean, quiescence?: boolean }} options
  */
 export async function openPanelPage(pageUrl, {
     appName,
@@ -91,6 +95,7 @@ export async function openPanelPage(pageUrl, {
     log = undefined,
     waitForMapState = false,
     waitForQuiet = true,
+    quiescence = true,
 }) {
     const host = await launchHostPage({ pageUrl, headed, slowMo, hasTouch, viewport });
     const { browser, page } = host;
@@ -104,6 +109,10 @@ export async function openPanelPage(pageUrl, {
             waitForMapState,
             waitForQuiet,
         });
+
+        if (quiescence) {
+            await assertGameQuiescence(page, { log });
+        }
 
         const gameInfo = await page.evaluate(() => window.TacPhone.gameInfo.whenReady());
 
@@ -335,4 +344,63 @@ export function parseArmaColor(value) {
         b: Number(match[3]),
         a: match[4] === undefined ? 1 : Number(match[4]),
     };
+}
+
+/** Parses a stored `x1;y1;x2;y2;…` polyline into flat numbers. */
+export function parsePolyline(value) {
+    return String(value)
+        .split(';')
+        .filter((part) => part !== '')
+        .map(Number);
+}
+
+/** Sets a native input value through the prototype setter so React sees it. */
+export async function setNativeInputValue(page, selector, value) {
+    await page.evaluate(({ target, next }) => {
+        const input = document.querySelector(target);
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        if (!input || !setter) {
+            throw new Error(`Input ${target} is missing`);
+        }
+
+        setter.call(input, next);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+    }, { target: selector, next: value });
+}
+
+/** Asserts a number is within `tolerance` of `expected`. */
+export function near(actual, expected, tolerance, message) {
+    assert(
+        Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
+        `${message}\n  expected: ${expected} ± ${tolerance}\n  actual:   ${actual}`,
+    );
+}
+
+/**
+ * Shared-game quiescence probe for the browser scenarios.
+ *
+ * The scenarios drive the shared in-game player (GPS fixes, travel mode,
+ * marker layer), so a concurrent session's test run or manual play during the
+ * scenario window makes their assertions fail for reasons outside the app.
+ * The probe samples the player position twice and names the likely conflict
+ * in the failure (the dev mission spawns a stationary player, so any real
+ * movement is a foreign driver).
+ *
+ * The interactive scenarios opt out with `quiescence: false` on
+ * {@link openPanelPage}: their human may still be moving the player at start.
+ */
+export async function assertGameQuiescence(page, { log = undefined, toleranceM = 5, settleMs = 1000 } = {}) {
+    const first = await requestApp(page, 'main', 'GetPlayerPos');
+    await new Promise((resolve) => setTimeout(resolve, settleMs));
+    const second = await requestApp(page, 'main', 'GetPlayerPos');
+    const moved = Math.hypot(second[0] - first[0], second[1] - first[1]);
+
+    assert(
+        moved <= toleranceM,
+        `The shared game player moved ${moved.toFixed(1)} m while the scenario was starting `
+        + `(allowed ${toleranceM} m). Another session's test run or manual play is driving the game; `
+        + 'wait for it to finish and rerun.',
+    );
+    log?.(`Quiescence probe: player still (${moved.toFixed(1)} m over ${settleMs} ms)`);
 }

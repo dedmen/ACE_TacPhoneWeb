@@ -23,13 +23,20 @@ flexlayout model, the localized stringtable, and the Remote Access relay.
   server-controlled **TacPhone > Allow debug mode** setting and the same relay
   host configuration the in-game Remote Access panel uses. Without it the
   scenario is skipped unless you request it explicitly with
-  `--scenario remote-access`.
+  `--scenario remote-access`. The live game is shared, so it also needs the
+  relay **offline** (state `idle`): a session already running belongs to
+  someone else, and the scenario skips instead of stopping it.
 - The `display-mode` scenario briefly opens the phone in HUD/DIALOG/HIDDEN
   states and restores `CLOSED` at the end. It also needs an `__A3_DEBUG__` build
-  with **Allow debug mode**.
+  with **Allow debug mode**, and the in-game phone **closed**: the scenario
+  cycles every mode, so it skips when the phone is open for someone else.
 - The `notify` scenario needs an `__A3_DEBUG__` build with **Allow debug mode**.
   It briefly opens the phone in HUD mode, restores `CLOSED`, and clears the
-  notify rate-limit bucket at the end, even after a failure.
+  notify rate-limit bucket at the end, even after a failure. Like
+  display-mode it needs the in-game phone **closed** at start (it skips
+  otherwise), and it resets the machine-wide rate-limit bucket before its
+  first assertion, because a previous run or any in-game notification may
+  have left entries in it.
 
 ### Local certificate
 
@@ -98,14 +105,21 @@ must never import `ACE_TacPhone_Map`, `MessagingApp` or `SampleApp`.
 test/
 ├── run-tests.mjs                    # Node CLI, connection, scenario runner
 ├── run-browser-tests.mjs            # Playwright CLI for the host page
+├── run-unit-tests.mjs               # unit CLI for the host unit modules
 ├── lib/
+│   ├── assertions.mjs               # assertion helpers + runSuite
 │   ├── browser.mjs                  # DEFAULT_PAGE_URL, channel, launchBrowser
+│   ├── certificate.mjs              # local HTTPS certificate export/trust
+│   ├── cli-args.mjs                 # shared argv parsing + scenario/module name matching
+│   ├── game-phone.mjs               # drives the in-game page through Debug.Eval
 │   ├── host-page.mjs                # launchHostPage, openAppThroughChooser, activatePanelTab, requestApp
+│   ├── node-globals.mjs             # browser globals missing from Node (FileReader shim)
+│   ├── player-guard.mjs             # player allowDamage guard for the live suites
+│   ├── script-error-guard.mjs       # game-side ScriptError guard via Debug.Eval
 │   ├── skip.mjs                     # SkipError / skip()
-│   ├── ws-client.mjs                # raw RFC 6455 client with Origin header
 │   ├── ts-module.mjs                # in-memory Vite bundle loader for unit tests
-│   ├── unit-runner.mjs              # --list/--only/--verbose unit CLI
-│   └── assertions.mjs               # assertion helpers + runSuite
+│   ├── unit-runner.mjs              # --list/--only/--verbose/--fail-fast unit CLI
+│   └── ws-client.mjs                # raw RFC 6455 client with Origin header
 ├── scenarios/
 │   ├── apps.test.mjs                # GetAvailableApps includes main/Map/Messaging
 │   ├── layout-options.test.mjs      # options envelope survives SaveLayout/GetLayout
@@ -117,6 +131,15 @@ test/
 │   ├── background-tabs.test.mjs     # Playwright: a background tab keeps its panel instance
 │   ├── localization-preload.test.mjs # Playwright: bundled stringtable is active before app load
 │   └── ui-kit.test.mjs              # Playwright: dev UI kit renders every primitive, tone, icon and token
+├── unit/
+│   ├── app-options.unit.mjs         # options registration, coercion, change events, layout envelope
+│   ├── compression.unit.mjs         # gzip round-trip, size sanity, malformed payloads
+│   ├── game-text.unit.mjs           # engine text decoding: UTF-8 byte runs, ASCII passthrough
+│   ├── internal.unit.mjs            # withTimeout settle/timeout, game path normalization
+│   ├── message-router.unit.mjs      # command routing, one warn per unsubscribed command
+│   ├── notify-request.unit.mjs      # Notify.Show request mapping
+│   ├── relay-manager.unit.mjs       # hub transport decode, correlation, broadcast, interests
+│   └── sha256.unit.mjs              # SHA-256 fixed vectors + Node crypto cross-check
 └── browser/
     └── options-checklist.md         # manual Options panel / Map settings checks
 ```
@@ -137,8 +160,9 @@ therefore runs in plain Node, with no artifacts and no extra dependency. A
 missing `vite` becomes a `SkipError`.
 
 `unit-runner.mjs` runs the unit modules of one app (`--list`, `--only`,
-`--verbose`). `scripts/test-unit.mjs` drives the Messenger and Map runners from
-the root `npm run test:unit`. A unit module lives in the app's `test/unit/`,
+`--verbose`, `--fail-fast`). `scripts/test-unit.mjs` drives the host,
+Messenger, Map, Radio, Vehicle and Logistics runners from the root
+`npm run test:unit`. A unit module lives in the app's `test/unit/`,
 does not assert at import time, and exports `name`, an optional `description` and
 `async run()`. Import only modules that are Node-safe: anything touching
 `window`, DOM or OpenLayers at module scope must stay out (the Map's

@@ -99,20 +99,52 @@ function readOption(argv, name, fallback) {
     return index !== -1 && index + 1 < argv.length ? argv[index + 1] : fallback;
 }
 
-/** Rewrites the default constants and returns the original file text. */
+/** Rewrites the default constants; throws if the pattern missed either one. */
 function setTileSize(size) {
     const source = fs.readFileSync(MAP_OPTIONS_PATH, 'utf8');
-    if (!source.includes('DEFAULT_TERRAIN_TILE_SIZE_MOBILE')
-        || !source.includes('DEFAULT_TERRAIN_TILE_SIZE_DESKTOP')) {
-        throw new Error(`Could not find the terrain tile-size defaults in ${MAP_OPTIONS_PATH}`);
+    const matches = source.match(TILE_SIZE_PATTERN);
+    if (!matches || matches.length !== 2) {
+        throw new Error(`Expected two terrain tile-size defaults in ${MAP_OPTIONS_PATH}, found ${matches?.length ?? 0}`);
     }
 
     fs.writeFileSync(MAP_OPTIONS_PATH, source.replace(
         TILE_SIZE_PATTERN,
         (_, name) => `const ${name} = ${size};`,
     ));
+}
 
-    return source;
+/**
+ * Waits until the dev server serves the rewritten tile-size default.
+ *
+ * `setTileSize` edits `src/MapOptions.ts` on disk; Vite picks the change up on
+ * the next module request. Instead of a fixed sleep (which races the file
+ * watcher on slow machines), poll the module the app actually loads and return
+ * once it reports the new constant.
+ */
+async function waitForTileSizeOnDevServer(pageUrl, size, timeoutMs = 15000) {
+    const moduleUrl = new URL('/devapps/ACE_TacPhone_Map/src/MapOptions.ts', pageUrl).toString();
+    const expected = new RegExp(`DEFAULT_TERRAIN_TILE_SIZE_DESKTOP\\s*=\\s*${size}\\b`);
+    const startedAt = Date.now();
+
+    for (;;) {
+        try {
+            const response = await fetch(moduleUrl, { cache: 'no-store' });
+            if (response.ok) {
+                const body = await response.text();
+                if (expected.test(body)) {
+                    return;
+                }
+            }
+        } catch {
+            // The server has not served the new module yet; retry.
+        }
+
+        if (Date.now() - startedAt >= timeoutMs) {
+            throw new Error(`The dev server did not serve the ${size}px tile-size default within ${timeoutMs} ms`);
+        }
+
+        await sleep(100);
+    }
 }
 
 /** Compact one-line description of why a state is not settled. */
@@ -435,14 +467,18 @@ async function main() {
         throw error;
     }
 
-    const originalSource = fs.readFileSync(MAP_OPTIONS_PATH, 'utf8');
+    // Back up the pristine source before the first rewrite; the finally
+    // restores from this file (not from in-memory text), so an interrupted
+    // run still leaves a recoverable copy.
+    const backupPath = `${MAP_OPTIONS_PATH}.bak`;
+    fs.copyFileSync(MAP_OPTIONS_PATH, backupPath);
     const results = [];
 
     try {
         for (const size of sizes) {
             setTileSize(size);
-            // Let the dev server invalidate the changed module.
-            await sleep(750);
+            // Wait until the dev server serves the rewritten module.
+            await waitForTileSizeOnDevServer(pageUrl, size);
 
             for (let run = 0; run < runs; run += 1) {
                 const result = await measureRun(pageUrl, { headed, tileSize: size });
@@ -455,7 +491,8 @@ async function main() {
         console.error('Benchmark run failed:', error);
         process.exitCode = 1;
     } finally {
-        fs.writeFileSync(MAP_OPTIONS_PATH, originalSource);
+        fs.copyFileSync(backupPath, MAP_OPTIONS_PATH);
+        fs.rmSync(backupPath, { force: true });
         await browser?.close().catch(() => undefined);
     }
 

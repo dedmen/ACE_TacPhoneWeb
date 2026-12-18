@@ -122,8 +122,8 @@ export async function run({ pageUrl, options, log }) {
 
         const livePeak = await page
             .waitForFunction(
-                () => window.__TACPHONE_AUDIO_TEST__.getState().lastPeak > 0.01,
-                null,
+                (minPeak) => window.__TACPHONE_AUDIO_TEST__.getState().lastPeak > minPeak,
+                MIN_PEAK,
                 { timeout: 2000 },
             )
             .then(() => true)
@@ -174,17 +174,43 @@ export async function run({ pageUrl, options, log }) {
 
         // The engine keeps at most one pending preset and resolves it either by
         // resuming and playing it, or by dropping it after the resume timeout.
-        const settled = await waitForState(
-            page,
-            state => state.pending === null,
-            'the pending sound to play or to be dropped',
-            3000,
-        );
+        // Track that the preset was actually seen pending before it cleared:
+        // an engine that silently drops on suspend would never show pending.
+        const settleDeadline = Date.now() + 3000;
+        let sawPending = false;
+        let settled;
+
+        while (Date.now() < settleDeadline) {
+            const state = await getState(page);
+
+            if (state.pending !== null) {
+                sawPending = true;
+            }
+
+            if (state.pending === null) {
+                settled = state;
+                break;
+            }
+
+            await page.waitForTimeout(50);
+        }
+
+        if (!settled) {
+            throw new Error('Timed out after 3000 ms waiting for the pending sound to play or to be dropped.');
+        }
 
         if (settled.scheduled > beforeSuspendedPlay.scheduled) {
+            // The counter advancing is itself proof the preset was kept pending
+            // and then played; a fast resume may clear it before the first poll.
             equal(settled.state, 'running', 'A played pending sound needs a running context');
             log?.('Suspended context resumed and played the pending sound');
         } else {
+            // The drop path keeps the preset pending until the resume timeout,
+            // so a correct engine must have been observed holding it.
+            assert(
+                sawPending,
+                'A sound played on a suspended context must be kept as the pending preset until the resume timeout; it was never observed',
+            );
             log?.('Suspended context could not resume; the pending sound was dropped after the timeout');
         }
 

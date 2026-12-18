@@ -180,7 +180,11 @@ async function bundleAppDeclarations(rootDir, options) {
         if (emit.emitSkipped)
             throw new Error(`TypeScript did not emit declarations for ${entry}.`)
 
-        const entryRelative = relative(appDir, entry).replaceAll('\\', '/').replace(/\.(tsx?|mts|cts)$/, '.d.ts')
+        // TypeScript emits .d.mts for .mts and .d.cts for .cts entries, not .d.ts.
+        const entryRelative = relative(appDir, entry).replaceAll('\\', '/')
+            .replace(/\.mts$/, '.d.mts')
+            .replace(/\.cts$/, '.d.cts')
+            .replace(/\.(tsx?)$/, '.d.ts')
         const entrySource = relative(appDir, entry).replaceAll('\\', '/')
         const entryDeclarations = join(tempDir, entryRelative)
         if (!existsSync(entryDeclarations))

@@ -52,7 +52,7 @@ const GROUP_DEFS = [
 ];
 
 /** Deterministic description of every fake player, matching the SQF generator. */
-export const FAKE_PLAYERS = Object.freeze(
+const FAKE_PLAYERS = Object.freeze(
     Array.from({ length: 8 }, (_, index) => {
         const number = index + 1;
         const group = GROUP_DEFS[index % GROUP_DEFS.length];
@@ -427,15 +427,6 @@ export class FakePlayers {
         );
 
         return push.room;
-    }
-
-    /** Waits for the next `Room.Upsert` matching a predicate on the room. */
-    waitForRoom(predicate, timeout = this.timeout) {
-        return this.client.waitForPush(
-            'Room.Upsert',
-            data => predicate(data.room, data),
-            timeout,
-        );
     }
 
     /** Sends a text/object message and returns the server echo (`Message.New`). */

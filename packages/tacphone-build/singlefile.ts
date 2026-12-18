@@ -17,7 +17,8 @@ export type Config = {
 	//
 	// @default true
 	useRecommendedBuildConfig?: boolean
-	// Optionally, only inline assets that match one or more glob patterns.
+	// Optionally, only inline CSS assets that match one or more glob patterns.
+	// (The app's JavaScript chunk is always inlined; this filters CSS only.)
 	//
 	// @default []
 	inlinePattern?: string[]
@@ -44,16 +45,10 @@ function escapeRegExp(value: string): string {
 
 export function replaceCss(jsContent: string, cssFilename: string, cssCode: string): string {
 
-    // https://web.dev/articles/css-module-scripts#dynamically_imported_stylesheets
-    // We cannot use import from file, because in Arma we are not running in a browser, so, we convert to a dynamic import, and use the core file loading API to fetch it
-    //#TODO we can also choose to embed a data URL?
-
-    // We turn `import './main.css'` into an inline stylesheet, regardless of the quoting and whitespace a minifier chose.
+    // We turn `import './main.css'` into a stylesheet link injected into head,
+    // regardless of the quoting and whitespace a minifier chose.
 
     var cssUrl = 'data:text/css;charset=UTF-8,' + encodeURIComponent(cssCode);
-
-    // Doesn't work, mimetype missmatch
-    //var repTarget = `import '${cssUrl}' with { type: "css" };`;
 
     // Convert it into a stylesheet link we'll insert into head. JSON.stringify
     // quotes and escapes the URL; encodeURIComponent leaves ' alone, which would
@@ -99,7 +94,6 @@ export function escapeNonAscii(code: string): string {
 
 const isJsFile = /\.[mc]?js$/
 const isCssFile = /\.css$/
-//const isHtmlFile = /\.html?$/
 
 export function viteSingleFile({
 	useRecommendedBuildConfig = true,
@@ -139,12 +133,6 @@ export function viteSingleFile({
 			outDir = config.build.outDir
 		},
 
-        //async configResolved(config) {
-        //    const resolvedNames = config.plugins.map(p => p.name)
-        //    console.log(resolvedNames);
-        //},
-
-
 		generateBundle(_options: unknown, bundle: Record<string, unknown>) {
 			const warnNotInlined = (filename: string) => {
 				if (failOnNotInlined) {
@@ -155,7 +143,6 @@ export function viteSingleFile({
 			}
 
 			const files = {
-				html: [] as string[],
 				css: [] as string[],
 				js: [] as string[],
 				other: [] as string[],
@@ -177,20 +164,8 @@ export function viteSingleFile({
 
 			const bundlesToDelete = [] as string[]
 			for (const name of files.js) {
-				const htmlChunk = bundle[name] as OutputChunk
-				let replacedHtml = htmlChunk.code as string
-				//for (const filename of files.js) {
-				//	if (inlinePattern.length && !micromatch.isMatch(filename, inlinePattern)) {
-				//		warnNotInlined(filename)
-				//		continue
-				//	}
-				//	const jsChunk = bundle[filename] as OutputChunk
-				//	if (jsChunk.code != null) {
-				//		this.info(`Inlining: ${filename}`)
-				//		bundlesToDelete.push(filename)
-				//		replacedHtml = replaceScript(replacedHtml, jsChunk.fileName, jsChunk.code)
-				//	}
-				//}
+				const jsChunk = bundle[name] as OutputChunk
+				let jsCode = jsChunk.code as string
 				for (const filename of files.css) {
 					if (inlinePattern.length && !micromatch.isMatch(filename, inlinePattern)) {
 						warnNotInlined(filename)
@@ -199,9 +174,9 @@ export function viteSingleFile({
 					const cssChunk = bundle[filename] as OutputAsset
 					this.info(`Inlining: ${filename}`)
 					bundlesToDelete.push(filename)
-					replacedHtml = replaceCss(replacedHtml, cssChunk.fileName, cssChunk.source as string)
+					jsCode = replaceCss(jsCode, cssChunk.fileName, cssChunk.source as string)
 				}
-				htmlChunk.code = escapeNonAscii(replacedHtml)
+				jsChunk.code = escapeNonAscii(jsCode)
 			}
 			if (deleteInlinedFiles) {
 				for (const name of bundlesToDelete) {

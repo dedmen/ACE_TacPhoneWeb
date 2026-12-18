@@ -16,7 +16,7 @@
 // Invoked from any workspace package: `tacphone-build check-shared-imports`.
 // The workspace root and host package are located automatically.
 
-import { existsSync } from 'node:fs'
+import { existsSync, realpathSync } from 'node:fs'
 import { readFile, readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { init, parse } from 'es-module-lexer'
@@ -207,12 +207,20 @@ async function findAppBundles(hostDir) {
  * `npm run build -w <app>` runs this command with the app folder as cwd, so its
  * own `dist/` is checked strictly while other apps may still hold stale
  * artifacts. Running the command from the workspace root checks every bundle
- * strictly.
+ * strictly. Both sides are realpath'ed: app directories are discovered through
+ * `realpath()`, so a build run from a symlinked (e.g. worktree) app folder
+ * must still recognize its own `dist/`.
  */
 function isOwnBundle(rootDir, path) {
     const cwd = process.cwd()
     if (cwd === rootDir) return true
-    return dirname(path) === join(cwd, 'dist')
+
+    try {
+        return realpathSync(dirname(path)) === realpathSync(join(cwd, 'dist'))
+    } catch {
+        // A missing or unresolvable dist/ falls back to the literal comparison.
+        return dirname(path) === join(cwd, 'dist')
+    }
 }
 
 /** Builds the error text for a specifier the in-game loader cannot resolve. */

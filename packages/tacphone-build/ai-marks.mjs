@@ -16,13 +16,12 @@
 
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { findWorkspaceRoot } from './paths.mjs'
 import { STRINGTABLE_LANGUAGES } from './languages.mjs'
+import { addonStringtablePath, parseKeyBlocks, renderKeyBlock, rewriteKeyBlocks } from './stringtable.mjs'
 
 const MANIFEST_PATH = join('node_modules', '.cache', 'tacphone', 'ai-translated.json')
-const ATTRIBUTE = 'ai-translated="true"'
-const ATTRIBUTE_RE = /\s*ai-translated\s*=\s*"true"/g
 
 /** Non-English languages, the only ones that can be AI translated. */
 export const AI_LANGUAGES = STRINGTABLE_LANGUAGES.filter(language => language !== 'English')
@@ -81,48 +80,6 @@ export async function writeMarks(rootDir, marks) {
     await writeFile(path, `${JSON.stringify(marks, null, 2)}\n`, 'utf8')
 }
 
-/** One `<Key>` block with its language tags. */
-function parseKeys(xml) {
-    return [...xml.matchAll(/([ \t]*)<Key ID="([^"]+)"([^>]*)>([\s\S]*?)<\/Key>/g)].map(match => {
-        const languages = [...match[4].matchAll(/<([A-Za-z][\w.-]*)\b([^>]*)>([\s\S]*?)<\/\1>/g)]
-            .map(entry => ({
-                language: entry[1],
-                attributes: entry[2],
-                text: entry[3],
-                ai: /ai-translated\s*=\s*"true"/.test(entry[2]),
-            }))
-
-        return {
-            indent: match[1],
-            id: match[2],
-            attributes: match[3].replace(ATTRIBUTE_RE, ''),
-            languages,
-        }
-    })
-}
-
-/** Rebuilds every Key block with per-language AI attributes from `marks`. */
-function renderKeys(xml, marks) {
-    let index = 0
-    const keys = parseKeys(xml)
-
-    return xml.replace(/([ \t]*)<Key ID="([^"]+)"[^>]*>[\s\S]*?<\/Key>/g, () => {
-        const key = keys[index++]
-        const marked = new Set(marks[key.id] ?? [])
-        const lines = [`${key.indent}<Key ID="${key.id}"${key.attributes}>`]
-
-        for (const entry of key.languages) {
-            const attributes = entry.attributes.replace(ATTRIBUTE_RE, '')
-            const ai = entry.language !== 'English' && marked.has(entry.language)
-            const suffix = ai ? `${attributes} ${ATTRIBUTE}` : attributes
-            lines.push(`${key.indent}    <${entry.language}${suffix}>${entry.text}</${entry.language}>`)
-        }
-
-        lines.push(`${key.indent}</Key>`)
-        return lines.join('\n')
-    })
-}
-
 export async function runMarkAI(args = []) {
     const options = parseArgs(args)
 
@@ -134,18 +91,18 @@ The AI-translated language list lives in ${MANIFEST_PATH.replaceAll('\\', '/')}.
     }
 
     const rootDir = findWorkspaceRoot()
-    const stringtablePath = resolve(rootDir, '..', 'stringtable.xml')
+    const stringtablePath = addonStringtablePath(rootDir)
 
     if (!existsSync(stringtablePath))
         throw new Error(`stringtable not found at ${stringtablePath}`)
 
     const xml = await readFile(stringtablePath, 'utf8')
-    const keys = parseKeys(xml)
+    const keys = parseKeyBlocks(xml)
     const marks = await readMarks(rootDir)
 
     if (options.fromTranslations) {
         for (const key of keys) {
-            const translations = key.languages
+            const translations = key.entries
                 .map(entry => entry.language)
                 .filter(language => language !== 'English')
 
@@ -155,10 +112,18 @@ The AI-translated language list lives in ${MANIFEST_PATH.replaceAll('\\', '/')}.
     }
 
     if (options.save) {
+        // Mirror translate's manifest lifecycle: a key whose AI marks were
+        // removed by hand loses its entry, so the marks are not re-applied by
+        // this run or a later plain `mark-ai`.
         for (const key of keys) {
-            const aiLanguages = key.languages.filter(entry => entry.ai).map(entry => entry.language)
+            const aiLanguages = key.entries
+                .filter(entry => entry.language !== 'English' && entry.ai)
+                .map(entry => entry.language)
+
             if (aiLanguages.length > 0)
                 marks[key.id] = aiLanguages
+            else
+                delete marks[key.id]
         }
     }
 
@@ -171,7 +136,7 @@ The AI-translated language list lives in ${MANIFEST_PATH.replaceAll('\\', '/')}.
         for (const key of keys) {
             const marked = new Set(marks[key.id] ?? [])
 
-            for (const entry of key.languages) {
+            for (const entry of key.entries) {
                 if (entry.language === 'English') {
                     if (entry.ai) {
                         console.log(`English must not be marked AI: ${key.id}`)
@@ -195,7 +160,17 @@ The AI-translated language list lives in ${MANIFEST_PATH.replaceAll('\\', '/')}.
     }
 
     await writeMarks(rootDir, marks)
-    await writeFile(stringtablePath, renderKeys(xml, marks), 'utf8')
+
+    // The manifest is the source of truth for the ai-translated flags; the
+    // entry text round-trips unchanged from the file.
+    const rewritten = rewriteKeyBlocks(xml, key => {
+        const marked = new Set(marks[key.id] ?? [])
+        for (const entry of key.entries)
+            entry.ai = entry.language !== 'English' && marked.has(entry.language)
+
+        return renderKeyBlock(key)
+    })
+    await writeFile(stringtablePath, rewritten, 'utf8')
 
     console.log(`${Object.keys(marks).length} key(s), ${Object.values(marks).flat().length} AI translation(s) marked`)
 }

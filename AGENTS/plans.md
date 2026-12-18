@@ -24,6 +24,8 @@ archived in `plans/completed/` (below).
 | [`PLAN_MAP_COMPLETENESS.md`](../plans/PLAN_MAP_COMPLETENESS.md) | **scope only** | Marker shapes, import/export, per-channel solo, live grid | extends `ACE_TacPhone_Map`; no new addon |
 | [`PLAN_MAP_MARKER_SHAPES.md`](../plans/PLAN_MAP_MARKER_SHAPES.md) | code complete (2026-11-21: all three phases' code, docs and unit tests; check/unit/build green, PBO installed); live verification pending (`marker-protocol` shape scenario + in-game visuals) | Rectangle/ellipse marker rendering (read-only, display only) | extends `ACE_TacPhone_Map` + `apps/map` (`ace_tacphone_map`); no new app |
 | [`PLAN_MAP_GRID.md`](../plans/PLAN_MAP_GRID.md) | plan, ready to start | Cursor grid readout + live-rendered grid | extends `ACE_TacPhone_Map` (+ one game request in phase 3); no new app |
+| [`PLAN_VEHICLE_PFD_ND.md`](../plans/PLAN_VEHICLE_PFD_ND.md) | plan, ready to start (design settled 2026-12-18; the open questions block phases 1–3 only) | PFD-style attitude display + Navigation Display with game-data overlays (markers, airports/ILS, sensor targets, cloud density) | `ACE_TacPhone_Vehicle` (HUD + nav view) + `addons/tacphone/apps/vehicle`; no new app |
+| [`tacphone-remote-p2p-future.md`](../plans/tacphone-remote-p2p-future.md) | deferred, not scheduled (P2P WebRTC via libdatachannel; the relay stays as fallback) | Peer-to-peer transport in front of the public relay | extension + `RemoteServer/` only; no new app |
 
 The panels each plan fixes (do not invent new ids):
 
@@ -45,6 +47,7 @@ an app's own interest is written with `QGVAR(name)` (which expands to
 | `ACE_TacPhone_Radio.radios` | push on change | Radio panel |
 | `ACE_TacPhone_Vehicle.anim` | 5 Hz | Vehicle panels |
 | `ACE_TacPhone_Vehicle.state` | 20 Hz | Vehicle panels |
+| `ACE_TacPhone_Vehicle.nav` | 1 Hz while the ND view is open + change pushes (PLAN_VEHICLE_PFD_ND) | Vehicle panel (NAV DISP) |
 | `ACE_TacPhone_Explosives.charges` | 1 Hz refresh + change pushes | Explosives panel |
 | `ACE_TacPhone_Logistics.requests` | event pushes + snapshot on request | Logistics panel |
 | `ACE_TacPhone_Map.trackers` | 1 Hz refresh + change pushes (server-side, interest relayed to the server) | Trackers panel + tracker layer (Map app) |
@@ -67,6 +70,7 @@ holds.
 | [`PLAN_DATA_INTERESTS.md`](../plans/completed/PLAN_DATA_INTERESTS.md) | demand-driven game → web data interests |
 | [`PLAN_PUBLIC_ROOMS.md`](../plans/completed/PLAN_PUBLIC_ROOMS.md) | public Messenger group rooms (empty `inviteKey`), public list + one-tap join |
 | [`tacphone-native-relay.md`](../plans/completed/tacphone-native-relay.md) | native SQF `webRequest` relay design |
+| [`tacphone-remote-relay.md`](../plans/completed/tacphone-remote-relay.md) | public relay transport (relay-only): extension relay client, SQF commands, pairing/share UI, `RemoteServer/` |
 | [`tacphone-terrain-cache.md`](../plans/completed/tacphone-terrain-cache.md) | in-game terrain request cache |
 | [`tacphone-terrain-chunking.md`](../plans/completed/tacphone-terrain-chunking.md) | per-layer terrain chunking |
 | [`tacphone-static-compression.md`](../plans/completed/tacphone-static-compression.md) | precompressed static host assets |

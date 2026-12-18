@@ -191,11 +191,8 @@ async function openUiKitPanel(page) {
         return Boolean(info) && Boolean(document.querySelector(selector));
     }, { panelId: PANEL_ID, selector: testIdSelector(PANEL_TESTID) });
 
-    if (!opened) {
-        // The open may resolve before React commits the first render.
-        await page.waitForSelector(testIdSelector(PANEL_TESTID), { state: 'visible', timeout: 15000 });
-    }
-
+    // The open may resolve before React commits the first render; one wait
+    // after the open covers both the fast and the slow path.
     await page.waitForSelector(testIdSelector(PANEL_TESTID), { state: 'visible', timeout: 15000 });
 }
 

@@ -17,10 +17,11 @@
 
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { findWorkspaceRoot } from './paths.mjs'
 import { readMarks, writeMarks } from './ai-marks.mjs'
 import { STRINGTABLE_LANGUAGES } from './languages.mjs'
+import { addonStringtablePath, parseKeyBlocks, renderKeyBlock, rewriteKeyBlocks } from './stringtable.mjs'
 
 export { STRINGTABLE_LANGUAGES }
 
@@ -76,20 +77,9 @@ function parseArgs(args) {
     return options
 }
 
-function decodeEntities(text) {
-    return text
-        .replaceAll('&lt;', '<')
-        .replaceAll('&gt;', '>')
-        .replaceAll('&quot;', '"')
-        .replaceAll('&apos;', "'")
-        .replaceAll('&amp;', '&')
-}
-
-function encodeEntities(text) {
-    return text
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
+/** The key's English text; empty when the key has no English entry. */
+function englishText(key) {
+    return key.entries.find(entry => entry.language === 'English')?.value ?? ''
 }
 
 function placeholderSet(text) {
@@ -112,24 +102,39 @@ function restorePlaceholders(text) {
     return text.replace(/\{\{\s*(\d)\s*\}\}/g, '%$1')
 }
 
-/** One `<Key>` of the stringtable. */
-function parseKeys(xml) {
-    return [...xml.matchAll(/<Key ID="([^"]+)"([^>]*)>([\s\S]*?)<\/Key>/g)].map(match => {
-        const entries = [...match[3].matchAll(/<([A-Za-z][\w.-]*)\b([^>]*)>([\s\S]*?)<\/\1>/g)]
-            .map(entry => ({
-                language: entry[1],
-                attributes: entry[2],
-                ai: /ai-translated\s*=\s*"true"/.test(entry[2]),
-                text: decodeEntities(entry[3].trim()),
-            }))
+/**
+ * Cache key: language, key id and the English source text, so editing the
+ * English of a key (same placeholders kept) invalidates its cached translation.
+ */
+function cacheKey(language, key) {
+    return `${language}|${key.id}|${englishText(key)}`
+}
 
-        return {
-            id: match[1],
-            attributes: match[2].replace(/\s*ai-translated\s*=\s*"true"/g, ''),
-            entries,
-            english: entries.find(entry => entry.language === 'English')?.text ?? '',
-        }
-    })
+/** Builds the entry a machine translation lands in. */
+function makeEntry(language, text) {
+    return { language, attributes: '', ai: true, raw: text, cdata: false, value: text }
+}
+
+/**
+ * Replaces the key's entry for `entry.language`, inserting it instead when the
+ * key has none yet. Known languages take their STRINGTABLE_LANGUAGES position;
+ * unknown ones are appended, so a key's existing entries keep their order.
+ */
+function setEntry(key, entry) {
+    key.entries = key.entries.filter(existing => existing.language !== entry.language)
+
+    const position = STRINGTABLE_LANGUAGES.indexOf(entry.language)
+    const at = position === -1
+        ? -1
+        : key.entries.findIndex(existing => {
+            const index = STRINGTABLE_LANGUAGES.indexOf(existing.language)
+            return index !== -1 && index > position
+        })
+
+    if (at === -1)
+        key.entries.push(entry)
+    else
+        key.entries.splice(at, 0, entry)
 }
 
 function makeBatches(entries) {
@@ -138,7 +143,7 @@ function makeBatches(entries) {
     let length = 0
 
     for (const entry of entries) {
-        const cost = encodeURIComponent(entry.english).length + 2
+        const cost = encodeURIComponent(englishText(entry)).length + 2
         if (current.length > 0 && (current.length >= 25 || length + cost > 5500)) {
             batches.push(current)
             current = []
@@ -192,27 +197,16 @@ async function translateBatch(texts, code) {
     throw new Error('translation failed')
 }
 
-/** Rebuilds the XML with every available language, sorted as before. */
+/**
+ * Rebuilds the XML from the (mutated) parsed keys. Every language present in
+ * the file is written back - including tags outside STRINGTABLE_LANGUAGES,
+ * which the game keeps adding - so a rewrite never drops a translation; those
+ * unknown tags keep their position in the key.
+ */
 function renderStringtable(xml, keys) {
     let keyIndex = 0
 
-    return xml.replace(/[ \t]*<Key ID="([^"]+)"[^>]*>[\s\S]*?<\/Key>/g, () => {
-        const key = keys[keyIndex++]
-        const byLanguage = new Map(key.entries.map(entry => [entry.language, entry]))
-        const lines = [`            <Key ID="${key.id}"${key.attributes}>`]
-
-        for (const language of STRINGTABLE_LANGUAGES) {
-            const entry = byLanguage.get(language)
-            if (!entry)
-                continue
-
-            const attribute = language !== 'English' && entry.ai ? ' ai-translated="true"' : ''
-            lines.push(`                <${language}${attribute}>${encodeEntities(entry.text)}</${language}>`)
-        }
-
-        lines.push('            </Key>')
-        return lines.join('\n')
-    })
+    return rewriteKeyBlocks(xml, () => renderKeyBlock(keys[keyIndex++], { encoded: true }))
 }
 
 /** Fills the requested languages of every key, one language at a time. */
@@ -221,16 +215,22 @@ async function translateLanguage(keys, language, cache, options) {
     const pending = []
 
     for (const key of keys) {
-        const existing = key.entries.find(entry => entry.language === language)
-        const cached = cache[`${language}|${key.id}`]
-        const fallbackWithPlaceholders = (value) => value === key.english && /%\d/.test(key.english)
+        const english = englishText(key)
 
-        if (!options.force && existing && validTranslation(key.english, existing.text) && !fallbackWithPlaceholders(existing.text))
+        // A key without English text has nothing to translate: leave it alone
+        // instead of writing empty AI-marked entries.
+        if (english.trim() === '')
             continue
 
-        if (!options.force && validTranslation(key.english, cached) && !fallbackWithPlaceholders(cached)) {
-            key.entries = key.entries.filter(entry => entry.language !== language)
-            key.entries.push({ language, text: cached, ai: true })
+        const existing = key.entries.find(entry => entry.language === language)
+        const cached = cache[cacheKey(language, key)]
+        const fallbackWithPlaceholders = (value) => value === english && /%\d/.test(english)
+
+        if (!options.force && existing && validTranslation(english, existing.value) && !fallbackWithPlaceholders(existing.value))
+            continue
+
+        if (!options.force && validTranslation(english, cached) && !fallbackWithPlaceholders(cached)) {
+            setEntry(key, makeEntry(language, cached))
 
             continue
         }
@@ -241,20 +241,20 @@ async function translateLanguage(keys, language, cache, options) {
     let done = 0
 
     for (const batch of makeBatches(pending)) {
-        const results = await translateBatch(batch.map(key => key.english), code)
+        const results = await translateBatch(batch.map(key => englishText(key)), code)
 
         for (let index = 0; index < batch.length; index += 1) {
             const key = batch[index]
+            const english = englishText(key)
             let text = restorePlaceholders(String(results[index]).trim())
 
-            if (!validTranslation(key.english, text)) {
+            if (!validTranslation(english, text)) {
                 console.warn(`WARN ${language} ${key.id}: invalid result, keeping English`)
-                text = key.english
+                text = english
             }
 
-            key.entries = key.entries.filter(entry => entry.language !== language)
-            key.entries.push({ language, text, ai: true })
-            cache[`${language}|${key.id}`] = text
+            setEntry(key, makeEntry(language, text))
+            cache[cacheKey(language, key)] = text
             done += 1
         }
 
@@ -277,7 +277,7 @@ Languages: ${STRINGTABLE_LANGUAGES.filter(language => language !== 'English').jo
     }
 
     const rootDir = findWorkspaceRoot()
-    const stringtablePath = resolve(rootDir, '..', 'stringtable.xml')
+    const stringtablePath = addonStringtablePath(rootDir)
 
     if (!existsSync(stringtablePath))
         throw new Error(`stringtable not found at ${stringtablePath}`)
@@ -292,7 +292,7 @@ Languages: ${STRINGTABLE_LANGUAGES.filter(language => language !== 'English').jo
     }
 
     const xml = await readFile(stringtablePath, 'utf8')
-    const keys = parseKeys(xml)
+    const keys = parseKeyBlocks(xml)
     const requested = options.only.length > 0 ? options.only : Object.keys(TRANSLATION_CODES)
     const languages = requested.map(language => {
         const match = STRINGTABLE_LANGUAGES.find(value => value.toLowerCase() === language.toLowerCase())
@@ -301,11 +301,21 @@ Languages: ${STRINGTABLE_LANGUAGES.filter(language => language !== 'English').jo
         return match
     })
 
+    // Keys without English text cannot be translated; warn once and exclude
+    // them from the missing count.
+    const emptyKeys = keys.filter(key => englishText(key).trim() === '')
+    if (emptyKeys.length > 0)
+        console.warn(`WARN skipping ${emptyKeys.length} key(s) without English text: ${emptyKeys.map(key => key.id).join(', ')}`)
+
     let missing = 0
     for (const key of keys) {
+        const english = englishText(key)
+        if (english.trim() === '')
+            continue
+
         for (const language of languages) {
             const existing = key.entries.find(entry => entry.language === language)
-            if (options.force || !existing || !validTranslation(key.english, existing.text))
+            if (options.force || !existing || !validTranslation(english, existing.value))
                 missing += 1
         }
     }

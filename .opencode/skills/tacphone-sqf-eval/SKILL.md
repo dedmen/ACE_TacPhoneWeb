@@ -20,7 +20,12 @@ Lint runs through a persistent daemon (one HEMTT language server, reused
 across runs): it starts on demand, idles out after 30 minutes, and logs to
 `tools/temp/tacphone-eval-daemon.log`. The first run after a daemon (re)start
 is slower while HEMTT's project scan warms up; subsequent runs take seconds.
-`--foreground` forces a one-shot session.
+`--foreground` forces a one-shot session. The daemon keeps **incremental
+state** across runs: if an expansion looks stale or wrong while the file on
+disk is correct (verified against the repo), the session has stale
+in-memory state — kill the daemon (pid in
+`tools/temp/tacphone-eval-daemon.json`) and clear that state file so the next
+run starts a fresh HEMTT session.
 
 ## Prerequisites
 

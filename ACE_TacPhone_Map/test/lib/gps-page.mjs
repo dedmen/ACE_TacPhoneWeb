@@ -77,6 +77,7 @@ export async function openGpsPage({
     viewport = { width: 1280, height: 900 },
     log = undefined,
     waitForQuiet = false,
+    quiescence = true,
 }) {
     const result = await openPanelPage(pageUrl, {
         appName: GPS_APP_NAME,
@@ -87,6 +88,7 @@ export async function openGpsPage({
         viewport,
         log,
         waitForQuiet,
+        quiescence,
     });
     await ensurePanelOpen(result.page);
     return result;
@@ -195,6 +197,11 @@ export async function gpsPixel(page, coordinate) {
 /** 2D distance between two `[x, y]` world points. */
 export function distance(left, right) {
     return Math.hypot(left[0] - right[0], left[1] - right[1]);
+}
+
+/** The GPS debug state's player position as a `[x, y]` point. */
+export function point(state) {
+    return [state.position[0], state.position[1]];
 }
 
 /**

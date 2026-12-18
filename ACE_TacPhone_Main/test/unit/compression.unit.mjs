@@ -3,45 +3,18 @@
  *
  * `Compression.ts` is the only pure part of the terrain/layout pipeline:
  * strings in, base64 out, and back. Node provides Blob, the compression
- * streams, Response and data-URL fetch, but not FileReader, so the tests
- * install the same FileReader shim the relay-manager suite uses.
+ * streams, Response and data-URL fetch, but not FileReader; the shared Node
+ * globals shim (test/lib/node-globals.mjs) provides it.
  */
 
 import { Buffer } from 'node:buffer';
 
 import { assert, isString, matchString } from '../lib/assertions.mjs';
+import '../lib/node-globals.mjs';
 import { compressAndToBase64, decompressFromBase64 } from '../../src/Backend/Compression.ts';
 
 export const name = 'compression';
 export const description = 'gzip round-trip, size sanity and malformed-payload rejection';
-
-// Node has no FileReader global; the shim mirrors the browser API the helpers
-// rely on (readAsDataURL / readAsArrayBuffer on a Blob).
-if (typeof globalThis.FileReader === 'undefined') {
-    globalThis.FileReader = class FileReader {
-        result = null;
-        onloadend = null;
-        onerror = null;
-
-        readAsDataURL(blob) {
-            blob.arrayBuffer()
-                .then(buffer => {
-                    this.result = `data:${blob.type};base64,${Buffer.from(buffer).toString('base64')}`;
-                    this.onloadend?.();
-                })
-                .catch(error => this.onerror?.(error));
-        }
-
-        readAsArrayBuffer(blob) {
-            blob.arrayBuffer()
-                .then(buffer => {
-                    this.result = buffer;
-                    this.onloadend?.();
-                })
-                .catch(error => this.onerror?.(error));
-        }
-    };
-}
 
 export async function run() {
     // ------------------------------------------------------------------

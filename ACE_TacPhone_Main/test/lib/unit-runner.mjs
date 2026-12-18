@@ -14,10 +14,17 @@
  * `context` gives the module `{ root, appName, loadAppModule }`, so a module can
  * bundle another source (for example to assert that a browser-only module
  * cannot be imported).
+ *
+ * Fail-fast (the `failFast` config option, or the `--fail-fast` flag; an
+ * explicit config value wins): by default the suite runs every selected
+ * module and reports every failure; with `failFast: true` it stops after the
+ * first failed module and reports the remaining queued modules as SKIP
+ * (fail-fast). SKIPPED modules never trigger the stop.
  */
 
 import path from 'node:path';
 
+import { parseCliArgs, selectByName } from './cli-args.mjs';
 import { SkipError } from './skip.mjs';
 import { loadAppModule } from './ts-module.mjs';
 
@@ -29,85 +36,29 @@ Options:
                     ${modules.map(module => module.name).join(', ')}
   --list            List the unit modules and exit
   --verbose         Log bundling progress and failure stacks
+  --fail-fast       Stop after the first failing module; the rest of the
+                    queue is reported as skipped (default: run all)
   --help            Show this help
 
 The unit tier needs no game, no web host and no browser: only Node and the
 workspace dependencies (Vite bundles the TypeScript sources in memory).`);
 }
 
-function parseArgs(argv, program) {    const options = { only: [], list: false, verbose: false, help: false };
+function parseArgs(argv) {
+    const options = parseCliArgs(argv, {
+        only: { flag: 'only', alias: 'scenario', repeat: true },
+        list: { flag: 'list', type: 'boolean' },
+        verbose: { flag: 'verbose', type: 'boolean' },
+        failFast: { flag: 'fail-fast', type: 'boolean' },
+    });
 
-    for (let index = 0; index < argv.length; index += 1) {
-        const argument = argv[index];
-
-        const nextValue = () => {
-            index += 1;
-            if (index >= argv.length) {
-                throw new Error(`Missing value after ${argument}`);
-            }
-            return argv[index];
-        };
-
-        if (argument === '--help' || argument === '-h') {
-            options.help = true;
-            continue;
-        }
-
-        if (argument === '--list') {
-            options.list = true;
-            continue;
-        }
-
-        if (argument === '--verbose') {
-            options.verbose = true;
-            continue;
-        }
-
-        if (argument === '--only' || argument === '--scenario') {
-            options.only.push(...nextValue().split(',').map(value => value.trim()).filter(Boolean));
-            continue;
-        }
-
-        if (argument.startsWith('--only=')) {
-            options.only.push(
-                ...argument.slice('--only='.length).split(',').map(value => value.trim()).filter(Boolean),
-            );
-            continue;
-        }
-
-        throw new Error(`Unknown argument: ${argument}\n\n${program} --help`);
-    }
+    options.only = options.only.filter(Boolean);
 
     return options;
 }
 
 function selectModules(modules, requested) {
-    if (requested.length === 0) {
-        return modules;
-    }
-
-    const selected = [];
-
-    for (const name of requested) {
-        const match = modules.find(
-            module =>
-                module.name === name
-                || `${module.name}.unit.mjs` === name
-                || module.name.replaceAll('-', '') === name.replaceAll('-', ''),
-        );
-
-        if (!match) {
-            throw new Error(
-                `Unknown unit module "${name}". Available: ${modules.map(module => module.name).join(', ')}`,
-            );
-        }
-
-        if (!selected.includes(match)) {
-            selected.push(match);
-        }
-    }
-
-    return selected;
+    return selectByName(modules, requested, { suffix: '.unit.mjs', label: 'unit module' });
 }
 
 function indent(text, prefix) {
@@ -127,6 +78,7 @@ function indent(text, prefix) {
  *   appName?: string,
  *   modules: Array<{ name: string, file: string }>,
  *   argv?: string[],
+ *   failFast?: boolean,
  * }} config
  * @returns {Promise<number>} Process exit code.
  */
@@ -136,11 +88,13 @@ export async function runUnitSuite(config) {
     let options;
 
     try {
-        options = parseArgs(argv, config.program);
+        options = parseArgs(argv);
     } catch (error) {
         console.error(error.message);
         return 2;
     }
+
+    const failFast = config.failFast ?? options.failFast;
 
     if (options.help) {
         printHelp(config.program, modules);
@@ -176,7 +130,8 @@ export async function runUnitSuite(config) {
     let passed = 0;
     let skipped = 0;
 
-    for (const module of selected) {
+    for (let index = 0; index < selected.length; index += 1) {
+        const module = selected[index];
         const moduleStartedAt = Date.now();
         const entry = path.resolve(module.file);
 
@@ -206,6 +161,16 @@ export async function runUnitSuite(config) {
             failures.push({ name: module.name, error });
             console.log(`FAIL ${module.name} (${Date.now() - moduleStartedAt} ms)`);
             console.error(indent(options.verbose ? error?.stack : error?.message, '  '));
+
+            if (failFast) {
+                // Fail-fast: stop after the first failing module and report
+                // the rest of the queue as skipped.
+                for (const remaining of selected.slice(index + 1)) {
+                    skipped += 1;
+                    console.log(`SKIP ${remaining.name} (fail-fast after ${module.name} failed)`);
+                }
+                break;
+            }
         }
     }
 

@@ -7,9 +7,16 @@
  * this scenario. It arms the relay, creates a share link, opens real relay
  * clients and verifies they can call a main command, then checks that a
  * disconnected peer is dropped.
+ *
+ * The live game is shared, and a running relay session belongs to someone
+ * else (manual testing or a concurrent run): stopping it would kick their
+ * peers. The scenario therefore takes the relay over only while it has no
+ * peers, and skips when it has any. Note the hub arms the relay as soon as the
+ * host page loads, so "must already be idle" would make it unrunnable.
  */
 
 import { assert, equal, includes, isType, ok } from '../lib/assertions.mjs';
+import { skip } from '../lib/skip.mjs';
 import { openClient } from '../lib/ws-client.mjs';
 
 export const name = 'remote-access';
@@ -49,8 +56,29 @@ async function waitForStatus(client, predicate, label, timeout = 30000) {
 }
 
 export async function run({ client }) {
-    // A leftover relay session from manual testing must not be reused.
-    await remoteCall(client, 'stop').catch(() => {});
+    // The live game is shared: a relay session that is already running belongs
+    // to someone else. Stopping it would kick their peers, so skip instead -
+    // unless it has no peers, in which case nobody can be disturbed. That
+    // matters because the hub arms the relay as soon as the host page loads, so
+    // a strictly "idle only" rule would make this scenario unrunnable.
+    const before = await remoteCall(client, 'status');
+
+    if (before.state !== 'idle') {
+        const peers = Array.isArray(before.peers) ? before.peers : [];
+
+        if (peers.length > 0) {
+            skip(
+                `a relay session is already running with ${peers.length} peer(s) ` +
+                `(state ${before.state}); the remote-access scenario needs the relay to itself`,
+            );
+        }
+
+        const stop = await remoteCall(client, 'stop');
+        if (stop.ok === false)
+            throw new Error(`RemoteAccess.Stop failed: ${stop.error || 'unknown error'}`);
+
+        await waitForStatus(client, status => status.state === 'idle', 'relay idle');
+    }
 
     const start = await remoteCall(client, 'start');
     if (start.ok === false)

@@ -18,6 +18,7 @@ authors.
 | `CfgWeapons.hpp`, `CfgUIGrids.hpp`, `gui.hpp`, `initKeybinds.inc.sqf`, `initSettings.inc.sqf` | Phone item, UI, HUD/layout, keybinds, settings. |
 | `CfgNotifications.hpp` | TacPhone `CfgNotifications` templates (`GVAR(NotifyInfo)` / `GVAR(NotifySuccess)` / `GVAR(NotifyAlert)`) for the in-game notification toasts. |
 | `functions/fnc_dispatchRequest.sqf` | Resolves `a` and calls the app's request processor. |
+| `functions/fnc_dispatchBrowserRequest.sqf` | Shared tail every app request processor ends with: calls the handler from the app's handler table, the `"*"` default handler, or the unknown-command error reply. |
 | `functions/fnc_processBrowserRequest.sqf` | Built-in `main` app: `GetFile`, layout, interests, transport helpers, etc. |
 | `functions/fnc_notifyShow.sqf` | `Notify.Show`: sanitize/truncate, machine-wide rate-limit bucket, icon from `GVAR(AppInfo)`, `BIS_fnc_showNotification`, optional `systemChat`, reply. |
 | `functions/fnc_forwardTransportMessage.sqf` | Forwards one pre-encoded relay/LAN transport string to the in-game Web UI. |
@@ -37,7 +38,7 @@ authors.
 
 - `preStart` / `preInit`: compile and prepare functions, install settings, create
   `GVAR(AppInfo)` and `GVAR(AppDataInterests)`, initialise the native relay state
-  (`localNamespace` handle `scriptNull`, armed flag, generation, URL, web base),
+  (`localNamespace` handle `"gone"` sentinel, armed flag, generation, URL, web base),
   and register the built-in `main` app (`requestprocessor` =
   `fnc_processBrowserRequest`).
 - `postInit`: collect every `scope > 0` class under `ace_tacphone_apps` from
@@ -47,6 +48,10 @@ authors.
   `ExtensionCallback` handler before that.
 - `clientInit` (client only): initializes the closed display mode, registers the
   device key, and loads the keybinds.
+- The mission `Ended` handler closes the native relay
+  (`RemoteAccess.Stop`) and, in `__A3_DEBUG__` builds, stops the LAN web host
+  (`arma_webhost` `StopServer`), so the process does not keep port 8001 bound
+  after the mission ends.
 - Display modes are `CLOSED`, `HUD`, `DIALOG`, and internal `HIDDEN`;
   `fnc_openDisplay` toggles/switches and `fnc_canShow` guards them. The hidden
   background browser must stay loaded even when the phone is closed, because it
@@ -95,6 +100,17 @@ type annotations for them, and no fallback branch for a wrong type. Use
 `getOrDefault` only for an optional field that the protocol says may be absent;
 if it is present, trust it.
 
+Every app request processor is a handler table: the function builds a hashmap
+of command name → handler code, `compileFinal`s it once into
+`GVAR(browserRequestHandlers)`, and ends with
+`[GVAR(browserRequestHandlers), _request, _clientId] call
+ace_tacphone_fnc_dispatchBrowserRequest` — the shared tail every processor
+(main app and apps alike) uses for the handler call. A table may carry the
+reserved `"*"` key as a default handler for every command the table does not
+list (that is how the `Debug.*` prefix combinations are routed); without it,
+an unknown command is logged and answered with
+`{ ok: false, error: "unknown command: ..." }`.
+
 ### Processor contract
 
 A request processor may declare only the arguments it needs:
@@ -134,7 +150,9 @@ transfer map, no `uid` counter, no `ReplyRequestTerrainSVG` /
 `ReplyRequestTexture` branches, no `fnc_terrainRequestCleanup`.
 
 Built-in `main` commands include `GetAvailableApps`, `GetGameInfo`, `GetFile`,
-`GetPlayerPos`, `GetTime`, `Interest.Set`, `Interest.Clear`, `Notify.Show`,
+`GetPlayerPos`, `GetTime`, `GetDate` (the mission's `[year, month, day, hour,
+minute]`; the status strip clock source, also pushed on every in-game minute
+change as `Host.Date`), `Interest.Set`, `Interest.Clear`, `Notify.Show`,
 `GetLayout`, `SaveLayout`, `Client.Disconnected`, and (debug only)
 `WebHost.Send`.
 `Debug.Status`, `Debug.SetLocalDisplayMode`, `Debug.GetInterests` and
@@ -149,8 +167,17 @@ debug-only SQF eval bridge on the `main` app — never hand-craft frames for
 that bridge. The code travels base64-encoded (`codeB64`, decoded in-game with
 `ctrlWebBrowserAction ["FromBase64", ...]`), so quotes and backslashes survive
 the LAN JSON pipe; the tool enforces the in-game `compile` constraints and
-reports in-game script errors verbatim. The in-game request itself has a hard
-30 s reply deadline (`--timeout` only stretches the client side): a probe that
+reports in-game script errors verbatim. Linting runs through a persistent HLS
+daemon (`tools/temp/tacphone-eval-daemon.json`, 30 min idle, `--foreground`
+opts out) that is reused across runs, so a clean lint is bounded by a fixed
+quiet window rather than by a workspace scan; the daemon keeps the copy of the
+tool it started with, so an edit to `tacphone-eval.mjs` needs the daemon
+restarted to take effect. The tool refuses to stage a probe while a `hemtt.exe`
+process is alive (build, check or dev), on every path that stages - a real
+eval, a daemon request and the daemon's warmup alike: staging or deleting a
+scratch file mid-build is what makes the workspace VFS lose it. The in-game
+request itself has a hard 30 s reply deadline (`--timeout` only stretches the
+client side): a probe that
 outlives it keeps running in the game, so long probes must be fire-and-forget
 (`createScript` writing to a `missionNamespace` variable read by a second
 `Debug.Eval`) and must not touch `allowDamage` or the scene without a
@@ -286,7 +313,7 @@ reads or parses the stringtable; it only answers these cheap `main` commands:
 | Command | Fields | Result |
 | --- | --- | --- |
 | `Localization.Info` | — | `{ language, stringtable }`; `language` is the engine `language`, `stringtable` is `QPATHTOF(stringtable.xml)`. |
-| `Localization.Get` | `keys` (array of key IDs) | `{ key: text }` for up to 100 keys, using `localize`. On-demand fallback only. |
+| `Localization.Get` | `keys` (array of key IDs) | `{ key: text }` for the requested keys, using `localize` (the web side bounds its batch size). On-demand fallback only. |
 
 Key ownership and naming are in [`localization.md`](localization.md). Do not add
 bulk string lookups in SQF; bulk data must come from the file request.
@@ -335,6 +362,20 @@ Pattern for an app:
    building data. Call `sendCommandToPhone` with one message; the hub broadcasts.
 4. On disconnect, SQF clears the client's interests via `interestClearClient` or
    the hub's `Client.Disconnected`; no app action is needed.
+
+## Shared guards (core `script_component.hpp`)
+
+- `ACE_TACPHONE_REQUIRE_DEBUG` — guard for the test-only `Debug.*` bridges:
+  the server-controlled "Allow debug mode" setting must be on, otherwise the
+  block exits with the standard error reply. Use it as a flat top-level
+  statement of the handler block.
+- `ACE_TACPHONE_LOCAL_ONLY` — command may only run from the in-game page;
+  relay and LAN clients get `forbidden`. Requires `_clientId` in scope; exits
+  the enclosing block with the standard error reply.
+- `ACE_TACPHONE_REQUIRE_INTEREST(interest)` — cheap early-out for push
+  functions: nobody holds the interest, so nothing may be assembled or
+  broadcast. Use it as a flat top-level statement of the push body, before
+  any data assembly.
 
 ## SQF rules
 
@@ -391,6 +432,12 @@ hemtt build            # add --no-bin for a faster local build
 `apps/<folder>/data/` for in-game use. Restart Arma (or reload the mission) after
 changing config, app registration, or SQF. Web changes hot-reload only in the dev
 server; a production phone needs the rebuilt host `data/index.html`.
+`addon.toml` also excludes `*.sqfc` — HEMTT compiles every SQF file to a
+binarized `.sqfc` unconditionally (no flag stops it), and if one shipped in the
+PBO the engine would run the frozen bytecode instead of the `.sqf`, freezing
+every `#ifdef __A3_DEBUG__` branch at build time. Never remove that exclusion,
+and never stage a `.sqfc` into the tree (the dev tree carries none; the
+`ace3debug` mod relies on the same trick).
 
 ## Game launch (debug launcher)
 

@@ -8,9 +8,11 @@
  *   node ACE_TacPhone_Main/test/run-unit-tests.mjs --only relay-manager --verbose
  *   node ACE_TacPhone_Main/test/run-unit-tests.mjs --list
  *
- * The relay hub is deliberately browser-free: `RelayManager` owns the wire
- * protocol and routing, while `NetworkingA3` supplies requests and terrain.
- * The unit test uses a fake `RelayNetworking`, so it needs no DOM.
+ * The unit tier bundles each `test/unit/*.unit.mjs` (the MODULES list below)
+ * in memory with Vite and runs its `run()` export. Every module is
+ * browser-free by contract: the app sources it imports must not touch
+ * `window`/DOM at import time, and a module must not run assertions at
+ * import time.
  */
 
 import path from 'node:path';

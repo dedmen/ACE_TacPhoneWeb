@@ -141,6 +141,8 @@ the generated `dist/<name>.d.ts` used by consumers.
 | `ACE_TacPhone_Radio/dist/ace_tacphone_radio.js` | `../apps/radio/data/ace_tacphone_radio.js` |
 | `MessagingApp/dist/ace_tacphone_messaging.js` | `../apps/messaging/data/ace_tacphone_messaging.js` |
 | `SampleApp/dist/ace_tacphone_sampleapp.js` | `../apps/SampleApp/data/ace_tacphone_sampleapp.js` |
+| `ACE_TacPhone_Vehicle/dist/ace_tacphone_vehicle.js` | `../apps/vehicle/data/ace_tacphone_vehicle.js` |
+| `ACE_TacPhone_Logistics/dist/ace_tacphone_logistics.js` | `../apps/logistics/data/ace_tacphone_logistics.js` |
 
 Paths are relative to the workspace root. If a target folder does not exist, that
 entry is skipped with a log line and the build continues. `node
@@ -309,7 +311,13 @@ before changing it. The parts that affect day-to-day work:
 - `scripts/check-bom.mjs` (part of `npm run check`, standalone as
   `npm run check:bom`) fails when any text file in the add-on starts with a
   UTF-8 BOM. HEMTT and the Arma config/stringtable parser reject or mis-read
-  those files, so save without a BOM.
+  those files, so save without a BOM. .NET tooling re-introduces BOMs into
+  generated `obj/` files (restore's `.nuget.g.props`, the AOT linker's
+  `link.rsp`) after any `dotnet` restore/build/test run under
+  `WebServerExtension` or `RemoteServer`; `build:all` strips them from every
+  project's `obj/` before the HEMTT PBO build, so a BOM `error[BOM]` from
+  HEMTT means a new .NET project appeared that `build-all.mjs` does not list
+  in `BOM_OBJ_DIRS`.
 - `tacphone-build base-strings --download` lists base-game stringtable entries
   whose English text matches an add-on key, with all their translations, so an
   existing vanilla string can be reused instead of adding a new one.

@@ -19,7 +19,7 @@ import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import { findWorkspaceRoot } from './paths.mjs'
-import { readStringtable } from './stringtable.mjs'
+import { addonStringtablePath, readStringtable } from './stringtable.mjs'
 import { decodeCbor } from './cbor.mjs'
 
 const DATASET_URL = 'https://raw.githubusercontent.com/BrettMayson/stringtables/master/docs/strings.cbor'
@@ -173,7 +173,7 @@ export async function runBaseStrings(args = []) {
     }
 
     const rootDir = findWorkspaceRoot()
-    const stringtablePath = resolve(rootDir, '..', 'stringtable.xml')
+    const stringtablePath = addonStringtablePath(rootDir)
 
     if (!existsSync(stringtablePath))
         throw new Error(`stringtable not found at ${stringtablePath}`)

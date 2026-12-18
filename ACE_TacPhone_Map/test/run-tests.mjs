@@ -21,6 +21,7 @@ import { DEFAULT_PAGE_URL, browserChannel } from '../../ACE_TacPhone_Main/test/l
 import { DEFAULT_URL, WsClient } from '../../ACE_TacPhone_Main/test/lib/ws-client.mjs';
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import {
     armScriptErrorGuard,
     finishScriptErrorGuard,
@@ -377,5 +378,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

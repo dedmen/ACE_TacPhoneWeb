@@ -2,7 +2,7 @@
 
 All incomplete work and code placeholders. Line numbers come from the 2026-10-28
 scan (`0536969` plus the uncommitted dev-app discovery refactor) and will drift.
-Completed entries are removed (last pass 2026-11-21; 46 items on 2026-11-06).
+Completed entries are removed (last pass 2026-12-17; 46 items on 2026-11-06).
 
 Tags: **[bug]** breaks behaviour today, **[robustness]** failure path that hangs,
 spams, or leaks instead of reporting, **[cleanup]** quality only, **[decision]**
@@ -26,12 +26,10 @@ items below are therefore debug-only cleanup unless stated otherwise.
   `WebServer.cs:189-221`: concurrent GETs share a `TaskCompletionSource`, and the
   first waiter calls `TrySetCanceled()` on it. Give each request its own timeout,
   never cancel the shared source, and pass `context.RequestAborted`.
-- [ ] **[robustness]** 30 MB per-connection message limit with no auth or rate
-  limit (`WebServer.cs:352`) is a LAN memory DoS. Lower the limit for control
-  frames and reject early.
-- [ ] **[robustness]** `app` is never disposed and `SendTo` does not check state
-  (`WebServer.cs:341-344`, `:462`). `await app.DisposeAsync()`, null the field,
-  guard access.
+- [ ] **[robustness]** 30 MB per-connection message limit (`WebServer.cs:344`) is
+  still wide for control frames. The 8-connection cap, the unlogged 503 before accept
+  and the once-per-connection malformed-frame report are in; lowering the frame limit
+  and rejecting control frames early is not.
 - [ ] **[robustness]** `WebApplication.CreateBuilder()` inherits
   `ASPNETCORE_ENVIRONMENT` and the game's working directory (`WebServer.cs:116`),
   so a global `Development` value exposes the developer exception page to LAN
@@ -48,6 +46,16 @@ items below are therefore debug-only cleanup unless stated otherwise.
   a Kestrel/WS thread that the export-level try/catch in `DllEntry.cs` does not
   cover. Reproduce with a minimal probe payload, and add a top-level fault
   handler (and/or a server restart on fault) so the port recovers.
+  Third occurrence 2026-12-17, and the first that cost a relaunch mid-verification:
+  the probe was a vehicle hover-lock (PFH plus `setPosASL`/`moveOut` on a heli),
+  the first run returned its value normally and the second closed the socket with
+  1006. `Get-NetTCPConnection -LocalPort 8001` then shows no listener at all,
+  only `TimeWait`, while the RPT keeps growing — so the mission and the browser
+  pushes survive and only the eval bridge is gone. `StartServer` runs once at
+  `XEH_postInit.sqf:129` and the eval bridge *is* that host, so there is no
+  in-game recovery: the only fix is relaunching the game, which costs the human
+  role-screen click. That makes this a blocker for the whole live-test loop, not
+  just a robustness nit.
 
 ### Security and TLS (needs a decision)
 
@@ -81,10 +89,10 @@ items below are therefore debug-only cleanup unless stated otherwise.
 - [ ] **[cleanup]** `csproj:30` references `FeatureFlags.obj` but the checked-in
   file is `featureflags.obj`: breaks on case-sensitive agents and silently
   ignores edits to `FeatureFlags.c`. Compile the C file in the build instead.
-- [ ] **[cleanup]** `IsTrimmable=false` is misleading under `PublishAot`; the two
-  CS8625 nullable warnings (`WebServer.cs:112`, `DllEntry.cs:40`). The unused
-  `using Microsoft.AspNetCore.Mvc` and dead `GetConnectionCount` were removed.
-  `CountOpenConnections()` remains as the live connection counter.
+- [ ] **[cleanup]** `IsTrimmable=false` is misleading under `PublishAot`. The two
+  CS8625 nullable warnings, the unused `using Microsoft.AspNetCore.Mvc` and the dead
+  `GetConnectionCount` are gone; `CountOpenConnections()` remains as the live
+  connection counter.
 
 ## SQF <-> web protocol
 
@@ -96,6 +104,10 @@ items below are therefore debug-only cleanup unless stated otherwise.
 - [ ] **[robustness]** The 2 s file timeout (`WebServer.cs:196`) races main-thread
   stalls (mission load), and `Networking.ts:339-346` has no retry. Allow a longer
   first-load budget or retry once.
+- [ ] **[cleanup]** `fnc_linkPhoneControl`'s v23+ branch is a placeholder (audit
+  F4): the `SetControlReference` `ctrlWebBrowserAction` is gone on v23+, so
+  convert the version-gated call to `ctrlSetProperty` (the v22 branch stays
+  under the build-time `#if __GAME_VER_MIN__ == 22` gate).
 
 ## Map app (`ACE_TacPhone_Map`)
 
@@ -126,6 +138,10 @@ The 2026-11-15 marker/GPS fix pass was re-verified on 2026-11-16 (see `AUDIT_MAP
   Expose them as Map options only if users need control.
 - [ ] **[feature]** Consider a layer-switcher hint ("zoom in to see this layer")
   for LOD-hidden layers, with localization keys.
+- [ ] **[robustness]** `GetTerrainHeight`'s over-cap reply names no cap (audit
+  F61): report `TERRAIN_HEIGHT_MAX_POINTS` in the `too-many-positions` error
+  reply and have the web (`TerrainHeightApi.ts`) read it, replacing the mirrored
+  `MAX_TERRAIN_HEIGHT_POINTS` literal.
 
 ### Lifecycle and feedback
 
@@ -211,6 +227,16 @@ The 2026-11-15 marker/GPS fix pass was re-verified on 2026-11-16 (see `AUDIT_MAP
   `Radio.Debug.State` on a real SR and LR radio to record the actual channel
   bases for `set*Channel`/`do*Transmit` (plan §5.1), and work through the
   transmit-safety checklist (plan §11 phase 4).
+- [ ] **[test]** `radio-transmit` live run is blocked in tacPhoneTestACE: the
+  player carries no TFAR radio, so the suite skips by design. Do **not**
+  force-equip one via `linkItem` (tried 2026-12-17, froze the game): in
+  wolf_tfar 1.1.0 the base classes carry no `tf_radio=1` — only the numbered
+  instance classes (`TFAR_anprc152_N`) — and this session's TFAR core init
+  never completed (`TFAR_currentUnit` undefined, RPT 2026-12-17 23:49:51), so
+  `TFAR_fnc_radiosList` errors on every call and a linked instance class hung
+  the frame loop. Run the scenario only where the mission equips radios
+  properly (3DEN curator module or mission init) on a session with healthy
+  TFAR init.
 
 ## Vehicle app (`ACE_TacPhone_Vehicle`)
 
@@ -226,6 +252,44 @@ The 2026-11-15 marker/GPS fix pass was re-verified on 2026-11-16 (see `AUDIT_MAP
   A/B via the SQF eval tool (`tacphone-eval.mjs`, skill `tacphone-sqf-eval`):
   the current `LightOff` / `autoHoverCancel` dispatch actions are no-ops on the
   user's helicopter; enumerate the vehicle's actual config Actions.
+- [ ] **[tests]** Mule (`B_Heli_Transport_01_F`) live-test prepare is flaky on
+  the spawn pad. On the 2026-11-22 re-run, `Debug.PrepareVehicle` returned
+  `ok:true` (seating verified in-game) for `vehicle-cargo-list` and
+  `vehicle-airdrop-gate`, but the `GetVehicle` a few hundred ms later reported
+  the player on foot (the boarding reverted), and `vehicle-sling-scope` seated
+  and started the engine but never reached the 25 m climb in 90 s; a clean
+  re-run of the suite passed 10/10, and an earlier full run saw the same
+  instability as the in-game airdrop progress bar never completing. Suspected
+  spawn-pad physics: gear state after `createVehicle`, the pad landing on the
+  airfield apron, or the walk target (`_heli getPos [2.5, 90]`) inside the
+  Mule's collision hull. Harden `fnc_debugPrepareVehicle` (gear down before
+  boarding, verify the pad is clear, verify the boarding spot is outside the
+  hull) or retry the seating once when it reverts.
+- [ ] **[tests]** Vehicle legs deliberately not written: the cancel/re-drop sabotage
+  case (timing-fragile against the one-frame corruption window in `fnc_doAirdrop`),
+  a cross-heli sling record test (needs two-heli infrastructure) and a live respawn
+  check for the cleared `wheelsBrake`/crew-handler state (the harness has no
+  respawn scenario). The hover lock (`Debug.HoverLock`) covers the altitude side of
+  the sling and airdrop legs.
+- [ ] **[enhancement]** Anchor the in-reach sling scene cargo instead of
+  letting it free-fall: a `Debug.SlingScene` option that holds the object at
+  its offset (a PFH `setPosASL`, or `enableSimulation false` while the scene
+  lives), or a scene that parks the quad on the ground under a low-pinned
+  heli inside the `SLING_ATTACH_ABOVE` tolerance. This is margin, not a fix:
+  the offset now spawns ~4 m of clearance under the 10 m gate (~1.1 s window)
+  and the spawn+`Do Hook` pair retries three times. The old `-12` spawned the
+  quad's top exactly *on* the gate line — the gate compares the cargo top with
+  the heli belly, and a quad's origin sits at its wheels — which is why `Do
+  Hook` answered `no cargo in range` on every run while the scope streamed
+  `canLoad: true` (2026-12-17, resolved).
+- [ ] **[decision]** A client that already holds an interest cannot ask for a
+  fresh snapshot: `fnc_interestSet` treats a duplicate set as a silent no-op
+  (neither the transition nor the per-client event fires), and cargo has no
+  `requestSnapshot` the way the state and anim interests do. The live suite
+  works around it by releasing and re-acquiring
+  (`reacquireCargoInterest` in `ACE_TacPhone_Vehicle/test/run-tests.mjs`). If
+  an app ever needs a refresh without dropping the hold, the interest API needs
+  an explicit re-push, or a duplicate `Interest.Set` has to say so.
 - [ ] **[robustness]** 20 Hz relay push budget: measure relay bandwidth with
   the state stream held and document the cost.
 - [ ] **[decision]** `vertSpeed` is a fallback animation source (VS and G are
@@ -234,19 +298,34 @@ The 2026-11-15 marker/GPS fix pass was re-verified on 2026-11-16 (see `AUDIT_MAP
   are the sole attitude source in both payloads. `altBaro`/`altRadar` are
   resolved: engine-provided at runtime (verified live against `posATL`), read
   unconditionally by both payload builders, no capability flags.
+- [ ] **[cleanup]** `ACE_TacPhone_Vehicle/test/lib/test-utils.mjs` /
+  `vehicle-page.mjs` are app-local (audit F43/F44/F50): the shared
+  `ACE_TacPhone_Main/test/lib` does not export `sleep`/`indent`/`closeTo` /
+  `openHudPanel` yet. Move them there (along with the per-app `pageT` / tile-title
+  helpers) when the shared lib grows them, and drop the local copies.
+
+- [x] ~~**[design]** Air HUD pitch ladder density: rungs are 10 deg only and ~110 px
+  half-width at 1280, which reads sparse and small next to the field (maintainer,
+  audit-3 round 2026-12-18). The NASA HMD design guide treats a 5 deg ladder as the
+  norm: add 5 deg minor ticks and wider rungs, together with whichever roll-indicator
+  variant the maintainer picks from the 2026-12-18 design survey.~~ Resolved
+  2026-12-18: the maintainer picked the survey's E + G variants as selectable
+  `attitudeStyle` options (alongside `classic`, which keeps its derived minors);
+  both line styles carry the real 5 deg step and wider rungs (30/16 vs 22/12
+  half-width), with the roll vector and sky fade as their own options.
+
+- [ ] **[design]** Passenger-aircraft PFD + navigation display: layout and
+  overlay design settled by the maintainer over two comment rounds
+  (2026-12-18); full design, phase plan and the overlay data sources
+  (WPT = map markers, ARPT = `allAirports` + ILS info, TFC =
+  `getSensorTargets` radar contacts, STA = `simulCloudDensity` grid +
+  interpolation) live in
+  [`plans/PLAN_VEHICLE_PFD_ND.md`](plans/PLAN_VEHICLE_PFD_ND.md). Blocker:
+  the plan's open questions (PFD slot vs `digitblock`, palette default, ND
+  tab vs panel) need maintainer answers before phases 1–3.
 
 ## SQF eval probe (test-only)
 
-- [ ] **[verify]** The original SQF eval handler block triggered a
-  load-time parser error in the RPT (`Error in expression ... Undefined
-  variable in expression: _value`, `fnc_processBrowserRequest.sqf` line 157
-  of the previous build, at `["result", _value]`) even though the function
-  worked at runtime. The handler was rewritten without the
-  `private _value = call compile _code;` chain (split into `compile` then
-  `call`), and a canary `diag_log` was added where the handler map is
-  built. After the next rebuild + mission start, confirm the RPT has no
-  "Error in expression" entry for this file and the canary appears after
-  the first browser request.
 - [ ] **[known issue]** The debug-only .NET `WebServerExtension` doubles
   backslashes (and mangles quotes) in raw JSON string parameters. `Debug.Eval`
   is no longer affected: the code travels base64-encoded (`codeB64`, decoded
@@ -317,6 +396,9 @@ The 2026-11-15 marker/GPS fix pass was re-verified on 2026-11-16 (see `AUDIT_MAP
   report Arma's selected output device, so the browser sink is not mapped to it.
   Wire Arma's device to `setSinkId` once the game can expose it; notification and
   Messenger sounds share the one `AudioContext`.
+- [ ] **[polish]** Serve a favicon (or a `<link rel="icon" href="data:,">`): every page
+  load logs one implicit `/favicon.ico` 404 in the console (dev server and in-game
+  browser alike); cosmetic, seen in the audit-3 sweep on all three viewports.
 
 ## Inter-app API (panels and `window.TacPhone.interApp`)
 
@@ -330,12 +412,23 @@ The 2026-11-15 marker/GPS fix pass was re-verified on 2026-11-16 (see `AUDIT_MAP
 ## Tooling and dependencies
 
 - [ ] **[tests]** Re-run the live suites once the Radio `SetFrequency`, Map
-  `gps-protocol` and Vehicle sling-load work land: `test:host`, `test:host-ui`,
-  `test:map`, `test:messaging`, `test:messaging-ui`, `test:radio`,
-  `test:vehicle`, `test:vehicle-ui`, `test:logistics`, `test:logistics-ui`
-  were green on 2026-11-20 except those three (the military-UI redesign's
-  verification record is in `plans/PLAN_MILITARY_UI.md`).
+  `gps-protocol` and Vehicle sling-load work land: the 2026-12-17 re-run is
+  green for `test:host` (6/6), `test:map` (12/12), `test:messaging` (15/15),
+  `test:logistics` (15/16, one known skip) and `test:vehicle` (10/10, incl.
+  `vehicle-airdrop-gate` after the nil-comparison cancel fix). Still open:
+  `test:host-ui`, `test:vehicle-ui`, `test:messaging-ui`,
+  `test:logistics-ui` and `test:radio`. (2026-11-20 record: all green except
+  those three; the military-UI redesign's verification record is in
+  `plans/PLAN_MILITARY_UI.md`.)
 - [ ] **[cleanup]** rerun `npm audit`, both builds, and `check:importmap`.
+- [ ] **[cleanup]** Move the scratch `addons/tacphone/dev/probe_*.sqf` audit
+  probes out of the add-on tree. `hemtt` scans `dev/` and **compiles** it, so
+  the 22 probes there are packed into `ace_tacphone.pbo` on every build *and* a
+  single syntax error in a throwaway probe fails the whole build (hit on
+  2026-12-17: one `$` instead of `_` in a diagnostic probe stopped the rebuild).
+  Keep `dev/.gitignore` - `tacphone-eval.mjs` needs that folder to stage into -
+  and update the `dev/probe_*.sqf` paths quoted in the audit record when they
+  move. Lint every probe before building, or lint the folder.
 - [ ] **[enhancement]** Brotli app bundles. The container header already carries
   the codec (`TACPHONE-BUNDLE:<version>:<codec>:<base64>`), so the build only has
   to emit `brotli` (`zlib.brotliCompressSync`), add the codec to the Node half,
@@ -382,9 +475,11 @@ Remaining work:
 - [ ] **[decision]** Cross-device presence: the in-game client is `"local"` and
   its presence is derived from the TacPhone display mode by the game, so
   `setClientPresence` from the page is informational only for that client.
-- [ ] **[decision]** Messenger presence/`SetClientPresence` cannot distinguish
-  relay clients; SQF sees all requests as `"local"`. Do not attempt per-client
-  presence for relay clients until a sender identity is reintroduced.
+- [ ] **[decision]** Messenger presence/`SetClientPresence` and relay clients:
+  the first-wins uid<->client-id binding (`GVAR(serverClientUid)`, 2026-12-18)
+  ties every non-`"local"` client id to one uid server-side, but that is
+  consistency, not a sender identity. Keep per-client presence for relay
+  clients out until a real sender identity exists.
 - [ ] **[decision]** Scoped Messenger pushes (`_client`) are also broadcast to
   every web client because the sender identity is gone. Clients cannot filter
   them; revisit together with the presence identity work.
@@ -402,6 +497,14 @@ Remaining work:
 
 ## Remote access (public relay)
 
+- [ ] **[decision]** A save/load nulls the relay handle and fires no
+  `onWebsocketLost`, and `isNull` cannot tell that apart from a healthy
+  established socket (both read `true`), so `Forward` now attempts the send on a
+  dead handle and recovery waits for the hub's reconnect timeout instead of an
+  immediate `lost`. To detect it properly, track establishment per generation
+  (`GVAR(relayEstablished)`, set in `onWebsocketEstablished`) and treat a null
+  handle as dead only when that flag is clear — or find a save/load hook that can
+  park the `"gone"` sentinel itself.
 - [ ] **[cleanup]** `Networking.ts` decides "relay page" vs "direct LAN page" by
   hostname (loopback/LAN IP/mDNS = direct, anything else = relay). A LAN host
   reachable through a public DNS name would be misdetected. Consider an explicit
@@ -444,6 +547,15 @@ Remaining work:
 - [ ] **[decision]** Attach rate limiting is per IP (10/min) and counts
   successful attaches, so several devices behind one NAT share the budget.
   Revisit if a household hits it.
+- [ ] **[decision]** A pair code consumed by a failed attach is refunded
+  (`RemoteShareRepository.RefundPairCodeAsync`, called on every post-consume
+  failure in `WebClientConnection`), so the user retries the *same* code. The
+  nicer behaviour is to mint a replacement and show it to the phone that just
+  failed, but there is no path for it today: `RelayManager.ts` only handles
+  `code-used` (it clears the panel) and a `code` frame goes to the **game**
+  panel, which the remote phone cannot see. Needs a new frame (e.g.
+  `code-replaced` with the new code) handled by the hub's pairing panel.
+  Deferred 2026-12-17: too much protocol work for the bug it fixes.
 - [ ] **[deploy]** `RemoteServer/wwwroot/index.html` is generated: copy
   `ACE_TacPhone_Main/dist/index.html` there after every host change.
 - [ ] **[tests]** Native relay verification: connect and `auth` succeed from a
@@ -463,8 +575,6 @@ Remaining work:
 - [ ] **[cleanup]** `RelayManager.ts` `status()` and C# `RemoteAccessService.cs`
   `BuildStatusJsonLocked` assemble the same status fields on both sides. Keep the
   two in sync, or codegen both from one shared schema.
-- [ ] **[cleanup]** `TerrainCache.cs` `TryGetPin` logs `LogInformation` on every
-  cache hit and miss (the hottest cache path). Consider demoting to Debug/Trace.
 
 ## React-free host base (spike)
 
@@ -544,26 +654,82 @@ UI bundle.
      by `getMass`, which the force balance uses. Rain/fog are intentionally not
      modelled (they do not change route choice or ground speed in the GPS), so
      no test is planned for them.
-  4. `GetInMan`/`GetOutMan` respawn re-arming is still a decision: first test
-     whether the engine transfers unit handlers to the new player automatically
-     on respawn; only add a re-arm path if it does not.
-  5. `gps-route` now has a synthetic off-route auto-repath case: it enables
+  4. `gps-route` now has a synthetic off-route auto-repath case: it enables
      `gpsAutoRepath`, waits the 4 s delay, reapplies an off-route fix and waits
      for `repathCount > 0`. The opt-in interactive tier remains the real-drive
      check.
-  6. `gps-protocol` now calls `Debug.GetInterests` around `Interest.Set` when
+  5. `gps-protocol` now calls `Debug.GetInterests` around `Interest.Set` when
      the PBO provides it, and asserts the GPS interest appears and then returns
      to its pre-acquire state. The check is defensive so an older PBO logs and
      skips instead of failing.
-  7. `gps-route` now asserts the debug viewport scan produces a grid and a
+  6. `gps-route` now asserts the debug viewport scan produces a grid and a
      cost layer. The 1 m fine-validation reroute still has no synthetic
      steep-corridor browser test; it is covered by the implementation and the
      height/cache unit tests.
-  8. `gps-route` plans the same foot route twice and asserts the second plan
+  7. `gps-route` plans the same foot route twice and asserts the second plan
      adds no new coarse height requests (`heights.coarseRequests`), proving the
      LRU/peak cache reuse. The peak/ring storage itself is also unit-tested.
-- [ ] **[decision]** `GetInMan`/`GetOutMan` are installed on the player object when the GPS interest activates. Before adding a `EntityRespawned`/player-change re-arm path, test whether the engine transfers unit event handlers to the new player automatically on respawn. Only add re-arming if that test shows the handlers are lost; otherwise the extra path is unnecessary.
 - [ ] **[robustness]** Verify the GPS with Arma running: travel-mode detection, vehicle changes, route calculation with slope/fine validation, the debug viewport scan, shared-route start/join, auto-repath, polyline edit save/cancel and the first-click audio unlock. (`gps-panel`, `gps-route`, `gps-shared`, `gps-protocol` and the opt-in `gps-interactive` now cover most of this automatically; the audio unlock, the viewport scan and a real drive still need a manual pass.)
+
+## UI audit 2026-12-17 (triaged)
+
+Full log with before-shots: `P:\tacphone-ui-audit\ISSUES.md`. Fresh-eyes code
+audit of the same day (5 subagents, 26 open findings) is consolidated in
+`%LOCALAPPDATA%\Temp\opencode\tacphone-audit2\00-CONSOLIDATED.md`.
+
+Triaged 2026-12-17: the U01/U03/U05/U07 UI fixes are approved, built and live
+in game. Audit-2 verdicts: a3 P1 (unguarded main commands for relay peers) is
+**closed by design** — a paired peer is fully trusted, see
+[`AGENTS/remote.md`](AGENTS/remote.md); the handler-leak pair (a1 P2 + a2 P2),
+a2 P1 tangent, a2 P2 clamp + inGameTx, a3 P2 core `"c"`, a4 P2 reconnect,
+a5 P2 drain and all P3s are being fixed by the finding's auditor sessions;
+the two messaging-trust P2s (uid, group-room side) are implemented 2026-12-18:
+a first-wins uid<->client-id binding released on disconnect, and creator-side
+group validation with a fail-closed engine-event join, both behind the
+`messagingAllowEnemyChat` gate.
+
+Audit-2 fix follow-ups (from the fixing sessions' reports, 2026-12-17):
+
+- [ ] **[cleanup]** Mission-EH re-run guards: `addMissionEventHandler ["EntityRespawned"]` (vehicle postInit) and `["HandleDisconnect"]` (logistics postInit) have the same re-run doubling hazard the unit/CBA handlers just got guarded against; both duplicate paths are idempotent today, so robustness only.
+- [ ] **[cleanup]** Sling verdict cache: true verdicts stay stale for cargo that gets *heavier* after caching (simple fix re-probes only false verdicts); ambitious variant is a `netId + grossMass bucket` cache key invalidating both directions.
+- [ ] **[cleanup]** Belt-and-braces `driver _vehicle isEqualTo player` clause in the airdrop bar condition block (the seat-switch cancel covers the known path).
+- [ ] **[cleanup]** Message cap: the deferred "history truncated" system message on trim, and the interaction that trimming old invite messages breaks `serverJoinRoom`'s invite-object scan for invites older than the cap.
+- [x] ~~If the messaging-uid proposal is approved: whether debug fake groups are exempt from the creation-time side check.~~ Resolved 2026-12-18: no exemption — debug AI groups are created on the sender's side (`fnc_debugAIGroup`) and fake-group records carry their side; the tracking check covers both paths.
+- [ ] **[decision]** Group side-rule divergence: tracking and engine-event joins honour `messagingAllowEnemyChat` for enemy-side groups, but a manual `JoinRoom` into a group room still requires a strict participant-side match (`fnc_serverJoinRoom`). Decide whether JoinRoom's group branch should use the same gate.
+- [ ] **[cleanup]** `Networking.ts` onerror `JSON.stringify(error)` logs `{}` for Error objects (pre-existing, cosmetic).
+- [ ] **[cleanup]** Home page logs a 404 console error: the browser auto-requests `/favicon.ico` and `ACE_TacPhone_Main/index.html` links no icon (pre-existing, cosmetic; every sweep shows it).
+- [ ] **[cleanup]** Map GPS vehicle EHs: deactivation removes from the *stored* unit, but after a respawn the engine moved the pair to the new unit, so removal misses and reactivation installs a second pair (double-fire until the next deactivation); needs respawn-aware removal.
+- [ ] **[cleanup]** Map GPS: with the re-arm block gone, a player still null when the GPS interest activates gets no vehicle EHs for that session (the old code self-healed each tick); a once-only install retry guarded by `isNil` on the handlers var would close it.
+- [ ] **[cleanup]** `radioChannelInfo true` id mapping assumes dense sequential ids (index+1 == radio id; no channel-delete command exists); a one-off `dev/` probe should confirm the ordering in-game.
+- [x] ~~Web scenarios asserting the old channel enumeration~~ — `marker-protocol.test.mjs` ground truth now enumerates `radioChannelInfo true`; `radio-transmit.test.mjs` re-run live after the rebuild to confirm the queue fix.
+
+- [ ] **[bug]** U02: the vehicle web module received no pushes at all during a
+  long session (stale identity from a previous suite on foot, frozen HUD at
+  boarding values through a full airborne flight). Re-tested on a fresh mission
+  the same day and it is live (altitudes, heading roll, AOA/MACH all update),
+  so this is wedged long-session state, not a push bug. Find what stops the
+  vehicle pushes mid-session: candidates are the leaked crew/interest handlers
+  across respawns (audit-2 a1 P2) and the eval-bridge/WebServerExtension death
+  noted above; a vehicle-push heartbeat or interest re-arm on reconnect would
+  also make the wedge self-healing.
+- [ ] **[robustness]** U09: the Radios panel rendered completely blank (no
+  list, no empty state, no error) on both profiles during a long session, while
+  its tab chrome rendered. On a fresh session the empty state ("NO RADIOS —
+  equip an SR or LR radio") works, so the blank means the panel never reached
+  *any* state when the game-side answer did not arrive: make the empty state the
+  fallback when the channel query/push stays unresolved, instead of a blank.
+- [ ] **[bug]** U08: the main Map panel letterboxes its rendered map on
+  phone-class viewports (portrait: centred horizontal band; landscape: centred
+  vertical band; PC dpr1 fine). Probe evidence: OL viewport and canvas keep the
+  full rect (780x1558 buffer, `scale(0.5)`) while the painted water/grid/terrain
+  quad stays a centred ~385 px band at 4.2/5/8 s — the initial `view.fit` ran
+  against a wrong size and no later resize re-fits; outside the quad the canvas
+  is transparent. GPS panel (different fit path) fills on the same viewport.
+  Decide: re-fit on size/aspect change, or fit-to-container after first paint.
+- [ ] **[cleanup]** U06: overflow probe flags three anonymous 4–8 px-wide divs
+  straddling the left viewport edge on every phone screen (document itself does
+  not overflow), and a gray chip sits half cut off at the left edge of the GPS
+  panel; identify the shell chrome or control responsible.
 
 ## Planned work (design docs, not started)
 
@@ -614,3 +780,20 @@ plan cannot be forgotten, not as a second copy of its checklist.
   [`plans/PLAN_MAP_GRID.md`](plans/PLAN_MAP_GRID.md) (section 4 of
   `PLAN_MAP_COMPLETENESS.md`). First phase: the cursor readout with the
   existing SVG grid still in place.
+- [ ] **[performance]** `tacphone-eval.mjs`: validate and possibly shrink the
+  warm clean-lint window. A warm daemon used to re-open every probe
+  (`didClose` + `didOpen`), which makes hls republish ~190 other files and
+  flags the open as scan-active, so a clean verdict paid `COLD_SETTLE_MS`
+  (10 s) instead of `WARM_SETTLE_MS` (4 s); the nudge is now skipped when the
+  session is warm and quiet. What is left on a warm daemon is one
+  `WARM_SETTLE_MS` window plus node startup, and that 4 s is a guess rather
+  than a measurement. HLS v1.23.1 facts to build on: a *dirty* file's pass
+  lands ~0.2 s after `didOpen` (whole run 1.7 s), a clean file publishes
+  nothing at all within 35 s, and hls has no pull diagnostics (no
+  `diagnosticProvider` capability, `textDocument/diagnostic` returns -32601),
+  so "clean" can only be inferred from silence. Before lowering the window,
+  settle the flicker question it exists for (dirty -> clean -> dirty mid-scan);
+  under-reporting a dirty probe as clean is the failure it prevents. The
+  change has not been re-measured end to end yet: it landed while a
+  `hemtt build` was running, and the daemon has to be restarted (its code is
+  the copy from when it started) for the new timings to show.

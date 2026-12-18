@@ -206,7 +206,9 @@ export async function runFacadeBuild(rawArgs) {
             }
 
             const binding = `__tacphone_${index}_${sanitizeIdentifier(key)}`
-            exportLines.push(`export const ${binding} = ${alias}.${key};`)
+            // Bracket access with a quoted literal: module export names may be
+            // any string (dashed or dotted), not just valid identifiers.
+            exportLines.push(`export const ${binding} = ${alias}[${JSON.stringify(key)}];`)
             entry.named[key] = binding
         }
 

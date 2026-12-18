@@ -5,9 +5,16 @@
  *
  * The scenario briefly opens the phone in HUD mode. It restores CLOSED and
  * clears the rate-limit bucket in a finally block.
+ *
+ * The live game is shared, so the scenario needs the phone CLOSED at start
+ * (otherwise it skips) and clears the machine-wide rate-limit bucket before
+ * its first assertion: a previous run or any in-game notification may have
+ * left entries in it.
  */
 
 import { assert, equal } from '../lib/assertions.mjs';
+import { evalInGame } from '../lib/script-error-guard.mjs';
+import { skip } from '../lib/skip.mjs';
 
 export const name = 'notify';
 export const description = 'Notify.Show: shown, phone-open suppression, rate limit, reset';
@@ -37,6 +44,23 @@ function json(reply) {
 }
 
 export async function run({ client }) {
+    // The live game is shared: a phone that is not closed is being driven by
+    // someone else, and the shown:true assertions below would race it.
+    const probe = await evalInGame(client, 'ace_tacphone_currentShowMode');
+
+    if (!probe || probe.ok === false || !Number.isInteger(probe.result)) {
+        throw new Error(`Could not probe the in-game phone state: ${JSON.stringify(probe)}`);
+    }
+
+    if (probe.result !== 0) {
+        skip(`the in-game phone is not closed (mode ${probe.result}); close it before running the notify scenario`);
+    }
+
+    // The machine-wide rate-limit bucket is shared by every notification the
+    // game shows and survives between runs; reset it so step 1 can rely on
+    // the first Notify.Show coming back shown:true.
+    await client.request(RESET, {});
+
     try {
         // The runner starts with the phone closed; make sure of it.
         await setMode(client, 'CLOSED');
