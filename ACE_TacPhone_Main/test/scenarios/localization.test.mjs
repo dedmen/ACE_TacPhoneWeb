@@ -7,7 +7,7 @@
  * fallback; this checks both.
  */
 
-import { assert, hasKeys, isArray, isObject, isString } from '../lib/assertions.mjs';
+import { assert, equal, hasKeys, isArray, isObject, isString } from '../lib/assertions.mjs';
 
 export const name = 'localization';
 export const description = 'Localization.Info/Get';
@@ -35,13 +35,26 @@ export async function run({ client }) {
         assert(strings[key].length > 0, `Localization.Get returned an empty string for "${key}"`);
     }
 
-    // The game side must cap a batch at 100 keys; ask for more than it accepts.
-    const tooMany = Array.from({ length: 150 }, (_, index) => `STR_ACE_Tacphone_missing_${index}`);
-    const capped = await client.request('Localization.Get', { keys: tooMany });
+    // The SQF side applies no batch cap (the web side bounds the request): a
+    // batch larger than 100 must return every known key, even one at an index
+    // beyond the old cap, while unknown keys stay omitted.
+    const oversized = [
+        ...Array.from({ length: 149 }, (_, index) => `STR_ACE_Tacphone_missing_${index}`),
+        'STR_ACE_Tacphone_tacphoneDisplayName',
+    ];
+    const uncapped = await client.request('Localization.Get', { keys: oversized });
 
-    isObject(capped, 'Localization.Get must return an object even when every key is unknown');
-    assert(!Array.isArray(capped), 'Localization.Get returned an array instead of a map');
-    assert(Object.keys(capped).length <= 100, 'Localization.Get did not cap the batch at 100 keys');
+    isObject(uncapped, 'Localization.Get must return an object for an oversized batch');
+    assert(!Array.isArray(uncapped), 'Localization.Get returned an array instead of a map');
+    isString(
+        uncapped.STR_ACE_Tacphone_tacphoneDisplayName,
+        'a known key at index 149 must survive the oversized batch (no 100-key cap)',
+    );
+    equal(
+        Object.keys(uncapped).length,
+        1,
+        `unknown keys must be omitted, got ${Object.keys(uncapped).length} entries`,
+    );
 
     // A non-array must not break the handler.
     const malformed = await client.request('Localization.Get', { keys: 'not-an-array' });

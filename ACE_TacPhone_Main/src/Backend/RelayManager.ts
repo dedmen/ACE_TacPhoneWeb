@@ -102,6 +102,13 @@ export class RelayManager {
 
     private readonly peers: RelayPeers;
     private readonly pendingRemoteRequests = new Map<string, PendingRemoteRequest>();
+    /**
+     * LAN client ids removed through WEBHOST_DISCONNECT. A forwarded request
+     * that already left the webhost can arrive after the disconnect string;
+     * it must not resurrect the client. The webhost hands out a fresh id per
+     * connection (LOCAL_<guid>), so a reconnected tab is never caught by this.
+     */
+    private readonly removedLanClients = new Set<string>();
 
     private reconnectAttempt = 0;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -212,8 +219,10 @@ export class RelayManager {
             return;
         }
 
-        // The first forwarded request is the LAN client's connect signal.
-        this.peers.addLanClient(clientId);
+        // The first forwarded request is the LAN client's connect signal. A
+        // client that was already reported disconnected stays gone.
+        if (!this.removedLanClients.has(clientId))
+            this.peers.addLanClient(clientId);
 
         if (typeof message.k === "string") {
             this.handleRequest("webhost", clientId, message.k, message.d);
@@ -975,6 +984,10 @@ export class RelayManager {
 
     private removeWebhostClient(clientId: string): void {
         if (!clientId) return;
+
+        // Remember the id even when it is already gone: a late request must
+        // not re-add it after the disconnect string was processed.
+        this.removedLanClients.add(clientId);
 
         if (!this.peers.removeLanClient(clientId)) return;
 

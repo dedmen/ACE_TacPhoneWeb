@@ -20,7 +20,26 @@ export interface InGameNotifyRequest {
     chat: boolean;
 }
 
-const STYLES: ReadonlySet<string> = new Set(["info", "success", "alert"]);
+// The game owns the accepted style set; a new SQF style would be dropped by a
+// hardcoded web list and a removed one silently defaulted. The current reply
+// field (`styles`) is optional, so older games keep the set the web ships.
+let acceptedStyles: ReadonlySet<string> = new Set(["info", "success", "alert"]);
+
+/**
+ * Refreshes the accepted style set from a Notify.Show reply's `styles` field
+ * (an array of style names). Ignores absent, non-array or empty values so an
+ * unexpected reply cannot empty the normaliser.
+ */
+export function updateInGameNotifyStyles(styles: unknown): void {
+    if (!Array.isArray(styles))
+        return;
+
+    const names = styles.filter((name): name is string => typeof name === "string" && name.length > 0);
+    if (names.length === 0)
+        return;
+
+    acceptedStyles = new Set(names.map((name) => name.toLowerCase()));
+}
 
 /**
  * Builds the Notify.Show request for one notification, or undefined when the
@@ -34,7 +53,7 @@ export function buildInGameNotifyRequest(
         return undefined;
 
     const style: InGameNotifyStyle =
-        typeof inGame.style === "string" && STYLES.has(inGame.style)
+        typeof inGame.style === "string" && acceptedStyles.has(inGame.style.toLowerCase())
             ? (inGame.style as InGameNotifyStyle)
             : "info";
 

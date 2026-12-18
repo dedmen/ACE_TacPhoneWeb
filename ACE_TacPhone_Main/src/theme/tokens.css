@@ -39,6 +39,8 @@
     --tp-selection: #3b4028;
     --tp-icon-plate: #b9b7a4;
     --tp-icon-ink: #20231a;
+    /* QR code contrast frame; stays light in every theme. */
+    --tp-qr-frame: #ffffff;
     --tp-scrim: rgba(0, 0, 0, 0.66);
     --tp-scrim-soft: rgba(0, 0, 0, 0.5);
 

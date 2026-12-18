@@ -42,7 +42,6 @@ const COLOR_ALLOWLIST = [
     'ACE_TacPhone_Map/src/marker',
     'ACE_TacPhone_Vehicle/src/hudTheme.ts',
     'ACE_TacPhone_Vehicle/src/SlingScope.tsx',
-    'ACE_TacPhone_Main/src/MainApps/RemoteAccessPanel.tsx',
     'ACE_TacPhone_Main/src/Panels/RemotePairingScreen',
 ]
 

@@ -23,7 +23,7 @@ import type {
 import { appDirectory } from "./AppDirectory";
 import { audio } from "./Audio";
 import { networking } from "./Networking";
-import { buildInGameNotifyRequest } from "./notifyRequest";
+import { buildInGameNotifyRequest, updateInGameNotifyStyles } from "./notifyRequest";
 
 export type {
     NotificationAction,
@@ -118,6 +118,10 @@ export class NotificationCenter
             networking
                 .Request(inGameRequest)
                 .then(reply => {
+                    // The reply carries the styles the game accepts; keep the
+                    // web normaliser in step (older games omit the field).
+                    updateInGameNotifyStyles((reply as { styles?: unknown } | null)?.styles);
+
                     // Suppression while the phone is open is expected and silent;
                     // a rate-limited one is worth one warning so chatty apps are
                     // diagnosable in release.

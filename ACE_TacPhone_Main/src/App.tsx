@@ -118,37 +118,39 @@ function createModelFromLayout(layout: IJsonModel | undefined): Model | undefine
     }
 }
 
+/** True when the viewport is too narrow for the side-by-side default pair. */
+function isNarrowViewport(): boolean {
+    return typeof window.matchMedia === "function"
+        && window.matchMedia("(max-width: 640px)").matches;
+}
+
 function defaultLayout(): IJsonModel {
+    // A phone-width client starts with one full-width tabset: the desktop
+    // default of two chooser tabsets side by side clips the app grid at
+    // 390 px, and the single tabset is the phone's normal case anyway.
+    const tabsetCount = isNarrowViewport() ? 1 : 2;
+
     return {
         global: {tabEnablePopoutFloatIcon: true, tabEnablePopout: false, ...HOST_MODEL_ATTRIBUTES},
         borders: [],
         layout: {
             type: "row",
             weight: 100,
-            children: [
-                {
-                    type: "tabset",
-                    weight: 50,
-                    children: [
-                        {
-                            type: "tab",
-                            name: localization.t('str_a3_endgame_modulehvtobjectivesinstance_one'),
-                            component: "AppChooser",
-                        }
-                    ]
-                },
-                {
-                    type: "tabset",
-                    weight: 50,
-                    children: [
-                        {
-                            type: "tab",
-                            name: localization.t('str_a3_endgame_modulehvtobjectivesinstance_two'),
-                            component: "AppChooser",
-                        }
-                    ]
-                }
-            ]
+            children: Array.from({ length: tabsetCount }, () => ({
+                type: "tabset",
+                weight: 100 / tabsetCount,
+                children: [
+                    {
+                        type: "tab",
+                        // Bundled add-on key (the chooser's own title): a
+                        // base-game key would not resolve until the game
+                        // table loads and the raw key would be baked into
+                        // the model as the tab name.
+                        name: localization.t('STR_ACE_Tacphone_Host_AppChooser_Title'),
+                        component: "AppChooser",
+                    }
+                ]
+            }))
         }
     };
 }

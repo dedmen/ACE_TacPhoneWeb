@@ -4,6 +4,7 @@ import { IsArma } from "../Backend/Networking";
 import { appDirectory } from "../Backend/AppDirectory";
 import { sharedModules } from "../Backend/SharedModules";
 import { t } from "../Backend/i18n";
+import styles from "./RemoteAccessPanel.module.css";
 
 type RemotePeer = {
     id: string;
@@ -75,115 +76,6 @@ function remaining(seconds: number): string {
     return `${hours}h ${minutes % 60}m`;
 }
 
-const styles = {
-    panel: {
-        height: "100%",
-        overflow: "auto",
-        padding: 12,
-        boxSizing: "border-box",
-        backgroundColor: "var(--tp-bg)",
-        color: "var(--tp-text)",
-        fontFamily: "var(--tp-font-ui)",
-        fontSize: 13,
-    } as React.CSSProperties,
-    section: {
-        marginBottom: 16,
-        padding: 12,
-        border: "1px solid var(--tp-line)",
-        borderRadius: 2,
-        backgroundColor: "var(--tp-panel)",
-    } as React.CSSProperties,
-    header: {
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-        marginBottom: 10,
-    } as React.CSSProperties,
-    title: { margin: 0, fontSize: 15 } as React.CSSProperties,
-    badge: { padding: "2px 8px", borderRadius: 2, fontSize: 11 } as React.CSSProperties,
-    code: {
-        fontFamily: "var(--tp-font-data)",
-        fontSize: 26,
-        letterSpacing: 2,
-        padding: "10px 0",
-    } as React.CSSProperties,
-    link: {
-        width: "100%",
-        padding: "8px 10px",
-        marginBottom: 8,
-        border: "1px solid var(--tp-line)",
-        borderRadius: 2,
-        backgroundColor: "var(--tp-inset)",
-        color: "var(--tp-text-muted)",
-        fontFamily: "var(--tp-font-data)",
-        fontSize: 11,
-        boxSizing: "border-box",
-    } as React.CSSProperties,
-    row: { display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" } as React.CSSProperties,
-    button: {
-        padding: "7px 12px",
-        border: "1px solid var(--tp-line)",
-        borderRadius: 2,
-        backgroundColor: "var(--tp-surface)",
-        color: "var(--tp-text)",
-        cursor: "pointer",
-        fontSize: 12,
-    } as React.CSSProperties,
-    primary: {
-        padding: "7px 12px",
-        border: "1px solid var(--tp-accent-strong)",
-        borderRadius: 2,
-        backgroundColor: "var(--tp-accent)",
-        color: "var(--tp-on-accent)",
-        cursor: "pointer",
-        fontSize: 12,
-    } as React.CSSProperties,
-    select: {
-        padding: "7px 8px",
-        border: "1px solid var(--tp-line)",
-        borderRadius: 2,
-        backgroundColor: "var(--tp-panel)",
-        color: "var(--tp-text)",
-        fontSize: 12,
-    } as React.CSSProperties,
-    copied: { borderColor: "var(--tp-ok)", color: "var(--tp-ok)" } as React.CSSProperties,
-    hint: { margin: "8px 0 0", color: "var(--tp-text-muted)", lineHeight: 1.45 } as React.CSSProperties,
-    warning: { margin: "8px 0 0", color: "var(--tp-warn)", lineHeight: 1.45 } as React.CSSProperties,
-    error: { margin: "8px 0 0", color: "var(--tp-danger-text)", lineHeight: 1.45 } as React.CSSProperties,
-    peer: {
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        gap: 8,
-        padding: "6px 0",
-        borderBottom: "1px solid var(--tp-line)",
-    } as React.CSSProperties,
-    qr: {
-        backgroundColor: "#fff",
-        padding: 8,
-        borderRadius: 2,
-        width: 240,
-        maxWidth: "100%",
-        aspectRatio: "1 / 1",
-        boxSizing: "border-box",
-        marginTop: 10,
-    } as React.CSSProperties,
-    progressTrack: {
-        height: 8,
-        marginTop: 8,
-        backgroundColor: "var(--tp-surface)",
-        borderRadius: 2,
-        overflow: "hidden",
-    } as React.CSSProperties,
-    progressFill: {
-        height: "100%",
-        borderRadius: 2,
-        transition: "width 1s linear, background-color 0.3s",
-    } as React.CSSProperties,
-    countdown: { margin: "4px 0 0", color: "var(--tp-text-muted)", fontSize: 11 } as React.CSSProperties,
-};
-
 function QrCode({ text }: { text: string }): React.ReactElement | null {
     const svg = React.useMemo(() => {
         const lib = sharedModules.get("qrcode-generator") as
@@ -206,7 +98,7 @@ function QrCode({ text }: { text: string }): React.ReactElement | null {
 
     return (
         <div
-            style={styles.qr}
+            className={styles.qr}
             dangerouslySetInnerHTML={{
                 __html: svg.replace("<svg ", '<svg style="display:block;width:100%;height:100%" '),
             }}
@@ -217,9 +109,9 @@ function QrCode({ text }: { text: string }): React.ReactElement | null {
 export function RemoteAccessPanel(props: AppProps): React.ReactElement {
     if (!IsArma()) {
         return (
-            <div style={styles.panel}>
-                <h2 style={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_PanelTitle')}</h2>
-                <p style={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_OpenInGameHint')}</p>
+            <div className={styles.panel}>
+                <h2 className={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_PanelTitle')}</h2>
+                <p className={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_OpenInGameHint')}</p>
             </div>
         );
     }
@@ -346,7 +238,13 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
             : state === "error"
                 ? t('str_mis_state_error')
                 : t('STR_ACE_Tacphone_RemoteAccess_State_Idle');
-    const stateColor = state === "online" ? "var(--tp-ok)" : state === "connecting" ? "var(--tp-warn)" : state === "error" ? "var(--tp-danger)" : "var(--tp-line-strong)";
+    const badgeClass = state === "online"
+        ? styles.badgeOnline
+        : state === "connecting"
+            ? styles.badgeConnecting
+            : state === "error"
+                ? styles.badgeError
+                : styles.badgeIdle;
 
     const code = status?.code ?? "";
     const codeUrl = code && status?.webBase ? `${status.webBase}/#p=${code}` : "";
@@ -359,29 +257,29 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
     const codeDanger = codeTtl > 0 && codeExpiresIn <= Math.max(10, codeTtl * 0.2);
 
     return (
-        <div style={styles.panel}>
-            <div style={styles.header}>
-                <h2 style={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_PanelTitle')}</h2>
-                <span style={{ ...styles.badge, backgroundColor: stateColor }}>{stateLabel}</span>
+        <div className={styles.panel}>
+            <div className={styles.header}>
+                <h2 className={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_PanelTitle')}</h2>
+                <span className={`${styles.badge} ${badgeClass}`}>{stateLabel}</span>
             </div>
 
             {status?.hostId ? (
-                <p style={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_HostId')} <code>{status.hostId}</code></p>
+                <p className={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_HostId')} <code>{status.hostId}</code></p>
             ) : null}
 
             {error || status?.error ? (
-                <p style={styles.error}>{error || status?.error}</p>
+                <p className={styles.error}>{error || status?.error}</p>
             ) : null}
 
             {state === "connecting" ? (
-                <p style={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_ConnectingRelay')}</p>
+                <p className={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_ConnectingRelay')}</p>
             ) : null}
 
             {state !== "online" && state !== "connecting" ? (
-                <div style={{ marginBottom: 12 }}>
+                <div className={styles.startRow}>
                     <button
                         type="button"
-                        style={styles.primary}
+                        className={styles.buttonPrimary}
                         disabled={busy}
                         onClick={() => void run("Start")}
                     >
@@ -390,26 +288,23 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                 </div>
             ) : null}
 
-            <div style={styles.section}>
-                <h3 style={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_ThisDevice')}</h3>
-                <p style={styles.hint}>
+            <div className={styles.section}>
+                <h3 className={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_ThisDevice')}</h3>
+                <p className={styles.hint}>
                     {t('STR_ACE_Tacphone_RemoteAccess_CodeHint')}
                 </p>
 
-                <div style={styles.code}>{code || "------"}</div>
+                <div className={styles.code}>{code || "------"}</div>
 
                 {code ? (
                     <>
-                        <div style={styles.progressTrack}>
+                        <div className={styles.progressTrack}>
                             <div
-                                style={{
-                                    ...styles.progressFill,
-                                    width: `${codePercent}%`,
-                                    backgroundColor: codeDanger ? "var(--tp-danger)" : "var(--tp-ok)",
-                                }}
+                                className={`${styles.progressFill} ${codeDanger ? styles.progressDanger : styles.progressOk}`}
+                                style={{ width: `${codePercent}%` }}
                             />
                         </div>
-                        <p style={styles.countdown}>
+                        <p className={styles.countdown}>
                             {codeExpiresIn > 0
                                 ? t('STR_ACE_Tacphone_RemoteAccess_SecondsLeft', codeExpiresIn)
                                 : t('STR_ACE_Tacphone_Common_Expired')}
@@ -417,11 +312,11 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                     </>
                 ) : null}
 
-                <div style={styles.row}>
+                <div className={styles.row}>
                     {!code ? (
                         <button
                             type="button"
-                            style={styles.primary}
+                            className={styles.buttonPrimary}
                             disabled={busy || state !== "online"}
                             onClick={() => void run("NewCode")}
                         >
@@ -430,7 +325,7 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                     ) : (
                         <button
                             type="button"
-                            style={{ ...styles.button, ...(copied === "code" ? styles.copied : null) }}
+                            className={`${styles.button}${copied === "code" ? ` ${styles.copied}` : ""}`}
                             disabled={busy}
                             onClick={() => void copy(code, "code")}
                         >
@@ -439,18 +334,18 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                     )}
                 </div>
 
-                {codeUrl ? <div style={{ marginTop: 10 }}><QrCode text={codeUrl} /></div> : null}
+                {codeUrl ? <div className={styles.qrGap}><QrCode text={codeUrl} /></div> : null}
             </div>
 
-            <div style={styles.section}>
-                <h3 style={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_ShareLink')}</h3>
-                <p style={styles.hint}>
+            <div className={styles.section}>
+                <h3 className={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_ShareLink')}</h3>
+                <p className={styles.hint}>
                     {t('STR_ACE_Tacphone_RemoteAccess_ShareHint')}
                 </p>
 
-                <div style={styles.row}>
+                <div className={styles.row}>
                     <select
-                        style={styles.select}
+                        className={styles.select}
                         value={ttl}
                         onChange={(event) => setTtl(Number(event.target.value))}
                         disabled={busy || state !== "online"}
@@ -461,7 +356,7 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                     </select>
                     <button
                         type="button"
-                        style={styles.primary}
+                        className={styles.buttonPrimary}
                         disabled={busy || state !== "online"}
                         onClick={() => void run("ShareCreate", { ttlSeconds: ttl })}
                     >
@@ -470,7 +365,7 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                     {share ? (
                         <button
                             type="button"
-                            style={styles.button}
+                            className={styles.button}
                             disabled={busy}
                             onClick={() => void run("ShareRevoke")}
                         >
@@ -481,43 +376,43 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
 
                 {share ? (
                     <>
-                        <input style={styles.link} readOnly value={share.url} onFocus={(event) => event.target.select()} />
-                        <div style={styles.row}>
+                        <input className={styles.link} readOnly value={share.url} onFocus={(event) => event.target.select()} />
+                        <div className={styles.row}>
                             <button
                                 type="button"
-                                style={{ ...styles.button, ...(copied === "share" ? styles.copied : null) }}
+                                className={`${styles.button}${copied === "share" ? ` ${styles.copied}` : ""}`}
                                 disabled={busy}
                                 onClick={() => void copy(share.url, "share")}
                             >
                                 {copied === "share" ? t('STR_ACE_Tacphone_Common_Copied') : t('STR_ACE_Tacphone_RemoteAccess_CopyLink')}
                             </button>
-                            <span style={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_ExpiresIn', remaining(share.expiresIn))}</span>
+                            <span className={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_ExpiresIn', remaining(share.expiresIn))}</span>
                         </div>
-                        <div style={{ marginTop: 10 }}><QrCode text={share.url} /></div>
-                        <p style={styles.warning}>
+                        <div className={styles.qrGap}><QrCode text={share.url} /></div>
+                        <p className={styles.warning}>
                             {t('STR_ACE_Tacphone_RemoteAccess_ShareWarning')}
                         </p>
                     </>
                 ) : null}
             </div>
 
-            <div style={styles.section}>
-                <h3 style={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_ConnectedDevices')}</h3>
+            <div className={styles.section}>
+                <h3 className={styles.title}>{t('STR_ACE_Tacphone_RemoteAccess_ConnectedDevices')}</h3>
 
                 {(status?.peers ?? []).length === 0 ? (
-                    <p style={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_NoDevices')}</p>
+                    <p className={styles.hint}>{t('STR_ACE_Tacphone_RemoteAccess_NoDevices')}</p>
                 ) : (
                     (status?.peers ?? []).map(peer => (
-                        <div key={peer.id} style={styles.peer}>
+                        <div key={peer.id} className={styles.peer}>
                             <div>
                                 <div>{peer.label || t('STR_ACE_Tacphone_RemoteAccess_UnknownDevice')} {peer.via === "share" ? t('STR_ACE_Tacphone_RemoteAccess_ViaShare') : ""}</div>
-                                <div style={{ color: "var(--tp-text-muted)", fontSize: 11 }}>
+                                <div className={styles.peerMeta}>
                                     {t('STR_ACE_Tacphone_RemoteAccess_FirstConnected', formatTime(peer.firstSeenAt || peer.connectedAt))}
                                 </div>
                             </div>
                             <button
                                 type="button"
-                                style={styles.button}
+                                className={styles.button}
                                 disabled={busy}
                                 onClick={() => void run("Kick", { peerId: peer.id })}
                             >
@@ -528,10 +423,10 @@ function RemoteAccessPanelInner(props: AppProps): React.ReactElement {
                 )}
             </div>
 
-            <div style={styles.row}>
+            <div className={styles.row}>
                 <button
                     type="button"
-                    style={styles.button}
+                    className={styles.button}
                     disabled={busy}
                     onClick={() => void run("Stop")}
                 >

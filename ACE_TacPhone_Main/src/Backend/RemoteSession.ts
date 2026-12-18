@@ -27,6 +27,14 @@ type RemoteAttach =
 
 const DEVICE_STORAGE_PREFIX = "tacphone.device.";
 const REMOTE_RETRY_MS = 15_000;
+/**
+ * Consecutive peer-kicks the session survives with its stored token before it
+ * stops auto-retrying. A kick is a deliberate host decision, so the same token
+ * is not worth an unbounded attach-kick loop; the pairing screen (with its
+ * retry button and code entry) takes over, and attach-ok or a manual retry
+ * resets the count.
+ */
+const KICK_RETRY_LIMIT = 3;
 
 /** The websocket operations the remote session drives. */
 export interface RemoteSessionTransport {
@@ -62,6 +70,8 @@ export class RemoteSession {
     private retryTimer: ReturnType<typeof setTimeout> | null = null;
     private socketGeneration = 0;
     private hostId = "";
+    /** Consecutive peer-kicks since the last successful attach or reset. */
+    private kickRetries = 0;
 
     readonly api: RemoteSessionApi;
     private readonly transport: RemoteSessionTransport;
@@ -132,12 +142,16 @@ export class RemoteSession {
             return;
         }
 
+        // A fresh code is a new pairing; start a fresh kick budget.
+        this.kickRetries = 0;
         this.pendingAttach = { kind: "code", value: normalized };
         this.setState("attaching");
         this.open();
     }
 
     retry(): void {
+        // A deliberate user action starts a fresh kick budget.
+        this.kickRetries = 0;
         this.clearRetryTimer();
         this.open(true);
     }
@@ -187,6 +201,13 @@ export class RemoteSession {
             }
 
             this.setState("host-offline");
+
+            // A kicked device is re-kicked with the same token; stop the
+            // auto-retry loop once the kick budget is spent (a transient
+            // disconnect is still retried as before).
+            if (this.kickRetries >= KICK_RETRY_LIMIT)
+                return;
+
             this.scheduleRetry();
         };
 
@@ -262,6 +283,9 @@ export class RemoteSession {
                 const token: string | undefined = frame.deviceToken;
                 const hostId: string = frame.hostId ?? this.hostId ?? "";
 
+                // A successful attach ends any kick streak.
+                this.kickRetries = 0;
+
                 // The relay can switch its game host without closing this socket;
                 // terrain cached for the old host must not survive that.
                 if (hostId !== this.hostId) {
@@ -283,6 +307,9 @@ export class RemoteSession {
             }
 
             case "host-offline":
+                // The host went offline on its own; the earlier kicks were
+                // against a different relay session, so start a fresh budget.
+                this.kickRetries = 0;
                 this.setState("host-offline", t('STR_ACE_Tacphone_RemoteAccess_PairingErrorHostOffline'));
                 this.transport.socket?.close();
                 break;
@@ -294,6 +321,7 @@ export class RemoteSession {
                 break;
 
             case "peer-kicked":
+                this.kickRetries += 1;
                 this.setState("host-offline", t('STR_ACE_Tacphone_RemoteAccess_PairingErrorSessionEnded'));
                 this.transport.socket?.close();
                 break;

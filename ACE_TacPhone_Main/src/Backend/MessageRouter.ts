@@ -47,7 +47,7 @@ export class CommandRegistry {
   }
 
   /**
-   * Parses a raw WebSocket message string and routes it to all matching subscribers.
+   * Routes a parsed packet to all matching subscribers.
    */
   public routeMessage(packet: {c: string}): void {
     try {
@@ -66,7 +66,7 @@ export class CommandRegistry {
         console.warn(`No active subscribers for command: ${packet.c}`);
       }
     } catch (err) {
-      console.error('Failed to parse global network packet:', err);
+      console.error('Failed to route global network packet:', err);
     }
   }
 

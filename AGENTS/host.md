@@ -36,7 +36,7 @@ user-facing overview and development setup are in
 | Host-owned options (audio volume + test sound) | `src/Backend/HostOptions.ts` |
 | Host screen options (wake lock, fullscreen) | `src/Backend/ScreenMode.ts` (installed by `App.tsx`) |
 | Reusable host components | `src/Components/ui/` (kit), `src/Components/SelectMenu.tsx` (+ `.module.css`) |\n| Dev-only UI kit gallery | `src/MainApps/UiKitPanel.tsx` (+ `.module.css`) |
-| Theme tokens, shell, status strip, boot/fatal | `src/theme/tokens.css`, `src/theme/base.css`, `src/theme/flexlayout.css`, `src/theme/shell.module.css`, `src/Backend/Theme.ts`, `src/Panels/StatusBar.tsx`, `BootScreen.tsx`, `FatalScreen.tsx` |
+| Theme tokens, shell, status strip, boot/fatal | `src/theme/tokens.css`, `src/theme/base.css`, `src/theme/flexlayout.css`, `src/theme/shell.module.css`, `src/Backend/Theme.ts`, `src/Panels/StatusBar.tsx`, `src/Panels/missionDate.ts`, `BootScreen.tsx`, `FatalScreen.tsx` |
 | Built-in `main` app | `src/MainApps/main.tsx` (panels) + `src/MainApps/mainApi.ts` (`apiVersion`, `init`, host-log handler) |
 | Error UI | `src/Panels/AppErrorBoundary.tsx` |
 | Styles | `src/theme/*.css`, `src/Panels/*.module.css`, `src/MainApps/*.module.css` |
@@ -162,6 +162,13 @@ Declaration and authoring rules are in
 - flexlayout drives the tabs/tabsets. `src/App.tsx` is the shell; `PanelHost.tsx`
   creates one `PanelInstance` per open tab and disposes it when the tab is
   closed.
+- The default layout is responsive: `defaultLayout()` in `App.tsx` starts a
+  phone-width viewport (matchMedia `max-width: 640px`, checked once at layout
+  creation) on a single full-width tabset, and on wider clients on the two
+  side-by-side chooser tabsets. Saved layouts are never rewritten; the pair only
+  ever comes from the default, which clipped the chooser grid at 390 px before
+  the narrow case existed. The landscape in-game phone body (`PROFILE_W` in
+  `gui.hpp`) is wide, so it keeps the pair.
 - `PanelDirectory` (`window.TacPhone.panels`) is the source of truth for
   `list/get/find/focused/largest/activate/open/onDidChange`. `open()` defaults to
   a floating in-layout popup (`placement: 'tab'` docks a tab); native window
@@ -180,9 +187,11 @@ Declaration and authoring rules are in
   filters by panel title, app name and panel id; touch clients get the grid
   alone. Tiles use the resolved icon and only fall back to a generated monogram
   when the app has no icon or the image fails to decode, so icon and text never
-  overlap; apps that failed to load are listed in a separate section. The grid
-  refreshes through `appDirectory.onDidChange` because icons resolve after the
-  first paint.
+  overlap; apps that failed to load are listed in a separate section. Tile
+  title and owning-app name each clamp to two lines — a single-line ellipsis
+  cut long bundle names ("ACE_TacPhone_…") mid-word at every grid width. The
+  grid refreshes through `appDirectory.onDidChange` because icons resolve after
+  the first paint.
 - The persisted app choice is the tab config `panelId`. `AppChooserPanel` reads
   it back on mount, and `PanelInstance.setApp()` writes it for the next reload.
   Panel `id`s are persisted in layouts; renaming one breaks saved layouts.
@@ -577,6 +586,11 @@ window.TacPhone.options.register({
   one change notification and powers preset buttons.
 - `OptionsPanel` (`ACE_TacPhone_Options`, shipped by the built-in `main` app)
   is the only UI. It is opened from the app chooser; there is no toolbar button.
+  The master-detail split (app rail left, options right) collapses below 560 px
+  of panel width through a container query on `.Panel` (which declares
+  `container-type: inline-size`): the rail becomes a horizontal scrolling strip
+  and each option row stacks its control under the label, so descriptions keep
+  the full panel width on phone-width tabs.
 - Values are saved with the layout (see the persistence bullet above). Unknown
   app values are preserved across reloads, so uninstalling an app does not lose
   its settings.

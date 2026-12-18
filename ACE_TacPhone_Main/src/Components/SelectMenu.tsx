@@ -158,6 +158,20 @@ export function SelectMenu({
         });
     }, [filtered]);
 
+    // Home/End must mirror moveActive and never land on a disabled row.
+    const jumpActive = useCallback((fromStart: boolean): void => {
+        const last = filtered.length - 1;
+
+        for (let index = fromStart ? 0 : last; index >= 0 && index <= last; index += fromStart ? 1 : -1) {
+            if (!isDisabled(filtered[index])) {
+                setActiveIndex(index);
+                return;
+            }
+        }
+
+        setActiveIndex(-1);
+    }, [filtered]);
+
     // Position the fixed menu from the trigger's viewport rect.
     const updatePosition = useCallback((): void => {
         const trigger = triggerRef.current;
@@ -293,13 +307,13 @@ export function SelectMenu({
                 case 'Home':
                     event.preventDefault();
                     event.stopPropagation();
-                    setActiveIndex(filtered.length > 0 ? 0 : -1);
+                    jumpActive(true);
                     return;
 
                 case 'End':
                     event.preventDefault();
                     event.stopPropagation();
-                    setActiveIndex(filtered.length > 0 ? filtered.length - 1 : -1);
+                    jumpActive(false);
                     return;
 
                 case 'Enter':
@@ -322,7 +336,7 @@ export function SelectMenu({
 
         document.addEventListener('keydown', handleKeyDown, true);
         return () => document.removeEventListener('keydown', handleKeyDown, true);
-    }, [open, close, moveActive, choose, filtered, activeIndex]);
+    }, [open, close, moveActive, jumpActive, choose, filtered, activeIndex]);
 
     const handleTriggerKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>): void => {
         if (open) {

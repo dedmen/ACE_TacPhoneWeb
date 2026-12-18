@@ -31,8 +31,6 @@ export const HOST_BASE_GAME_STRINGS: readonly string[] = [
     'str_3den_display3den_menubar_undo_text',
     'str_3den_tutorials_editing_sections_connecting_text',
     'str_a3_rscdisplaycampaignlobby_reset',
-    'str_a3_endgame_modulehvtobjectivesinstance_one',
-    'str_a3_endgame_modulehvtobjectivesinstance_two',
     'str_controls_presets',
     'str_disp_back',
     'str_disp_close',

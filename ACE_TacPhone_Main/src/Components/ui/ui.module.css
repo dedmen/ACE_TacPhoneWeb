@@ -1153,8 +1153,7 @@
     cursor: pointer;
 }
 
-.menuItem:hover:not(:disabled),
-.menuItemActive {
+.menuItem:hover:not(:disabled) {
     color: var(--tp-text);
     background: var(--tp-raised);
 }

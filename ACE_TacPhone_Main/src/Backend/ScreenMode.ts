@@ -50,6 +50,8 @@ type NavigatorWithWakeLock = Navigator & {
 class ScreenWakeLock {
     private enabled = false;
     private sentinel: WakeLockSentinel | undefined;
+    /** One request at a time; a second sync() reuses it instead of leaking a lock. */
+    private inFlight: Promise<void> | undefined;
     private listenerInstalled = false;
 
     setEnabled(enabled: boolean): void {
@@ -91,14 +93,26 @@ class ScreenWakeLock {
         }
     }
 
-    private async acquire(): Promise<void> {
+    private acquire(): Promise<void> {
         if (this.sentinel)
-            return;
+            return Promise.resolve();
 
         const wakeLock = (navigator as NavigatorWithWakeLock | undefined)?.wakeLock;
         if (!wakeLock)
-            return;
+            return Promise.resolve();
 
+        // Two syncs before the first request settles (a setEnabled plus a
+        // visibilitychange in the same tick) must share one request: a second
+        // would store its own sentinel and leak the first one, which its
+        // release listener then pins for the page's life.
+        this.inFlight ??= this.requestLock(wakeLock).finally(() => {
+            this.inFlight = undefined;
+        });
+
+        return this.inFlight;
+    }
+
+    private async requestLock(wakeLock: NonNullable<NavigatorWithWakeLock["wakeLock"]>): Promise<void> {
         try {
             const sentinel = await wakeLock.request("screen");
 

@@ -26,7 +26,7 @@ const MAX_TERRAIN_CHUNK_CHARS = 6 * 1024 * 1024;
  * The in-game transport uses `Infinity`: its page is recreated whenever the
  * game terrain changes.
  */
-export const TERRAIN_CACHE_TTL_MS = 5000;
+const TERRAIN_CACHE_TTL_MS = 5000;
 
 /**
  * A pending request older than this is considered stuck and is not reused.

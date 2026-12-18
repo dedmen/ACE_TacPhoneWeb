@@ -5,6 +5,7 @@ import { OptionsPanel } from "./OptionsPanel";
 import { UiKitPanel } from "./UiKitPanel";
 import { t } from "../Backend/i18n";
 import { showHostLog, type HostLogEntry } from "./mainApi";
+import { setMissionDate, type MissionDate } from "../Panels/missionDate";
 
 // These are apps included in TacPhone, even if no other apps are loaded. Core functionality like Notifications and Settings
 //
@@ -151,6 +152,17 @@ export async function OnMessageFromGame(message: object): Promise<void> {
 
     const { c } = message as { c: string };
 
+    if (c == "Host.Date") {
+        // The game pushed the mission date: the status strip clock and
+        // anything else that needs the in-game clock reads it from there.
+        const date = (message as { date?: unknown }).date;
+
+        if (Array.isArray(date) && date.length >= 5 && date.slice(0, 5).every((value) => typeof value === "number"))
+            setMissionDate(date as MissionDate);
+
+        return;
+    }
+
     if (c == "Host.Log") {
         showHostLog(message as HostLogEntry);
         return;
@@ -171,10 +183,19 @@ export async function OnMessageFromGame(message: object): Promise<void> {
 
         const { path, maxSize, uid } = message as { path: string, maxSize: number, uid: string };
 
-        var textureData = await window.TacPhone.networking.LoadGameFileTexture(path, maxSize);
-        // WebP is already compressed; send the data URL through unchanged.
-        // Now we can send it back, we do that by sending a request to the game
+        try {
+            var textureData = await window.TacPhone.networking.LoadGameFileTexture(path, maxSize);
+            // WebP is already compressed; send the data URL through unchanged.
+            // Now we can send it back, we do that by sending a request to the game
 
-        await window.TacPhone.networking.Request({ a: "main", c: "ReplyRequestTexture", uid: uid, data: textureData });
+            await window.TacPhone.networking.Request({ a: "main", c: "ReplyRequestTexture", uid: uid, data: textureData });
+        } catch (error) {
+            // Tell the requester instead of leaving it waiting for the timeout.
+            try {
+                await window.TacPhone.networking.Request({ a: "main", c: "ReplyRequestTexture", uid: uid, error: String(error) });
+            } catch (sendError) {
+                console.error("Could not send the texture error reply:", sendError);
+            }
+        }
     }
 };

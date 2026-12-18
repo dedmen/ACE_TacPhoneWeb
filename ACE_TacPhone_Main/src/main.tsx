@@ -9,7 +9,6 @@ import App from './App.tsx'
 // window globals. Apps resolve them through the host import map.
 
 import './Backend/Host'; // Builds the single window.TacPhone host object
-import './Panels/PanelHost.tsx'; // Tab <-> PanelInstance binding
 import { RemotePairingScreen } from './Panels/RemotePairingScreen';
 import { localization } from './Backend/Localization';
 

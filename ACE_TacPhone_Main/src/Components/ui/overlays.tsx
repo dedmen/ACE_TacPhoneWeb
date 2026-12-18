@@ -187,6 +187,10 @@ export function Menu({ x, y, items, onSelect, onClose, className, id, ...rest }:
     onCloseRef.current = onClose;
 
     React.useEffect(() => {
+        // The menu closes without a pointer (Escape, a chosen item), so the
+        // previously focused element is captured before the first item takes
+        // focus and restored on unmount, like useOverlayKeys.
+        const previous = document.activeElement as HTMLElement | null;
         const onPointerDown = (event: PointerEvent): void => {
             if (ref.current && !ref.current.contains(event.target as Node))
                 onCloseRef.current();
@@ -203,6 +207,7 @@ export function Menu({ x, y, items, onSelect, onClose, className, id, ...rest }:
         return () => {
             document.removeEventListener("pointerdown", onPointerDown, true);
             document.removeEventListener("keydown", onKeyDown, true);
+            previous?.focus();
         };
     }, []);
 

@@ -51,5 +51,3 @@ export const ICON_PATHS = {
     filter: "M3 5h18l-7 8v6l-4 2v-8L3 5Z",
     refresh: "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5",
 } as const satisfies Record<ApiIconName, string>;
-
-export type IconName = ApiIconName;

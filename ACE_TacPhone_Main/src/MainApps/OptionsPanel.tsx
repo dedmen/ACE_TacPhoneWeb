@@ -91,6 +91,50 @@ interface OptionRowProps {
     value: unknown;
 }
 
+/**
+ * Free-form number field (an option without bounds). The committed value lives
+ * in the options store; the input keeps a local draft so it can be cleared or
+ * hold a partial number mid-edit. The draft commits on blur/Enter and snaps
+ * back to the committed value when it does not parse.
+ */
+function NumberField({ app, definition, value }: OptionRowProps): React.ReactNode {
+    const { key } = definition;
+    const number = typeof value === "number" ? value : Number(value);
+    const safeValue = Number.isFinite(number) ? number : definition.default as number;
+    const [draft, setDraft] = React.useState<string | null>(null);
+
+    const commit = (): void => {
+        if (draft === null)
+            return;
+
+        const next = Number(draft);
+        if (draft.trim().length > 0 && Number.isFinite(next))
+            appOptions.set(app, key, next);
+        setDraft(null);
+    };
+
+    return (
+        <div className={styles.NumberRow}>
+            <input
+                id={`option-${definition.key}`}
+                className={styles.NumberInput}
+                type="number"
+                min={definition.min}
+                max={definition.max}
+                step={definition.step}
+                value={draft ?? formatNumber(safeValue)}
+                onChange={(event) => setDraft(event.target.value)}
+                onBlur={commit}
+                onKeyDown={(event) => {
+                    if (event.key === "Enter")
+                        commit();
+                }}
+            />
+            {definition.unit && <span className={styles.NumberValue}>{definition.unit}</span>}
+        </div>
+    );
+}
+
 function OptionControl({ app, definition, value }: OptionRowProps): React.ReactNode {
     const { key, type } = definition;
 
@@ -161,28 +205,7 @@ function OptionControl({ app, definition, value }: OptionRowProps): React.ReactN
             );
         }
 
-        return (
-            <div className={styles.NumberRow}>
-                <input
-                    id={`option-${definition.key}`}
-                    className={styles.NumberInput}
-                    type="number"
-                    min={definition.min}
-                    max={definition.max}
-                    step={definition.step}
-                    value={safeValue}
-                    onChange={(event) => {
-                        if (event.target.value.length === 0)
-                            return;
-
-                        const next = Number(event.target.value);
-                        if (Number.isFinite(next))
-                            appOptions.set(app, key, next);
-                    }}
-                />
-                {definition.unit && <span className={styles.NumberValue}>{definition.unit}</span>}
-            </div>
-        );
+        return <NumberField app={app} definition={definition} value={value} />;
     }
 
     return (
@@ -325,7 +348,9 @@ export class OptionsPanel extends React.Component<AppProps, OptionsPanelState> {
                 <div className={styles.OptionsList}>
                     {registration.options.map(definition => (
                         <OptionRow
-                            key={definition.key}
+                            // Scoped per app: a draft edit in one app must not
+                            // survive a switch to another app with the same key.
+                            key={`${registration.app}:${definition.key}`}
                             app={registration.app}
                             definition={definition}
                             value={values[definition.key]}
@@ -341,43 +366,45 @@ export class OptionsPanel extends React.Component<AppProps, OptionsPanelState> {
         const selected = registrations.find(entry => entry.app === selectedApp) ?? registrations[0];
 
         return (
-            <div className={styles.Panel}>
-                <nav className={styles.Sidebar} aria-label={t('STR_ACE_Tacphone_Options_SidebarLabel')}>
-                    <div className={styles.SidebarTitle}>{t('STR_A3_RscDisplayMain_TitleOptions_text')}</div>
-                    {registrations.map(registration => {
-                        const title = appTitle(registration);
+            <div className={styles.Root}>
+                <div className={styles.Panel}>
+                    <nav className={styles.Sidebar} aria-label={t('STR_ACE_Tacphone_Options_SidebarLabel')}>
+                        <div className={styles.SidebarTitle}>{t('STR_A3_RscDisplayMain_TitleOptions_text')}</div>
+                        {registrations.map(registration => {
+                            const title = appTitle(registration);
 
-                        return (
-                            <button
-                                key={registration.app}
-                                type="button"
-                                title={title}
-                                aria-label={title}
-                                className={`${styles.AppButton} ${registration.app === selected?.app ? styles.AppButtonSelected : ""}`}
-                                onClick={() => this.selectApp(registration.app)}
-                            >
-                                <AppIcon registration={registration} />
-                                <span className={styles.AppLabel}>{title}</span>
-                            </button>
-                        );
-                    })}
-                    {registrations.length === 0 && (
-                        <div className={styles.SidebarEmpty}>{t('STR_ACE_Tacphone_Options_NoOptions')}</div>
-                    )}
-                </nav>
-
-                <section className={styles.Content}>
-                    {selected
-                        ? this.renderApp(selected)
-                        : (
-                            <div className={styles.Empty}>
-                                <div className={styles.EmptyTitle}>{t('STR_ACE_Tacphone_Options_EmptyTitle')}</div>
-                                <div className={styles.EmptyHint}>
-                                    {t('STR_ACE_Tacphone_Options_EmptyHint')}
-                                </div>
-                            </div>
+                            return (
+                                <button
+                                    key={registration.app}
+                                    type="button"
+                                    title={title}
+                                    aria-label={title}
+                                    className={`${styles.AppButton} ${registration.app === selected?.app ? styles.AppButtonSelected : ""}`}
+                                    onClick={() => this.selectApp(registration.app)}
+                                >
+                                    <AppIcon registration={registration} />
+                                    <span className={styles.AppLabel}>{title}</span>
+                                </button>
+                            );
+                        })}
+                        {registrations.length === 0 && (
+                            <div className={styles.SidebarEmpty}>{t('STR_ACE_Tacphone_Options_NoOptions')}</div>
                         )}
-                </section>
+                    </nav>
+
+                    <section className={styles.Content}>
+                        {selected
+                            ? this.renderApp(selected)
+                            : (
+                                <div className={styles.Empty}>
+                                    <div className={styles.EmptyTitle}>{t('STR_ACE_Tacphone_Options_EmptyTitle')}</div>
+                                    <div className={styles.EmptyHint}>
+                                        {t('STR_ACE_Tacphone_Options_EmptyHint')}
+                                    </div>
+                                </div>
+                            )}
+                    </section>
+                </div>
             </div>
         );
     }

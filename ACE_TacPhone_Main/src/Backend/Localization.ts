@@ -13,6 +13,7 @@
 
 import DEFAULT_STRINGS_B64 from 'virtual:tacphone-stringtable'
 
+import { errorMessage } from '@ace-tacphone/api'
 import { decompressFromBase64 } from './Compression'
 import { normalizeGamePath, withTimeout } from './Internal'
 import { networking } from './Networking'
@@ -41,10 +42,6 @@ const LOAD_STRINGTABLE_FILE = false
 
 /** Prefix of every log line this module writes. */
 const LOG_PREFIX = 'TacPhone localization:'
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error)
-}
 
 /** The one localization service of this page. */
 export class Localization {
@@ -199,6 +196,13 @@ export class Localization {
             // from the build-time stringtable.xml; select the game language.
             this.active = pickLanguage(this.defaults, tag)
             this.gameTableLoaded = true
+
+            // Values learned before the game table arrived may be gone
+            // from the new table (or the table itself changed); allow a
+            // fresh on-demand lookup for them.
+            this.askedKeys.clear()
+            this.missingKeys.clear()
+
             this.announce()
             return
         }

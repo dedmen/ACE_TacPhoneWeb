@@ -296,6 +296,8 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
     readonly remoteApi: RemoteSessionApi | null = null;
 
     private static readonly RequestTimeoutMs = 30_000;
+    private static readonly ReconnectBaseMs = 1_000;
+    private static readonly ReconnectMaxMs = 15_000;
 
     private readonly mode: TransportMode;
     // Owns the relay pairing state machine; dormant in "direct" mode.
@@ -305,6 +307,15 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
     private resolveReady: (() => void) | undefined;
     private rejectReady: ((reason?: unknown) => void) | undefined;
     private isReady = false;
+
+    // Bumped on every connect(); the socket handlers ignore late events of a
+    // replaced socket so they cannot act on the new connection's state.
+    private socketGeneration = 0;
+
+    // Capped-backoff reconnect of a dropped direct-mode socket; the relay page
+    // reconnects through RemoteSession instead. Null when none is pending.
+    private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    private reconnectAttempt = 0;
 
     // Requests made before the connection opens are queued instead of being sent on a CONNECTING socket.
     private preOpenQueue: Array<{ key: string; data: object }> = [];
@@ -479,15 +490,28 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
     private connect(): void {
         this.isReady = false;
         this.resetReadyPromise();
+        // A manual (re)connect supersedes any scheduled backoff retry.
+        this.clearReconnectTimer();
 
         // Establish websocket connection to our server
 
         let wsURL = IsLocalDev() ? `wss://localhost:8001/ws` : `wss://${window.location.host}/ws`;
 
         console.log(wsURL);
-        this.socket = new WebSocket(wsURL);
-        this.socket.onopen = () => {
+
+        // A previous socket may still be connecting (WhenReady() retried while
+        // the first attempt has not settled). Close it and ignore its late
+        // events so they cannot act on the new connection's shared state.
+        const generation = ++this.socketGeneration;
+        if (this.socket && this.socket.readyState < WebSocket.CLOSING)
+            this.socket.close();
+
+        const socket = new WebSocket(wsURL);
+        this.socket = socket;
+        socket.onopen = () => {
+            if (generation !== this.socketGeneration) return;
             console.log("[open] Connection established");
+            this.reconnectAttempt = 0;
             this.isReady = true;
             this.resolveReady?.();
             this.resolveReady = this.rejectReady = undefined;
@@ -496,11 +520,13 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
             this.notifyConnectionChange(true);
         };
 
-        this.socket.onmessage = (event) => {
+        socket.onmessage = (event) => {
+            if (generation !== this.socketGeneration) return;
             this.handleSocketMessage(event.data);
         };
 
-        this.socket.onclose = (event) => {
+        socket.onclose = (event) => {
+            if (generation !== this.socketGeneration) return;
             this.terrainCache.clear();
             this.terrainAssembler.clear();
             if (event.wasClean) {
@@ -520,9 +546,14 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
             }
 
             this.notifyConnectionChange(false);
+
+            // Direct mode owns its own retry; the relay page reconnects via RemoteSession.
+            if (this.mode === "direct")
+                this.scheduleReconnect();
         };
 
-        this.socket.onerror = (error) => {
+        socket.onerror = (error) => {
+            if (generation !== this.socketGeneration) return;
             console.log(`[error] ${JSON.stringify(error)}`);
             this.rejectAllPendingRequests(new Error("Could not communicate with the TacPhone websocket"));
 
@@ -532,10 +563,44 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
             }
 
             this.notifyConnectionChange(false);
+
+            // onclose always follows; the timer guard keeps this pair a single retry.
+            if (this.mode === "direct")
+                this.scheduleReconnect();
         };
     };
 
+    // Capped exponential backoff, generation-guarded: a timer left over from a
+    // replaced socket must not reconnect on its behalf.
+    private scheduleReconnect(): void {
+        if (this.reconnectTimer !== null) return;
+
+        const generation = this.socketGeneration;
+        const delay = Math.min(
+            NetworkingWebsocket.ReconnectMaxMs,
+            NetworkingWebsocket.ReconnectBaseMs * 2 ** Math.min(this.reconnectAttempt, 5),
+        );
+        this.reconnectAttempt++;
+
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (generation !== this.socketGeneration) return;
+            this.connect();
+        }, delay);
+    }
+
+    private clearReconnectTimer(): void {
+        if (this.reconnectTimer !== null) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
+    }
+
     private handleSocketMessage(data: unknown): void {
+        // Captured so the Blob branch below cannot process a stale socket's
+        // payload after connect() replaced it.
+        const generation = this.socketGeneration;
+
         // Never log the payload itself: a terrain chunk is several megabytes and
         // the dev console would copy it on every message.
         console.log(`[message] Data received from server (${String(data).length} chars)`);
@@ -546,7 +611,10 @@ class NetworkingWebsocket implements Networking, RemoteSessionTransport {
         } else if (data instanceof ArrayBuffer) {
             text = new TextDecoder().decode(data);
         } else if (typeof Blob !== "undefined" && data instanceof Blob) {
-            void data.text().then(chunk => this.handleSocketMessage(chunk));
+            void data.text().then(chunk => {
+                if (generation !== this.socketGeneration) return;
+                this.handleSocketMessage(chunk);
+            });
             return;
         } else {
             console.error("TacPhone websocket sent an unsupported message type:", data);

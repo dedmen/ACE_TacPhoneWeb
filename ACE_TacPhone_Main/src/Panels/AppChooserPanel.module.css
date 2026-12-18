@@ -232,11 +232,18 @@
     overflow-wrap: anywhere;
 }
 
+/* Two lines like the title: single-line ellipsis cut the owning app's name
+   mid-word ("ACE_TacPhone_…") at every tile width the grid produces. */
 .AppName {
     max-width: 100%;
+
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+
+    overflow-wrap: anywhere;
+
     font-size: var(--tp-font-size-label);
     color: var(--tp-text-faint);
 }

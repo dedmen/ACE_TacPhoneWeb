@@ -1,0 +1,187 @@
+/* Remote access panel (in-game, debug-only).
+ * Colours come from the --tp-* tokens; the QR frame is the one exception,
+ * using the dedicated light --tp-qr-frame token that stays white in every
+ * theme so the code keeps scannable contrast. */
+
+.panel {
+    height: 100%;
+    overflow: auto;
+    padding: var(--tp-space-5);
+    box-sizing: border-box;
+
+    background-color: var(--tp-bg);
+    color: var(--tp-text);
+    font-family: var(--tp-font-ui);
+    font-size: 13px;
+}
+
+.section {
+    margin-bottom: var(--tp-space-6);
+    padding: var(--tp-space-5);
+
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background-color: var(--tp-panel);
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--tp-space-4);
+    margin-bottom: 10px;
+}
+
+.title {
+    margin: 0;
+    font-size: var(--tp-font-size-title);
+}
+
+.badge {
+    padding: var(--tp-space-1) var(--tp-space-4);
+    border-radius: var(--tp-radius-sm);
+    font-size: var(--tp-font-size-sm);
+}
+
+.badgeOnline { background-color: var(--tp-ok); }
+.badgeConnecting { background-color: var(--tp-warn); }
+.badgeError { background-color: var(--tp-danger); }
+.badgeIdle { background-color: var(--tp-line-strong); }
+
+.code {
+    font-family: var(--tp-font-data);
+    font-size: 26px;
+    letter-spacing: 2px;
+    padding: 10px 0;
+}
+
+.link {
+    width: 100%;
+    margin-bottom: var(--tp-space-4);
+    padding: var(--tp-space-4) 10px;
+    box-sizing: border-box;
+
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background-color: var(--tp-inset);
+    color: var(--tp-text-muted);
+    font-family: var(--tp-font-data);
+    font-size: var(--tp-font-size-sm);
+}
+
+.row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--tp-space-4);
+}
+
+.button {
+    padding: 7px var(--tp-space-5);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background-color: var(--tp-surface);
+    color: var(--tp-text);
+    cursor: pointer;
+    font-size: var(--tp-font-size);
+}
+
+.buttonPrimary {
+    padding: 7px var(--tp-space-5);
+    border: 1px solid var(--tp-accent-strong);
+    border-radius: var(--tp-radius-sm);
+    background-color: var(--tp-accent);
+    color: var(--tp-on-accent);
+    cursor: pointer;
+    font-size: var(--tp-font-size);
+}
+
+.copied {
+    border-color: var(--tp-ok);
+    color: var(--tp-ok);
+}
+
+.select {
+    padding: 7px var(--tp-space-4);
+    border: 1px solid var(--tp-line);
+    border-radius: var(--tp-radius-sm);
+    background-color: var(--tp-panel);
+    color: var(--tp-text);
+    font-size: var(--tp-font-size);
+}
+
+.hint {
+    margin: var(--tp-space-4) 0 0;
+    color: var(--tp-text-muted);
+    line-height: var(--tp-line-height);
+}
+
+.warning {
+    margin: var(--tp-space-4) 0 0;
+    color: var(--tp-warn);
+    line-height: var(--tp-line-height);
+}
+
+.error {
+    margin: var(--tp-space-4) 0 0;
+    color: var(--tp-danger-text);
+    line-height: var(--tp-line-height);
+}
+
+.peer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--tp-space-4);
+    padding: var(--tp-space-3) 0;
+
+    border-bottom: 1px solid var(--tp-line);
+}
+
+.peerMeta {
+    color: var(--tp-text-muted);
+    font-size: var(--tp-font-size-sm);
+}
+
+.qr {
+    width: 240px;
+    max-width: 100%;
+    aspect-ratio: 1 / 1;
+    box-sizing: border-box;
+    padding: var(--tp-space-4);
+
+    border-radius: var(--tp-radius-sm);
+    background-color: var(--tp-qr-frame);
+}
+
+.qrGap {
+    margin-top: 10px;
+}
+
+.progressTrack {
+    height: 8px;
+    margin-top: var(--tp-space-4);
+    overflow: hidden;
+
+    border-radius: var(--tp-radius-sm);
+    background-color: var(--tp-surface);
+}
+
+.progressFill {
+    height: 100%;
+    border-radius: var(--tp-radius-sm);
+    transition: width 1s linear, background-color 0.3s;
+}
+
+.progressOk { background-color: var(--tp-ok); }
+.progressDanger { background-color: var(--tp-danger); }
+
+.countdown {
+    margin: var(--tp-space-2) 0 0;
+    color: var(--tp-text-muted);
+    font-size: var(--tp-font-size-sm);
+}
+
+.startRow {
+    margin-bottom: var(--tp-space-5);
+}

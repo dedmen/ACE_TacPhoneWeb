@@ -2,6 +2,16 @@
    Flat terminal surfaces, amber selection, 1 px rules, square controls.
    The panel scrolls internally; the host document never scrolls. */
 
+/* The query container has to be an ancestor of everything the narrow rules
+   touch: a container query never matches the element that declares
+   container-type, so declaring it on .Panel stacked the sidebar and the rows
+   but left .Panel itself a row flex. */
+.Root {
+    width: 100%;
+    height: 100%;
+    container-type: inline-size;
+}
+
 .Panel {
     box-sizing: border-box;
     width: 100%;
@@ -10,7 +20,6 @@
     display: flex;
     overflow-x: auto;
     overflow-y: hidden;
-    container-type: inline-size;
 
     color: var(--tp-text);
     background: var(--tp-bg);
@@ -368,5 +377,66 @@
     .ActionButton,
     .SelectControl {
         min-height: var(--tp-touch);
+    }
+}
+
+/* --- Narrow panels --------------------------------------------------------- */
+
+/* A phone-width tab stacks: the app list becomes a scrolling strip on top and
+   each option row puts its control under the label, so descriptions get the
+   full panel width instead of the ~10-character column the side-by-side split
+   left them at 390 px. */
+@container (max-width: 560px) {
+    .Panel {
+        flex-direction: column;
+        overflow: hidden;
+    }
+
+    .Sidebar {
+        flex: 0 0 auto;
+        flex-direction: row;
+        align-items: center;
+        gap: var(--tp-space-2);
+        padding: var(--tp-space-2);
+        overflow-x: auto;
+        overflow-y: hidden;
+        border-right: 0;
+        border-bottom: 1px solid var(--tp-line);
+    }
+
+    .SidebarTitle {
+        display: none;
+    }
+
+    .AppButton {
+        flex: 0 0 auto;
+        width: auto;
+    }
+
+    .AppLabel {
+        max-width: 8em;
+    }
+
+    .Content {
+        min-width: 0;
+    }
+
+    .OptionRow {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--tp-space-2);
+    }
+
+    .OptionControl {
+        justify-content: flex-start;
+    }
+
+    .Range {
+        flex: 1 1 auto;
+        width: auto;
+    }
+
+    .TextInput {
+        width: 100%;
     }
 }
