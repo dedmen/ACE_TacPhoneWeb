@@ -1,3 +1,5 @@
+import { errorMessage } from '@ace-tacphone/api';
+
 import type { JSX } from 'react';
 import { useState } from 'react';
 
@@ -76,7 +78,7 @@ export function CreateRoomDialog({
 
             setError(result.error ?? t('STR_ACE_Tacphone_Messenger_CreateRoom_Failed'));
         } catch (caught) {
-            setError(caught instanceof Error ? caught.message : String(caught));
+            setError(errorMessage(caught));
         } finally {
             setBusy(false);
         }

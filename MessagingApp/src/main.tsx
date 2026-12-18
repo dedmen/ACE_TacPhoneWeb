@@ -1,5 +1,5 @@
 import type { AppPanelInfo } from '@ace-tacphone/api';
-import { TACPHONE_API_VERSION } from '@ace-tacphone/api';
+import { TACPHONE_API_VERSION, createAppInit, createPushRouter } from '@ace-tacphone/api';
 
 import { MESSAGING_PANEL_ID } from './api';
 import { MESSENGER_BASE_GAME_STRINGS } from './i18n';
@@ -13,43 +13,26 @@ import { t } from './i18n';
 /** Version of the host contract this app was built against. */
 export const apiVersion = TACPHONE_API_VERSION;
 
-// One registry per app. It is created at module load (the host imports the app
+// One router per app. It is created at module load (the host imports the app
 // before delivering any game message) and routes every push into the store, so
 // messages are handled even when no Messenger panel is mounted.
-const commandRegistry = new window.TacPhone.utils.CommandRegistry();
+const { route: routeGameMessage } = createPushRouter(Object.values(PUSH_COMMANDS), payload => {
+    chatStore.handleGameMessage(payload as GameMessage);
+});
 
-for (const command of Object.values(PUSH_COMMANDS)) {
-    commandRegistry.register(command, payload => {
-        chatStore.handleGameMessage(payload as GameMessage);
-    });
-}
-
-// The host may call `init()` more than once (StrictMode, reloads); the store and
-// the notification subscription are both idempotent, and only the first call
-// starts the transport handshake.
-let initialization: Promise<void> | undefined;
-
-/**
- * App module `init`: starts the Messenger store and its notification bridge.
- *
- * Safe to call repeatedly: the `Hello`/`RequestChatState` handshake runs once per
- * connection, and a reconnect re-runs it through `OnConnectionChange`.
- */
-export function init(): Promise<void> {
-    if (!initialization) {
+// The host may call `init()` more than once (StrictMode, reloads); the shared
+// guard in createAppInit makes the store handshake and the notification
+// subscription one-time, and a failed run is retried on the next init.
+export const init = createAppInit({
+    baseGameStrings: MESSENGER_BASE_GAME_STRINGS,
+    extra: async () => {
         installMessengerNotifications();
-        initialization = (async () => {
-            // Some UI labels reuse base-game keys; load them before the panel
-            // or a notification needs them.
-            await window.TacPhone.localization.load(MESSENGER_BASE_GAME_STRINGS);
-            await chatStore.initialize();
-        })().catch(error => {
-            console.error('Messaging: app initialization failed:', error);
-        });
-    }
-
-    return initialization;
-}
+        // The `Hello`/`RequestChatState` handshake runs once per connection; a
+        // reconnect re-runs it through `OnConnectionChange`.
+        await chatStore.initialize();
+    },
+    label: 'Messaging',
+});
 
 export function GetTacPhoneApps(): Array<AppPanelInfo> {
     return [
@@ -72,5 +55,5 @@ export function GetTacPhoneApps(): Array<AppPanelInfo> {
  * The store handles sync, optimistic reconciliation, presence and errors.
  */
 export function OnMessageFromGame(message: object): void {
-    commandRegistry.routeMessage(message as { c: string });
+    routeGameMessage(message);
 }

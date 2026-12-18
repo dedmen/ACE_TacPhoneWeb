@@ -6,6 +6,8 @@
  * it owns, so marker channel layers never leak into the generic layer list.
  */
 
+import { createExternalStore } from '@ace-tacphone/api';
+
 import type { ReactNode } from 'react';
 import type OlMap from 'ol/Map';
 import type BaseLayer from 'ol/layer/Base';
@@ -36,17 +38,12 @@ const EMPTY_SECTIONS: ReadonlyArray<LayerSwitcherSection> = [];
 
 export class LayerSwitcherRegistry {
     private readonly sections = new Map<string, LayerSwitcherSection>();
-    private readonly listeners = new Set<() => void>();
-    private snapshot: ReadonlyArray<LayerSwitcherSection> = EMPTY_SECTIONS;
+    private readonly store = createExternalStore<ReadonlyArray<LayerSwitcherSection>>(() => EMPTY_SECTIONS);
 
-    public getSnapshot = (): ReadonlyArray<LayerSwitcherSection> => this.snapshot;
+    public getSnapshot = (): ReadonlyArray<LayerSwitcherSection> => this.store.getSnapshot();
 
-    public subscribe = (listener: () => void): (() => void) => {
-        this.listeners.add(listener);
-        return () => {
-            this.listeners.delete(listener);
-        };
-    };
+    public subscribeToSnapshot = (listener: () => void): (() => void) =>
+        this.store.subscribeToSnapshot(listener);
 
     public register(section: LayerSwitcherSection): () => void {
         this.sections.set(section.id, section);
@@ -63,11 +60,7 @@ export class LayerSwitcherRegistry {
     }
 
     private rebuild(): void {
-        this.snapshot = [...this.sections.values()]
-            .sort((left, right) => (left.order ?? 0) - (right.order ?? 0) || left.id.localeCompare(right.id));
-
-        for (const listener of this.listeners) {
-            listener();
-        }
+        this.store.commit(() => [...this.sections.values()]
+            .sort((left, right) => (left.order ?? 0) - (right.order ?? 0) || left.id.localeCompare(right.id)));
     }
 }

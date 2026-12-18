@@ -1,3 +1,5 @@
+import { errorMessage } from '@ace-tacphone/api';
+
 import type { JSX } from 'react';
 import { useState } from 'react';
 
@@ -230,7 +232,7 @@ export function TargetSelectorDialog({
 
             onClose();
         } catch (caught) {
-            setError(caught instanceof Error ? caught.message : String(caught));
+            setError(errorMessage(caught));
         } finally {
             setBusy(false);
         }

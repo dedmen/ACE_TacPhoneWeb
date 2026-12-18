@@ -27,8 +27,8 @@ import type { MarkerColor, MarkerProperties, MarkerType } from './MarkerLayer';
 import { MarkerChannelStore } from './MarkerChannelStore';
 import { MarkerLayerSwitcherSection } from './MarkerLayerSwitcherSection';
 import type { LayerSwitcherRegistry } from './LayerSwitcherRegistry';
+import { MAP_APP } from '../MapOptions';
 import {
-    MAP_APP_NAME,
     isMessengerInstalled,
     registerMarkerObjectRenderer,
     shareMarkerToMessenger,
@@ -151,7 +151,7 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
     const [polylineDraw, setPolylineDraw] = useState<PolylineUiState>(EMPTY_POLYLINE);
     const channels = useMemo(() => new MarkerChannelStore(), []);
 
-    const channelSnapshot = useSyncExternalStore(channels.subscribe, channels.getSnapshot);
+    const channelSnapshot = useSyncExternalStore(channels.subscribeToSnapshot, channels.getSnapshot);
     const multiplayer = channelSnapshot.multiplayer;
 
     const moduleRef = useRef<MarkerModule | null>(null);
@@ -377,7 +377,7 @@ export const MarkerOverlay = forwardRef<MarkerOverlayHandle, MarkerOverlayProps>
         window.TacPhone.notifications.show({
             title: t('STR_ACE_Tacphone_Map_Marker_ShareFailedTitle'),
             body: detail && detail !== '' ? detail : t('STR_ACE_Tacphone_Map_Marker_MessengerUnavailable'),
-            app: MAP_APP_NAME,
+            app: MAP_APP,
             sound: 'alert',
         });
     }, []);

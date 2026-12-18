@@ -1,6 +1,5 @@
-/** Localized text helper for the Messenger app. */
-export const t = (key: string, ...args: Array<string | number>): string =>
-    window.TacPhone.localization.t(key, ...args);
+/** Localized text helper for the Messenger app (the shared `t` from the contract). */
+export { t } from '@ace-tacphone/api';
 
 /**
  * Base-game stringtable keys used by the Messenger app.
@@ -26,5 +25,7 @@ export const MESSENGER_BASE_GAME_STRINGS: readonly string[] = [
     'str_disp_multi_join',
     'str_network_sending',
     'STR_3DEN_Attributes_Radar_RadarOff_text',
+    'STR_3DEN_Display3DEN_ControlsHint_Cancel',
+    'str_3den_display3den_menubar_search_text',
     'STR_MISSION_PUBLIC',
 ];

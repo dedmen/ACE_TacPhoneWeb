@@ -4,10 +4,20 @@
 // is built, and `init()` re-registers it when the localization table changes.
 
 import type { AppOptionDefinition } from '@ace-tacphone/api';
+import { onAppOptionsChanged, readOptionBool, readOptionChoice, readOptionNumber } from '@ace-tacphone/api';
 import { t } from './i18n';
 
 /** App name used as the options registration key. */
 export const RADIO_APP = 'ACE_TacPhone_Radio';
+
+/**
+ * Radio push interval (ms): the single owner of the default and bounds on the
+ * web side. The SQF mirrors the same values as PUSH_MS_DEFAULT / PUSH_MS_MIN
+ * next to MAX_PUSH_MS in apps/radio/script_component.hpp; change both.
+ */
+export const PUSH_MS = 250;
+export const PUSH_MS_MIN = 100;
+export const PUSH_MS_MAX = 2000;
 
 export const RADIO_OPTION_KEYS = {
     showRadios: 'showRadios',
@@ -29,7 +39,7 @@ export interface RadioSettings {
 export const RADIO_DEFAULTS: RadioSettings = {
     showRadios: 'both',
     layout: 'normal',
-    pushMs: 250,
+    pushMs: PUSH_MS,
     allowRemoteTransmit: true,
     notifyRemoteTransmit: true,
 };
@@ -62,8 +72,8 @@ const RADIO_OPTIONS = (): readonly AppOptionDefinition[] => [
         label: t('STR_ACE_Tacphone_Radio_Options_PushRate'),
         type: 'number',
         default: RADIO_DEFAULTS.pushMs,
-        min: 100,
-        max: 2000,
+        min: PUSH_MS_MIN,
+        max: PUSH_MS_MAX,
         step: 100,
         unit: 'ms',
     },
@@ -90,44 +100,25 @@ export function registerRadioOptions(): void {
     });
 }
 
-function readChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-    const value = window.TacPhone.options.get<unknown>(RADIO_APP, key);
-    return typeof value === 'string' && (allowed as readonly string[]).includes(value)
-        ? value as T
-        : fallback;
-}
-
-function readBoolean(key: string, fallback: boolean): boolean {
-    const value = window.TacPhone.options.get<unknown>(RADIO_APP, key);
-    return typeof value === 'boolean' ? value : fallback;
-}
-
 function readPushMs(fallback: number): number {
-    const value = window.TacPhone.options.get<unknown>(RADIO_APP, RADIO_OPTION_KEYS.pushMs);
-
-    if (typeof value !== 'number' || !Number.isFinite(value)) {
-        return fallback;
-    }
-
-    return Math.min(2000, Math.max(100, Math.round(value)));
+    const value = readOptionNumber(RADIO_APP, RADIO_OPTION_KEYS.pushMs, fallback);
+    return Math.min(PUSH_MS_MAX, Math.max(PUSH_MS_MIN, Math.round(value)));
 }
 
 /** Reads and validates the current Radio settings. */
 export function readRadioSettings(): RadioSettings {
     return {
-        showRadios: readChoice(RADIO_OPTION_KEYS.showRadios, ['both', 'sr', 'lr'], RADIO_DEFAULTS.showRadios),
-        layout: readChoice(RADIO_OPTION_KEYS.layout, ['normal', 'compact'], RADIO_DEFAULTS.layout),
+        showRadios: readOptionChoice(RADIO_APP, RADIO_OPTION_KEYS.showRadios, ['both', 'sr', 'lr'], RADIO_DEFAULTS.showRadios),
+        layout: readOptionChoice(RADIO_APP, RADIO_OPTION_KEYS.layout, ['normal', 'compact'], RADIO_DEFAULTS.layout),
         pushMs: readPushMs(RADIO_DEFAULTS.pushMs),
-        allowRemoteTransmit: readBoolean(RADIO_OPTION_KEYS.allowRemoteTransmit, RADIO_DEFAULTS.allowRemoteTransmit),
-        notifyRemoteTransmit: readBoolean(RADIO_OPTION_KEYS.notifyRemoteTransmit, RADIO_DEFAULTS.notifyRemoteTransmit),
+        allowRemoteTransmit: readOptionBool(RADIO_APP, RADIO_OPTION_KEYS.allowRemoteTransmit, RADIO_DEFAULTS.allowRemoteTransmit),
+        notifyRemoteTransmit: readOptionBool(RADIO_APP, RADIO_OPTION_KEYS.notifyRemoteTransmit, RADIO_DEFAULTS.notifyRemoteTransmit),
     };
 }
 
 /** Calls `listener` with fresh settings after any Radio option changes. */
 export function onRadioSettingsChanged(listener: (settings: RadioSettings) => void): () => void {
-    return window.TacPhone.options.onDidChange(change => {
-        if (change.app === RADIO_APP) {
-            listener(readRadioSettings());
-        }
+    return onAppOptionsChanged(RADIO_APP, () => {
+        listener(readRadioSettings());
     });
 }

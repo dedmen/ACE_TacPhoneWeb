@@ -11,6 +11,8 @@
 //   sendKey(event) - drive the PTT machine ('press' | 'release' | 'latch' | 'stop')
 //   setOption(key, value) - write one option of this app
 
+import { installTestHookWhenDevOrDebug } from '@ace-tacphone/api';
+
 import type { RadioPttState } from './RadioState';
 import type { RadioSnapshot } from './api';
 import { RADIO_APP } from './RadioOptions';
@@ -68,24 +70,9 @@ function install(): void {
 }
 
 export function installRadioTestHooks(): void {
-    if (window.__TACPHONE_RADIO_TEST__) {
-        return;
-    }
-
-    if (import.meta.env.DEV) {
-        install();
-        return;
-    }
-
-    // The game-side debug flag is the released-build equivalent of a debug web
-    // build; it is false for normal players.
-    window.TacPhone.gameInfo.whenReady()
-        .then((info) => {
-            if (info.debug) {
-                install();
-            }
-        })
-        .catch(() => {
-            // No game info means no debug hook; nothing to do.
-        });
+    // Shared gate: Vite dev build, otherwise the game-side debug flag.
+    installTestHookWhenDevOrDebug(
+        () => window.__TACPHONE_RADIO_TEST__ !== undefined,
+        install,
+    );
 }

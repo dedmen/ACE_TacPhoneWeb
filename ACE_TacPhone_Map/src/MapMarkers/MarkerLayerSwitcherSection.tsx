@@ -14,7 +14,7 @@ export function MarkerLayerSwitcherSection({
     setLayerVisible,
     channels,
 }: MarkerLayerSwitcherSectionProps): React.JSX.Element | null {
-    const snapshot = useSyncExternalStore(channels.subscribe, channels.getSnapshot);
+    const snapshot = useSyncExternalStore(channels.subscribeToSnapshot, channels.getSnapshot);
     // Every Map panel (and the GPS read-only view) stays mounted, so a shared
     // radio `name` would bind all panels' channels into one document-global
     // group. Scope the group to this instance.

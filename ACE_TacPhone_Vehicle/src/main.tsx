@@ -6,12 +6,12 @@
 // handed to the page-wide `vehicleModule` singleton; the panels subscribe to
 // the module themselves, so nothing else needs to know about the pushes.
 //
-// StrictMode-safe: `init()` is guarded (a second call returns early, so the
-// localization listener is registered at most once) and GetTacPhoneApps()
-// only builds a plain panel list.
+// StrictMode-safe: `init()` is the shared createAppInit guard (double init is
+// a no-op, so the localization listener is registered at most once) and
+// GetTacPhoneApps() only builds a plain panel list.
 
 import type { AppPanelInfo, AppOptionDefinition } from '@ace-tacphone/api';
-import { TACPHONE_API_VERSION } from '@ace-tacphone/api';
+import { TACPHONE_API_VERSION, createAppInit } from '@ace-tacphone/api';
 
 import {
     VEHICLE_APP,
@@ -106,48 +106,20 @@ export function registerVehicleOptions(): void {
     });
 }
 
-// init() guard state, module-level so a reloaded app directory (or a host
-// re-init) cannot accumulate localization listeners and duplicate the option
-// schema.
-let initialized = false;
-let localizationUnsub: (() => void) | null = null;
-
-/**
- * One-time setup, called by the host before GetTacPhoneApps(). Guarded: a
- * second init (StrictMode / host re-init) returns early, so the
- * localization listener is registered at most once.
- */
-export async function init(): Promise<void> {
-    if (initialized) {
-        return;
-    }
-    // Set before the await: a second init running while the first is still
-    // awaiting must not register a second listener.
-    initialized = true;
-
-    // Some UI labels reuse base-game keys; load them before the option
-    // schema or a panel needs them.
-    await window.TacPhone.localization.load(VEHICLE_BASE_GAME_STRINGS);
-
-    registerVehicleOptions();
-
-    // Labels are `t()` lookups resolved when the schema is built, so a later
-    // table change (for example an on-demand key arriving) re-registers the
-    // schema; the host keeps the values the user already chose. The release
-    // is never called in production (the app lives as long as the page), but
-    // keeping it makes the guard honest and gives a future teardown
-    // something to call.
-    localizationUnsub?.();
-    localizationUnsub = window.TacPhone.localization.onDidChange(() => {
-        registerVehicleOptions();
-    });
-
-    // The module's one-time setup (options sync); guarded inside the module.
-    vehicleModule.init();
-
-    // Live-suite probe (window.__TACPHONE_VEHICLE_TEST__).
-    installVehicleTestHooks();
-}
+// The host may call `init()` more than once (StrictMode, reloads); the shared
+// guard in createAppInit makes the option registration and the module setup
+// one-time, and a failed run is retried on the next init.
+export const init = createAppInit({
+    baseGameStrings: VEHICLE_BASE_GAME_STRINGS,
+    registerOptions: registerVehicleOptions,
+    extra: () => {
+        // The module's one-time setup (options sync); guarded inside the module.
+        vehicleModule.init();
+        // Live-suite probe (window.__TACPHONE_VEHICLE_TEST__).
+        installVehicleTestHooks();
+    },
+    label: 'Vehicle',
+});
 
 // ---------------------------------------------------------------------------
 // Panels

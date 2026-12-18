@@ -10,6 +10,8 @@
  * the panel settles it as cancelled so the calling app never hangs.
  */
 
+import { createExternalStore } from '@ace-tacphone/api';
+
 import type { ChatObject, ShareOptions, ShareResult } from './api';
 
 /** One pending share request. */
@@ -23,25 +25,15 @@ export interface PendingShare {
 }
 
 let pending: PendingShare | undefined;
-const listeners = new Set<() => void>();
+const store = createExternalStore<PendingShare | undefined>(() => pending);
 
 function emit(): void {
-    for (const listener of [...listeners]) {
-        try {
-            listener();
-        } catch (error) {
-            console.error('Messaging: share request listener failed:', error);
-        }
-    }
+    store.commit(() => pending);
 }
 
 /** Subscribes to pending share requests. */
 export function subscribeShareRequests(listener: () => void): () => void {
-    listeners.add(listener);
-
-    return () => {
-        listeners.delete(listener);
-    };
+    return store.subscribeToSnapshot(listener);
 }
 
 /** The pending share request, or undefined. */

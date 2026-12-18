@@ -12,7 +12,7 @@
 // re-rendering the app chooser or restoring a layout does not re-run app code or
 // re-request textures.
 
-import { TACPHONE_API_VERSION } from "@ace-tacphone/api";
+import { TACPHONE_API_VERSION, errorMessage } from "@ace-tacphone/api";
 import type { AppCatalog, AppInfo, AppModule, AppPanelInfo, PanelMeta } from "@ace-tacphone/api";
 import {
     APP_BUNDLE_CODEC_GZIP,
@@ -59,10 +59,6 @@ interface ParsedApp {
     icon: string;
     appInfoSource?: AppInfoSource;
     error?: string;
-}
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
 }
 
 /**

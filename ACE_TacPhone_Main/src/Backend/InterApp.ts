@@ -16,14 +16,18 @@
 // never reach it, and it is not a security boundary (every app in the page can
 // call every API).
 //
-// flexlayout mounts only the selected tab of a tabset, so an app that is open but
-// in the background has no registration yet. resolveAsync() therefore activates a
-// candidate and waits for its registration (bounded by waitMs) instead of polling.
+// Every tab of a tabset stays mounted (background ones are hidden with
+// display: none), so an open panel keeps its registration even in the
+// background. resolveAsync() still activates a candidate and waits for its
+// registration (bounded by waitMs) because the target may not be open at all
+// (openIfMissing) or may have mounted too recently to have registered yet;
+// the activation also brings the panel to the front.
 //
 // Host lifecycle: nothing to wire up. The module creates the singleton registry
 // at module scope and subscribes to the panel directory's onDidChange to drop
 // registrations of panels that are gone.
 
+import { errorMessage } from "@ace-tacphone/api";
 import type { InterAppRegistration, AppServiceInfo, PanelInfo, PanelInstance, TargetChooser, TargetOptions, TargetPolicy } from "./Types";
 import { panelDirectory } from "./PanelDirectory";
 
@@ -418,7 +422,7 @@ export class InterAppRegistry {
         try {
             return await (fn as (...parameters: unknown[]) => unknown).apply(api, args) as T;
         } catch (error) {
-            const message = error instanceof Error ? error.message : String(error);
+            const message = errorMessage(error);
             throw new Error(`TacPhone interApp: service "${service}" failed in "${method}": ${message}`, { cause: error });
         }
     }

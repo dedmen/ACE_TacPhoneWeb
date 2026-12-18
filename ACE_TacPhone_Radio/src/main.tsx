@@ -1,12 +1,13 @@
 import {
     TACPHONE_API_VERSION,
+    createAppInit,
     type AppPanelInfo,
 } from '@ace-tacphone/api';
-import RadioApp from './RadioApp.tsx';
-import { radioCommandRegistry } from './CommandRegistry.ts';
-import { registerRadioOptions } from './RadioOptions.ts';
-import { installRadioTestHooks } from './RadioTestHooks.ts';
-import { RADIO_BASE_GAME_STRINGS, t } from './i18n.ts';
+import RadioApp from './RadioApp';
+import { radioCommandRegistry } from './CommandRegistry';
+import { RADIO_APP, registerRadioOptions } from './RadioOptions';
+import { installRadioTestHooks } from './RadioTestHooks';
+import { RADIO_BASE_GAME_STRINGS, t } from './i18n';
 
 /** Contract version this app was built against; checked by the host. */
 export const apiVersion = TACPHONE_API_VERSION;
@@ -15,25 +16,17 @@ export const apiVersion = TACPHONE_API_VERSION;
 export { radioCommandRegistry };
 
 /** Registers the Radio options and preloads the base-game strings. */
-export async function init(): Promise<void> {
-    await window.TacPhone.localization.load(RADIO_BASE_GAME_STRINGS);
-
-    registerRadioOptions();
-
-    // Option labels are `t()` lookups resolved when the schema is built, so a
-    // later table change (for example an on-demand key arriving) re-registers
-    // the schema; the host keeps the values the user already chose.
-    window.TacPhone.localization.onDidChange(() => {
-        registerRadioOptions();
-    });
-
-    installRadioTestHooks();
-}
+export const init = createAppInit({
+    baseGameStrings: RADIO_BASE_GAME_STRINGS,
+    registerOptions: registerRadioOptions,
+    extra: () => installRadioTestHooks(),
+    label: 'Radio',
+});
 
 export function GetTacPhoneApps(): Array<AppPanelInfo> {
     return [
         {
-            id: 'ACE_TacPhone_Radio',
+            id: RADIO_APP,
             appComponent: RadioApp,
             GetDefaultTitle() {
                 return t('STR_ACE_Tacphone_Radio_Panel_Title');

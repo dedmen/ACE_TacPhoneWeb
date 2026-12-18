@@ -8,6 +8,8 @@
 // The hook is installed only by the Vite dev server or when the game reports
 // debug mode; a release page has no `window.__TACPHONE_AUDIO_TEST__`.
 
+import { installTestHookWhenDevOrDebug } from '@ace-tacphone/api';
+
 import { audio } from "./Audio";
 import type { NotificationSound } from "./Types";
 
@@ -65,22 +67,9 @@ function install(): void {
 }
 
 export function installAudioTestHooks(): void {
-    if (window.__TACPHONE_AUDIO_TEST__)
-        return;
-
-    if (import.meta.env.DEV) {
-        install();
-        return;
-    }
-
-    // The game-side debug flag is the released-build equivalent of a debug web
-    // build; it is false for normal players.
-    window.TacPhone.gameInfo.whenReady()
-        .then(info => {
-            if (info.debug)
-                install();
-        })
-        .catch(() => {
-            // No game info means no debug hook; nothing to do.
-        });
+    // Shared gate: Vite dev build, otherwise the game-side debug flag.
+    installTestHookWhenDevOrDebug(
+        () => window.__TACPHONE_AUDIO_TEST__ !== undefined,
+        install,
+    );
 }

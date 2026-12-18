@@ -7,6 +7,8 @@
  * layer switcher shows no chat-channel or active-channel UI.
  */
 
+import { createExternalStore } from '@ace-tacphone/api';
+
 import type { MarkerModule } from './MarkerModule';
 
 export interface MarkerChannelsSnapshot {
@@ -26,16 +28,12 @@ const DISABLED_SNAPSHOT: MarkerChannelsSnapshot = {
 export class MarkerChannelStore {
     private module: MarkerModule | null = null;
     private snapshot: MarkerChannelsSnapshot = DISABLED_SNAPSHOT;
-    private listeners = new Set<() => void>();
+    private readonly store = createExternalStore<MarkerChannelsSnapshot>(() => this.snapshot);
 
-    public getSnapshot = (): MarkerChannelsSnapshot => this.snapshot;
+    public getSnapshot = (): MarkerChannelsSnapshot => this.store.getSnapshot();
 
-    public subscribe = (listener: () => void): (() => void) => {
-        this.listeners.add(listener);
-        return () => {
-            this.listeners.delete(listener);
-        };
-    };
+    public subscribeToSnapshot = (listener: () => void): (() => void) =>
+        this.store.subscribeToSnapshot(listener);
 
     public attach(module: MarkerModule): void {
         // The overlay pairs attach/detach in one effect, so a live module here
@@ -83,8 +81,6 @@ export class MarkerChannelStore {
         }
 
         this.snapshot = next;
-        for (const listener of this.listeners) {
-            listener();
-        }
+        this.store.commit(() => this.snapshot);
     }
 }

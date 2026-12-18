@@ -35,7 +35,7 @@ export function LayerSwitcher({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const Icon = window.TacPhone.components.Icon;
   const sectionList = useSyncExternalStore(
-    sections?.subscribe ?? NOOP_SUBSCRIBE,
+    sections?.subscribeToSnapshot ?? NOOP_SUBSCRIBE,
     sections?.getSnapshot ?? EMPTY_SNAPSHOT,
   );
 

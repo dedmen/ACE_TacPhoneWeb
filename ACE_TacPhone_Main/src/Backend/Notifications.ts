@@ -14,6 +14,7 @@
 // and a dismissal starts the exit animation, which is a second, short timer.
 // `dismiss()` is idempotent: repeated calls return while the removal timer runs.
 
+import { errorMessage } from "@ace-tacphone/api";
 import type {
     NotificationCenterApi,
     NotificationOptions,
@@ -41,10 +42,6 @@ const MAX_NOTIFICATIONS = 5;
 const EXIT_ANIMATION_MS = 200;
 /** Largest delay setTimeout accepts (2^31-1 ms); bigger values clamp to an instant fire. */
 const MAX_DURATION_MS = 2_147_483_647;
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
 
 /**
  * Normalises an app-supplied lifetime. A missing or NaN duration falls back to

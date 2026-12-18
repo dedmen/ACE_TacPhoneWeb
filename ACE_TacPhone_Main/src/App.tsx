@@ -1,4 +1,5 @@
 import React from 'react';
+import { errorMessage } from '@ace-tacphone/api';
 // Installs window.TacPhone before the first panel renders.
 import { GetTacPhoneHost } from './Backend/Host'
 import { localization } from './Backend/Localization'
@@ -614,7 +615,7 @@ class App extends React.Component<{}, {loading: boolean, error: string | undefin
             console.error("Failed to load TacPhone apps:", error);
 
             if (this.mounted)
-                this.setState({ loading: false, error: error instanceof Error ? error.message : String(error) });
+                this.setState({ loading: false, error: errorMessage(error) });
         } finally {
             // A finished load may be retried from the error screen.
             this.loadPromise = undefined;

@@ -1246,3 +1246,231 @@ export interface InterAppRegistry {
      */
     subscribe(event: string, handler: (payload: unknown) => void): () => void;
 }
+
+// ---------------------------------------------------------------------------
+// App helpers
+// ---------------------------------------------------------------------------
+// Small runtime helpers the apps share. They read the contract through
+// `window.TacPhone` only, so they stay free of host implementation code.
+
+/**
+ * Localized text of one key, with `%1`..`%9` replaced by `args`; the key
+ * itself when unknown (then queued for an on-demand lookup). The single
+ * `t` every app re-exports from its `src/i18n.ts`.
+ */
+export const t = (key: string, ...args: Array<string | number>): string =>
+    window.TacPhone.localization.t(key, ...args);
+
+/** One-line description of an unknown error, for logs and UI. */
+export function errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+// ---------------------------------------------------------------------------
+// External store
+// ---------------------------------------------------------------------------
+
+/**
+ * The external-store skeleton behind `useSyncExternalStore`: the listener
+ * set, the notify loop and a snapshot with stable identity. The store keeps
+ * only its state and snapshot logic; it calls `commit` when the state
+ * changes (skipping the commit while nothing changed, so the snapshot keeps
+ * its identity and React skips the re-render).
+ */
+export interface ExternalStore<T> {
+    /** Subscribes to commits; returns the unsubscribe function. */
+    subscribeToSnapshot(listener: () => void): () => void;
+    /** Current snapshot; the same reference until the next commit. */
+    getSnapshot(): T;
+    /** Replaces the snapshot with `rebuild()` and notifies every listener. */
+    commit(rebuild: () => T): void;
+}
+
+/** Builds the skeleton around a store's own state (see {@link ExternalStore}). */
+export function createExternalStore<T>(build: () => T): ExternalStore<T> {
+    const listeners = new Set<() => void>();
+    let snapshot = build();
+
+    return {
+        subscribeToSnapshot(listener) {
+            listeners.add(listener);
+            return () => {
+                listeners.delete(listener);
+            };
+        },
+        getSnapshot() {
+            return snapshot;
+        },
+        commit(rebuild) {
+            snapshot = rebuild();
+            for (const listener of listeners) {
+                listener();
+            }
+        },
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Game-push router
+// ---------------------------------------------------------------------------
+
+/**
+ * The module-scope push router every app entry point builds: one
+ * `CommandRegistry`, the same handler registered for every push command of
+ * the app, and `route`, which forwards a raw game message to the registry.
+ */
+export function createPushRouter(
+    commands: readonly string[],
+    handler: (payload: object) => void,
+): { registry: CommandRegistry; route: (message: object) => void } {
+    const registry = new window.TacPhone.utils.CommandRegistry();
+
+    for (const command of commands) {
+        registry.register(command, handler);
+    }
+
+    const route = (message: object): void => {
+        registry.routeMessage(message as { c: string });
+    };
+
+    return { registry, route };
+}
+
+// ---------------------------------------------------------------------------
+// App init
+// ---------------------------------------------------------------------------
+
+/** The options of {@link createAppInit}. */
+export interface AppInitOptions {
+    /** Base-game stringtable keys the app preloads before anything renders. */
+    baseGameStrings: readonly string[];
+    /**
+     * Registers the app's option schema. Called once after the strings
+     * load and re-called on every localization change, so option labels
+     * resolve once the strings arrive; the host keeps the values the user
+     * already chose.
+     */
+    registerOptions?: () => void;
+    /** Extra one-time setup, awaited after the strings load. */
+    extra?: () => void | Promise<void>;
+    /** Label of the failure log line; the app name, e.g. "Logistics". */
+    label?: string;
+}
+
+/**
+ * The idempotent app `init()` every entry point exports: preloads the
+ * base-game strings, registers the option schema (and re-registers it when
+ * the table changes), then runs `extra`. Memoized on the first call, so a
+ * double init (StrictMode / host re-init) is a no-op; a failed run is
+ * forgotten, so the next init() retries instead of replaying a cached
+ * failure.
+ */
+export function createAppInit(options: AppInitOptions): () => Promise<void> {
+    let initialization: Promise<void> | undefined;
+
+    return (): Promise<void> => {
+        if (!initialization) {
+            initialization = (async () => {
+                await window.TacPhone.localization.load(options.baseGameStrings);
+
+                options.registerOptions?.();
+
+                if (options.registerOptions) {
+                    // Option labels are `t()` lookups resolved when the schema
+                    // is built, so a later table change re-registers the
+                    // schema; the host keeps the values the user chose.
+                    window.TacPhone.localization.onDidChange(() => {
+                        options.registerOptions?.();
+                    });
+                }
+
+                await options.extra?.();
+            })().catch(error => {
+                initialization = undefined;
+                console.error(`${options.label ?? 'app'}: app initialization failed:`, error);
+            });
+        }
+
+        return initialization;
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Option reads
+// ---------------------------------------------------------------------------
+
+/**
+ * Validated reads of `window.TacPhone.options`: the effective value of one
+ * key, falling back to `fallback` when the stored value has the wrong
+ * shape or is outside `allowed`.
+ */
+export function readOptionChoice<T extends string>(
+    app: string,
+    key: string,
+    allowed: readonly T[],
+    fallback: T,
+): T {
+    const value = window.TacPhone.options.get<unknown>(app, key);
+    return typeof value === 'string' && (allowed as readonly string[]).includes(value)
+        ? value as T
+        : fallback;
+}
+
+/** True value of one boolean option, or `fallback`. */
+export function readOptionBool(app: string, key: string, fallback: boolean): boolean {
+    const value = window.TacPhone.options.get<unknown>(app, key);
+    return typeof value === 'boolean' ? value : fallback;
+}
+
+/** Finite number value of one option, or `fallback`. */
+export function readOptionNumber(app: string, key: string, fallback: number): number {
+    const value = window.TacPhone.options.get<unknown>(app, key);
+    return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+/** Subscribes to the option changes of one app; returns the unsubscribe function. */
+export function onAppOptionsChanged(
+    app: string,
+    listener: (change: AppOptionChange) => void,
+): () => void {
+    return window.TacPhone.options.onDidChange(change => {
+        if (change.app === app) {
+            listener(change);
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Test-hook gate
+// ---------------------------------------------------------------------------
+
+/**
+ * The test-hook install gate shared by the hook modules: install when the
+ * page is a Vite dev build, otherwise when the game reports debug mode
+ * (the released-build equivalent of a debug web build; false for normal
+ * players). `installedCheck` returns true when the hook is already on the
+ * page; `install` runs at most once.
+ */
+export function installTestHookWhenDevOrDebug(
+    installedCheck: () => boolean,
+    install: () => void,
+): void {
+    if (installedCheck()) {
+        return;
+    }
+
+    if (import.meta.env.DEV) {
+        install();
+        return;
+    }
+
+    window.TacPhone.gameInfo.whenReady()
+        .then(info => {
+            if (info.debug) {
+                install();
+            }
+        })
+        .catch(() => {
+            // No game info means no debug hook; nothing to do.
+        });
+}

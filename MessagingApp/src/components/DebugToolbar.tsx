@@ -1,3 +1,5 @@
+import { errorMessage } from '@ace-tacphone/api';
+
 import type { JSX } from 'react';
 import { useState } from 'react';
 
@@ -41,7 +43,7 @@ export function DebugToolbar(): JSX.Element {
             setStatus(`${label}: ${text}`);
             await refresh();
         } catch (error) {
-            setStatus(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+            setStatus(`${label}: ${errorMessage(error)}`);
         } finally {
             setBusy(false);
         }

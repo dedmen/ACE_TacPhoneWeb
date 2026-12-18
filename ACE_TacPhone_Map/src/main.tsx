@@ -2,11 +2,12 @@ import React from 'react';
 import App from './Map.tsx'
 import {
     TACPHONE_API_VERSION,
+    createAppInit,
     type AppPanelInfo,
     type AppProps,
 } from '@ace-tacphone/api';
 import { mapCommandRegistry } from './CommandRegistry.ts';
-import { registerMapOptions } from './MapOptions.ts';
+import { MAP_APP, registerMapOptions } from './MapOptions.ts';
 import { startGpsUpdateRateSync } from './MapGps/GpsUpdateRateSync.ts';
 import { installMapTestHooks } from './MapMarkers/MapTestHooks.ts';
 import { MAP_BASE_GAME_STRINGS, t } from './i18n.ts';
@@ -17,32 +18,20 @@ import './MapMarkers/MarkerNotifications.ts';
 /** Contract version this app was built against; checked by the host. */
 export const apiVersion = TACPHONE_API_VERSION;
 
-/** The schema listener registered by the previous `init()` call, if any. */
-let unregisterSchemaListener: (() => void) | null = null;
-
-/** Registers the Map options shown in the host Options panel. */
-export async function init(): Promise<void> {
-    // Labels use some base-game keys that are not in the add-on stringtable;
-    // preload them before the option schema and panels are built.
-    await window.TacPhone.localization.load(MAP_BASE_GAME_STRINGS);
-
-    registerMapOptions();
-
-    // Option labels are `t()` lookups resolved when the schema is built, so a
-    // later table change (for example an on-demand key arriving) re-registers
-    // the schema; the host keeps the values the user already chose. A dev HMR
-    // re-init runs this again, so drop the previous subscription first.
-    unregisterSchemaListener?.();
-    unregisterSchemaListener = window.TacPhone.localization.onDidChange(() => {
-        registerMapOptions();
-    });
-
-    // The saved layout (and its stored options) can arrive after init(), so the
-    // sync converges on the first option change instead of trusting one value.
-    startGpsUpdateRateSync();
-
-    installMapTestHooks();
-}
+// The host may call `init()` more than once (StrictMode, reloads); the shared
+// guard in createAppInit owns the idempotency and the onDidChange re-registration.
+export const init = createAppInit({
+    baseGameStrings: MAP_BASE_GAME_STRINGS,
+    registerOptions: registerMapOptions,
+    extra: () => {
+        // The saved layout (and its stored options) can arrive after init(), so
+        // the sync converges on the first option change instead of trusting one
+        // value.
+        startGpsUpdateRateSync();
+        installMapTestHooks();
+    },
+    label: 'Map',
+});
 
 /** GPS is the same Map widget in navigation mode. */
 function GpsApp(props: AppProps): React.JSX.Element {
@@ -52,7 +41,7 @@ function GpsApp(props: AppProps): React.JSX.Element {
 export function GetTacPhoneApps(): Array<AppPanelInfo> {
   return [
     {
-        id: "ACE_TacPhone_Map",
+        id: MAP_APP,
         appComponent: App,
         GetDefaultTitle() {
             return t('str_a3_map1');

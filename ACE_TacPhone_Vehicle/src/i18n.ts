@@ -1,6 +1,5 @@
-/** Localized text helper for the Vehicle app. */
-export const t = (key: string, ...args: Array<string | number>): string =>
-    window.TacPhone.localization.t(key, ...args);
+/** Localized text helper for the Vehicle app (the shared `t` from the contract). */
+export { t } from '@ace-tacphone/api';
 
 /**
  * Base-game stringtable keys used by the Vehicle app.

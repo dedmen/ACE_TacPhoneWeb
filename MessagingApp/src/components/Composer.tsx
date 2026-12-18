@@ -1,3 +1,5 @@
+import { errorMessage } from '@ace-tacphone/api';
+
 import type { JSX } from 'react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -85,7 +87,7 @@ export function Composer({ disabled, disabledReason, onSend }: ComposerProps): J
             }
             else setError(result.error ?? t('STR_ACE_Tacphone_Messenger_Composer_SendFailed'));
         } catch (caught) {
-            setError(caught instanceof Error ? caught.message : String(caught));
+            setError(errorMessage(caught));
         } finally {
             setSending(false);
         }

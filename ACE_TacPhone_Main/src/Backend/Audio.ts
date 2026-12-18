@@ -34,6 +34,8 @@
 // feature can mirror Arma's audio output device into the browser. The game cannot
 // report its device today (see TODO.md); nothing here discovers it.
 
+import { errorMessage } from "@ace-tacphone/api";
+
 import type { AudioApi, AudioDeviceInfo, NotificationSound, SpeechOptions } from "./Types";
 
 /** Minimum time between two sounds of the same preset, in milliseconds. */
@@ -131,10 +133,6 @@ const OfflineAudioContextCtor: typeof OfflineAudioContext | undefined = (() => {
     const audioWindow = window as unknown as WebAudioWindow;
     return audioWindow.OfflineAudioContext ?? audioWindow.webkitOfflineAudioContext;
 })();
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
 
 /** Plays one preset into any context; resolves when the last tone ended. */
 function schedulePreset(

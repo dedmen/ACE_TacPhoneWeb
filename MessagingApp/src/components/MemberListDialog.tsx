@@ -1,3 +1,5 @@
+import { errorMessage } from '@ace-tacphone/api';
+
 import type { JSX } from 'react';
 import { useState } from 'react';
 
@@ -76,7 +78,7 @@ export function MemberListDialog({ room, selfUid, onClose }: MemberListDialogPro
 
             onClose();
         } catch (caught) {
-            setError(caught instanceof Error ? caught.message : String(caught));
+            setError(errorMessage(caught));
         } finally {
             setLeaving(false);
         }
@@ -91,7 +93,7 @@ export function MemberListDialog({ room, selfUid, onClose }: MemberListDialogPro
 
             if (!result.ok) setError(result.error ?? t('STR_ACE_Tacphone_Messenger_Members_RemoveFailed'));
         } catch (caught) {
-            setError(caught instanceof Error ? caught.message : String(caught));
+            setError(errorMessage(caught));
         } finally {
             setRemoving(undefined);
         }

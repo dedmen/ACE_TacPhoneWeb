@@ -1,3 +1,2 @@
-/** Localized text helper for the SampleApp. */
-export const t = (key: string, ...args: Array<string | number>): string =>
-    window.TacPhone.localization.t(key, ...args);
+/** Localized text helper for the SampleApp (the shared `t` from the contract). */
+export { t } from '@ace-tacphone/api';

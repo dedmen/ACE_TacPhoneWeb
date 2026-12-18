@@ -6,12 +6,12 @@
 // are handed to the page-wide `logisticsModule` singleton; the panel subscribes
 // to the module itself, so pushes are handled even when no panel is mounted.
 //
-// StrictMode-safe: `init()` is idempotent (localization.load deduplicates,
-// options.register replaces, and only the first call runs the body) and
-// GetTacPhoneApps() only builds a plain panel list.
+// StrictMode-safe: `init()` is the shared createAppInit guard (double init is
+// a no-op, a failed run is retried) and GetTacPhoneApps() only builds a plain
+// panel list.
 
 import type { AppOptionDefinition, AppPanelInfo } from '@ace-tacphone/api';
-import { TACPHONE_API_VERSION } from '@ace-tacphone/api';
+import { TACPHONE_API_VERSION, createAppInit, createPushRouter } from '@ace-tacphone/api';
 
 import { LOGISTICS_PANEL_ID } from './api';
 import { logisticsModule } from './LogisticsModule';
@@ -23,16 +23,12 @@ import { APP_NAME, PUSH_COMMANDS } from './types';
 /** Contract version this app was built against; checked by the host. */
 export const apiVersion = TACPHONE_API_VERSION;
 
-// One registry per app. It is created at module load (the host imports the app
+// One router per app. It is created at module load (the host imports the app
 // before delivering any game message) and routes every push into the module,
 // so messages are handled even when no Logistics panel is mounted.
-const commandRegistry = new window.TacPhone.utils.CommandRegistry();
-
-for (const command of Object.values(PUSH_COMMANDS)) {
-    commandRegistry.register(command, (payload) => {
-        logisticsModule.handleGameMessage(payload);
-    });
-}
+const { route: routeGameMessage } = createPushRouter(Object.values(PUSH_COMMANDS), payload => {
+    logisticsModule.handleGameMessage(payload);
+});
 
 // ---------------------------------------------------------------------------
 // Options
@@ -64,31 +60,14 @@ function registerLogisticsOptions(): void {
     });
 }
 
-// The host may call `init()` more than once (StrictMode, reloads); the option
-// registration and the string preload are both idempotent.
-let initialization: Promise<void> | undefined;
-
-/**
- * One-time setup, called by the host before GetTacPhoneApps(). Idempotent, so
- * a double init (StrictMode / host re-init) is harmless.
- */
-export function init(): Promise<void> {
-    if (!initialization) {
-        initialization = (async () => {
-            // Some UI labels reuse base-game keys; load them before the option
-            // schema or a panel needs them.
-            await window.TacPhone.localization.load(LOGISTICS_BASE_GAME_STRINGS);
-            registerLogisticsOptions();
-            window.TacPhone.localization.onDidChange(() => {
-                registerLogisticsOptions();
-            });
-        })().catch(error => {
-            console.error('Logistics: app initialization failed:', error);
-        });
-    }
-
-    return initialization;
-}
+// The host may call `init()` more than once (StrictMode, reloads); the shared
+// guard in createAppInit makes both the option registration and the string
+// preload idempotent, and a failed run is retried on the next init.
+export const init = createAppInit({
+    baseGameStrings: LOGISTICS_BASE_GAME_STRINGS,
+    registerOptions: registerLogisticsOptions,
+    label: 'Logistics',
+});
 
 // ---------------------------------------------------------------------------
 // Panels
@@ -124,5 +103,5 @@ export function GetTacPhoneApps(): Array<AppPanelInfo> {
  * and the toasts all stay in sync from this one handler.
  */
 export function OnMessageFromGame(message: object): void {
-    commandRegistry.routeMessage(message as { c: string });
+    routeGameMessage(message);
 }

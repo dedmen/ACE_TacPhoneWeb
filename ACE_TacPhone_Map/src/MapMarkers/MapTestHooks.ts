@@ -5,6 +5,8 @@
 // hook is installed only in the Vite dev server or when the game reports debug
 // mode; release pages do not have it.
 
+import { installTestHookWhenDevOrDebug } from '@ace-tacphone/api';
+
 import type {
     AdvisorPrompt,
     GpsStatus,
@@ -530,24 +532,9 @@ function install(): void {
 }
 
 export function installMapTestHooks(): void {
-    if (window.__TACPHONE_MAP_TEST__) {
-        return;
-    }
-
-    if (import.meta.env.DEV) {
-        install();
-        return;
-    }
-
-    // The game-side debug flag is the released-build equivalent of a debug web
-    // build; it is false for normal players.
-    window.TacPhone.gameInfo.whenReady()
-        .then((info) => {
-            if (info.debug) {
-                install();
-            }
-        })
-        .catch(() => {
-            // No game info means no debug hook; nothing to do.
-        });
+    // Shared gate: Vite dev build, otherwise the game-side debug flag.
+    installTestHookWhenDevOrDebug(
+        () => window.__TACPHONE_MAP_TEST__ !== undefined,
+        install,
+    );
 }

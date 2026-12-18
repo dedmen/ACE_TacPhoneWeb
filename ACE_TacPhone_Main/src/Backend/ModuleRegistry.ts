@@ -13,6 +13,7 @@
 // the app or dependency module.
 
 import "es-module-shims";
+import { errorMessage } from "@ace-tacphone/api";
 import {
     APP_BUNDLE_CODEC_GZIP,
     APP_BUNDLE_MARKER,
@@ -72,10 +73,6 @@ interface FacadeEntry {
 
 /** Bare specifiers the module imports or re-exports. */
 const IMPORT_PATTERN = /(?:^|[^\w$])(?:import|export)\s*(?:[^'"]*?\bfrom\s*)?["']([^"']+)["']/g;
-
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
 
 function isBareSpecifier(specifier: string): boolean {
     return !specifier.startsWith(".")

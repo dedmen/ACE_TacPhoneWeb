@@ -1,3 +1,5 @@
+import { errorMessage } from '@ace-tacphone/api';
+
 import type { JSX } from 'react';
 import { useEffect, useState } from 'react';
 
@@ -60,7 +62,7 @@ function RoomInviteCard({ invite, joined }: { invite: RoomInviteObjectData; join
             setError(result.error ?? t('STR_ACE_Tacphone_Messenger_Invite_JoinFailed'));
             notify(t('STR_ACE_Tacphone_Messenger_Invite_JoinFailedTitle'), result.error);
         } catch (caught) {
-            const message = caught instanceof Error ? caught.message : String(caught);
+            const message = errorMessage(caught);
             setError(message);
             notify(t('STR_ACE_Tacphone_Messenger_Invite_JoinFailedTitle'), message);
         } finally {
