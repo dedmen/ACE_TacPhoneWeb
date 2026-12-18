@@ -22,6 +22,8 @@ import {
     getAllMarkers,
     getMapState,
     openMapPage,
+    parsePolyline,
+    setNativeInputValue,
     waitForMapState,
     waitForMarkerGone,
     waitForMarkerInLayer,
@@ -36,28 +38,6 @@ const POLYLINE_MEASUREMENTS_TAG = 'ace_tacphone:polyline-measurements:1';
 const POLYLINE_BUTTON = 'Draw polyline marker';
 const CUSTOM_COLOR = '#(0,1,0,0.5)';
 const MIN_ALPHA_COLOR = '#(0,1,0,0.2)';
-
-/** Sets a native input value through the prototype setter so React sees it. */
-async function setNativeInputValue(page, selector, value) {
-    await page.evaluate(({ target, next }) => {
-        const input = document.querySelector(target);
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-        if (!input || !setter) {
-            throw new Error(`Input ${target} is missing`);
-        }
-
-        setter.call(input, next);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-    }, { target: selector, next: value });
-}
-
-function parsePolyline(value) {
-    return String(value)
-        .split(';')
-        .filter((part) => part !== '')
-        .map(Number);
-}
 
 function assertPolylineCoordinates(marker, minimumPoints, label) {
     const coordinates = parsePolyline(marker[10]);

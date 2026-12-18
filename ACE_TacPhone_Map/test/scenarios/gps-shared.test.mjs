@@ -25,11 +25,12 @@ import {
     gpsCall,
     gpsT,
     openGpsPage,
+    point,
     pointAt,
     waitForGpsDebug,
     waitForTerrainBounds,
 } from '../lib/gps-page.mjs';
-import { getMapView, waitForMapViewStable } from '../lib/map-page.mjs';
+import { getMapView, near, waitForMapViewStable } from '../lib/map-page.mjs';
 
 export const name = 'gps-shared';
 export const kind = 'browser';
@@ -43,6 +44,12 @@ const LABEL = 'Shared test route';
 const CONNECTOR_M = 80;
 /** Distance from the player to the end of the shared line (metres). */
 const SHARED_M = 560;
+/**
+ * How long the shared preview holds auto-follow off. Mirrors
+ * `FOLLOW_SUSPEND_MS` in `src/MapGps/GpsModule.ts`; live suites never import
+ * app source, so it is repeated here and the two must move together.
+ */
+const FOLLOW_SUSPEND_MS = 5500;
 
 /**
  * The shared preview strokes come from the active theme palette: `accent` for
@@ -61,17 +68,6 @@ async function expectedSharedColors(page) {
         };
         return { walk: toRgba(palette.text), other: toRgba(palette.accent) };
     });
-}
-
-function near(actual, expected, tolerance, message) {
-    assert(
-        Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
-        `${message}\n  expected: ${expected} ± ${tolerance}\n  actual:   ${actual}`,
-    );
-}
-
-function point(state) {
-    return [state.position[0], state.position[1]];
 }
 
 /** Opens the shared preview through the GPS service, like Messenger does. */
@@ -195,6 +191,7 @@ export async function run({ pageUrl, options, log }) {
         log?.(`Shared payload: ${shared.distance.toFixed(0)} m walk leg, ${shared.waypoints.length / 2} waypoints`);
 
         // ---- 1. service path: preview -----------------------------------
+        const previewOpenedAt = Date.now();
         equal(await openShared(page, shared), true, 'openSharedRoute should accept the payload');
         const preview = await waitForGpsDebug(
             page,
@@ -243,7 +240,23 @@ export async function run({ pageUrl, options, log }) {
         log?.('Preview state, card and dashed theme stroke are correct');
 
         // ---- 2. discard --------------------------------------------------
+        // The preview's flyTo holds auto-follow off for FOLLOW_SUSPEND_MS. While
+        // it is held the view sits on the route; once it expires, auto-follow
+        // and any late terrain snapshot recenter the view on the player. A
+        // baseline taken before that boundary and a read after it compare two
+        // different views, so the discard looks like it moved the map by the
+        // route-to-player distance - which is what happened on the faster
+        // browser while the slower one drifted past the boundary during step 1
+        // and passed. Let the recenter happen first, then measure.
         await waitForMapViewStable(page, 'the preview fly-to to settle');
+
+        const suspendRemains = previewOpenedAt + FOLLOW_SUSPEND_MS - Date.now();
+
+        if (suspendRemains > 0) {
+            await page.waitForTimeout(suspendRemains);
+        }
+
+        await waitForMapViewStable(page, 'the view to recenter on the player after the preview fly-to');
         const beforeDiscard = await getMapView(page);
         assert(beforeDiscard, 'The Map view disappeared before the discard');
 

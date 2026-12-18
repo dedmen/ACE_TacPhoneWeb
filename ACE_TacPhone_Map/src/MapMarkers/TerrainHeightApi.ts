@@ -15,6 +15,10 @@ function isPoint(value: unknown): value is [number, number] {
  * The most positions one `GetTerrainHeight` request may carry. The game answers
  * one number per position, so a bigger batch would be a multi-megabyte reply
  * for no gain; the game side rejects requests above this count.
+ *
+ * Mirrors `TERRAIN_HEIGHT_MAX_POINTS` in `apps/map/script_component.hpp` —
+ * change both when the cap moves.
+ *
  * `resolveTerrainHeights` splits into sub-requests of
  * {@link TERRAIN_HEIGHT_REQUEST_CHUNK_SIZE}, so it never reaches the cap on its
  * own.

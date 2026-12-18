@@ -2522,9 +2522,11 @@ export class MarkerLayerManager {
         let removed = false;
 
         // The game sends deletes by name only, so remove every channel entry
-        // with that name. Marker names are normally unique anyway.
+        // with that name. Marker names are normally unique anyway. Registry
+        // keys are always channel-prefixed (`channel:name`), so only the
+        // suffix can match.
         [...this.markerRegistry.keys()].forEach((key) => {
-            if (key !== name && !key.endsWith(suffix)) {
+            if (!key.endsWith(suffix)) {
                 return;
             }
 

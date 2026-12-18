@@ -17,7 +17,7 @@ Web → game (all through `window.TacPhone.networking.Request`, `a:
 | `GetAllMarkers` | Initial snapshot; also seeds known names for notifications. |
 | `GetMarkerTypes` | Marker types, colors, icons and brushes (`CfgMarkerBrushes`). Shared across all map instances (module-scope cache in `MarkerLayers.ts`); requested once. |
 | `GetMarkerChannels` | Standard plus in-use custom channels, labels and marker-placement flags. |
-| `GetTerrainHeight` | Heights ASL for a batch of 2D positions, same order. |
+| `GetTerrainHeight` | Heights ASL for a batch of 2D positions, same order. Capped at `TERRAIN_HEIGHT_MAX_POINTS` (1024, in `apps/map/script_component.hpp`, mirrored by the web's `MAX_TERRAIN_HEIGHT_POINTS`); above it the reply is `{ ok: false, error: "too-many-positions" }` (backstop only — the web chunks its own requests). |
 | `CreateMarker` | Create a marker, or update one when `marker.name` exists. |
 | `DeleteMarker` | Delete a marker by name. |
 
@@ -52,7 +52,9 @@ The GPS panel uses a second interest, `ACE_TacPhone_Map.gps`
 the game runs a per-frame handler at the `gpsUpdateRate` option's rate
 (default 10 Hz; `GPS_UPDATE_INTERVAL`, 0.1 s, is only the compile-time
 fallback) that pushes `GPS.Update` with the player position, camera view
-direction, heading, speed and velocity, and installs `GetInMan`/`GetOutMan`
+direction, heading, speed and velocity plus the current push `interval`
+(seconds — the web derives the `gpsUpdateRate` option default from it), and
+installs `GetInMan`/`GetOutMan`
 on the player to push `GPS.VehicleChanged`. Per-frame data is never pushed
 without the interest. The per-frame handler and the vehicle handlers have
 separate idempotency guards, and `fnc_onGpsUpdate` re-arms the vehicle
@@ -72,7 +74,7 @@ exists.
 | `fnc_onMarkerCreated.sqf`, `fnc_onMarkerPosChanged.sqf`, `fnc_onMarkerDeleted.sqf` | Mission/CBA marker event handlers; push to interested clients. |
 | `fnc_onMarkerPlaced.sqf` | ACE marker-placed handler; forwards new markers to `onMarkerCreated`. |
 | `fnc_onInterestChanged.sqf` | Single interest transition handler (`[interest, active]`), one branch per interest: installs/removes exactly the marker event handlers or the GPS per-frame updater (idempotent). The GPS updater starts with the interval stored by `SetGpsUpdateRate`, falling back to `GPS_UPDATE_INTERVAL`. |
-| `fnc_onGpsUpdate.sqf` | Per-frame `GPS.Update` push (position, view, direction, speed, velocity) while a client holds `INTEREST_GPS`; re-arms the vehicle-change handlers on a respawned player. |
+| `fnc_onGpsUpdate.sqf` | Per-frame `GPS.Update` push (position, view, direction, speed, velocity, current `interval`) while a client holds `INTEREST_GPS`; re-arms the vehicle-change handlers on a respawned player. |
 | `fnc_setGpsUpdateRate.sqf` | Validates and stores the `gpsUpdateRate` value (1-60 Hz, clamped to the offered 10/30); restarts the running GPS per-frame handler with `1 / hz` so a rate change applies while the interest is held. |
 | `fnc_onGpsVehicleChanged.sqf` | Player `GetInMan`/`GetOutMan` handler; pushes `GPS.VehicleChanged` on the next frame. |
 | `fnc_getPlayerTravelMode.sqf` | Detects the local player's travel mode (`foot`/`ground`/`boat`/`air`), vehicle class, water capability and performance; also returned by the `GetPlayerTravelMode` request. |

@@ -456,7 +456,7 @@ export const GpsOverlay = forwardRef<GpsOverlayHandle, GpsOverlayProps>(function
         setSharing(true);
 
         try {
-            const result = await shareGpsRouteToMessenger(encoded.data, encoded.data.author);
+            const result = await shareGpsRouteToMessenger(encoded.data);
             if (!result.ok && !result.cancelled) {
                 setNotice('share-failed');
             }

@@ -58,6 +58,29 @@ export function readPerformance(value: unknown): VehiclePerformance {
     return performance;
 }
 
+/**
+ * True when two performance snapshots carry the same fields with the same
+ * values. All fields are primitives, so a per-field `!==` is exact.
+ */
+export function samePerformance(a: VehiclePerformance, b: VehiclePerformance): boolean {
+    if (a === b) {
+        return true;
+    }
+
+    const keys = new Set<keyof VehiclePerformance>([
+        ...(Object.keys(a) as Array<keyof VehiclePerformance>),
+        ...(Object.keys(b) as Array<keyof VehiclePerformance>),
+    ]);
+
+    for (const key of keys) {
+        if (a[key] !== b[key]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 /** Parses one `GetPlayerTravelMode` / `GPS.VehicleChanged` response. */
 export function parseVehicleChange(
     payload: unknown,

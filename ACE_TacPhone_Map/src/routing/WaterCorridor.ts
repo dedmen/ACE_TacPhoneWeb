@@ -185,9 +185,11 @@ export function mergeNearbyWaterRuns(
 }
 
 /**
- * Moves a run's endpoints out of water so the replacement can start and end
- * on land. Returns `null` when an endpoint is still water at the path end
- * (an island or a start/end in the sea), which must stay a swim.
+ * Re-anchors a run's endpoints to the first and last land vertex so the
+ * replacement can run over land. When the path itself starts or ends in
+ * water (a beach start, a pier, a sea join) the swim at that end stays
+ * forced and only the repairable part is re-anchored. Returns `null` when
+ * the run is entirely water; that must stay a swim as-is.
  */
 export function extendRunToLand(
     points: number[],

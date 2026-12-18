@@ -21,6 +21,7 @@ import {
     getMapState,
     getMapView,
     openMapPage,
+    parsePolyline,
     requestMap,
     waitForMapState,
     waitForMarkerGone,
@@ -33,6 +34,8 @@ export const description = 'Polyline context menu, vertex drag, save, cancel and
 
 const VIEWPORT = '.ol-viewport';
 const COLOR = '#(0.1,0.6,1,1)';
+/** Alpha carried by the upsert sent during edit; its arrival is the observable proof the web processed the upsert. */
+const GUARD_UPSERT_ALPHA = 0.6;
 /** Minimum time the context menu ignores taps right after it opened. */
 const MENU_OPEN_GUARD_MS = 250;
 /** Tolerance when comparing coordinates that made a round trip through SQF. */
@@ -41,13 +44,6 @@ const COORDINATE_TOLERANCE = 0.5;
 /** Resolves a localized string in the page, so assertions are language agnostic. */
 function t(page, key) {
     return page.evaluate((localizationKey) => window.TacPhone.localization.t(localizationKey), key);
-}
-
-function parsePolyline(value) {
-    return String(value)
-        .split(';')
-        .filter((part) => part !== '')
-        .map(Number);
 }
 
 function toPoints(flat) {
@@ -263,16 +259,26 @@ export async function run({ pageUrl, options, log }) {
         log?.('Polyline edit mode opened');
 
         // An incoming update for the same marker must not move the vertices.
+        // The upsert carries a different alpha (a non-geometry field), and we
+        // wait until the web has applied it to the marker. That is the
+        // observable proof the web processed the upsert — the guard lives in
+        // the web's applyUpsert — so the geometry check below is not vacuous
+        // (a fixed sleep would pass even if the upsert never arrived).
         await requestMap(page, 'CreateMarker', {
             marker: {
                 name: created,
                 shape: 'POLYLINE',
                 color: COLOR,
+                alpha: GUARD_UPSERT_ALPHA,
                 position: originalPoints[0],
                 polyline: flatPoints(originalPoints),
             },
         });
-        await page.waitForTimeout(500);
+        await waitForMapState(
+            page,
+            (state) => (state.markers.find((m) => m.name === created)?.alpha) === GUARD_UPSERT_ALPHA,
+            'the upsert alpha to be applied by the web (proof it processed the upsert)',
+        );
         const guardedState = await getMapState(page);
         assert(
             guardedState.polyline.points.length === originalPoints.length * 2,

@@ -20,11 +20,12 @@ import type TileLayer from 'ol/layer/Tile';
 import type Projection from 'ol/proj/Projection';
 import type ImageTileSource from 'ol/source/ImageTile';
 import type TileGrid from 'ol/tilegrid/TileGrid.js';
-import type { TerrainLayer } from '@ace-tacphone/api';
+import { errorMessage, type TerrainLayer } from '@ace-tacphone/api';
 
 import type { MapViewTileStats } from '../MapMarkers/MapTestHooks';
 import type { PriorityMap } from './PriorityMap';
 import {
+    compareTerrainLayerPlans,
     planTerrainLayer,
     type TerrainLayerPlan,
 } from './TerrainLayerPriority';
@@ -78,14 +79,9 @@ interface LayerSlot {
     stats: MapViewTileStats;
 }
 
-/** Orders two plans by rank, then by their position in the terrain document. */
-function comparePlans(left: TerrainLayerPlan, right: TerrainLayerPlan): number {
-    return left.rank - right.rank || left.documentIndex - right.documentIndex;
-}
-
 /** Inserts a slot into a plan-sorted list without disturbing it. */
 function insertByPlan<T extends { plan: TerrainLayerPlan }>(list: T[], entry: T): void {
-    const insertAt = list.findIndex((existing) => comparePlans(existing.plan, entry.plan) > 0);
+    const insertAt = list.findIndex((existing) => compareTerrainLayerPlans(existing.plan, entry.plan) > 0);
     if (insertAt === -1) {
         list.push(entry);
     } else {
@@ -219,7 +215,7 @@ export class TerrainLayerPipeline {
             .flatMap((layer, documentIndex) => (
                 layer ? [planTerrainLayer(layer, documentIndex)] : []
             ))
-            .sort(comparePlans)
+            .sort(compareTerrainLayerPlans)
             .map((plan) => this.createSlot(plan));
         this.lightQueue = this.slots.filter((slot) => !slot.plan.heavy);
         this.heavyQueue = this.slots.filter((slot) => slot.plan.heavy);
@@ -427,7 +423,7 @@ export class TerrainLayerPipeline {
                 }
 
                 slot.decoding = false;
-                slot.error = error instanceof Error ? error.message : String(error);
+                slot.error = errorMessage(error);
                 slot.stats.pending = false;
                 slot.stats.error = slot.error;
                 this.onStatsChanged();

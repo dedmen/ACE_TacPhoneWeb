@@ -23,11 +23,12 @@ import {
     gpsPixel,
     gpsT,
     openGpsPage,
+    point,
     pointAt,
     waitForGpsDebug,
     waitForTerrainBounds,
 } from '../lib/gps-page.mjs';
-import { getMapView, waitForMapView, waitForMapViewStable } from '../lib/map-page.mjs';
+import { getMapView, near, waitForMapView, waitForMapViewStable } from '../lib/map-page.mjs';
 
 export const name = 'gps-route';
 export const kind = 'browser';
@@ -41,19 +42,8 @@ const FIX_VELOCITY = [FIX_SPEED, 0, 0];
 const FIX_HEADING = 90;
 /** Waypoints are placed within this many resolutions of the clicked pixel. */
 const CLICK_TOLERANCE_PIXELS = 2;
-/** `followSuspendedUntil` is 5000 ms after a pan; check well inside it. */
-const FOLLOW_SUSPENSION_WINDOW_MS = 4000;
-
-function near(actual, expected, tolerance, message) {
-    assert(
-        Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
-        `${message}\n  expected: ${expected} ± ${tolerance}\n  actual:   ${actual}`,
-    );
-}
-
-function point(state) {
-    return [state.position[0], state.position[1]];
-}
+/** The product's follow-suspension duration after a pan (`FOLLOW_SUSPEND_MS`). */
+const FOLLOW_SUSPENSION_WINDOW_MS = 5000;
 
 /** Every leg of every planned route collected on the way, for the invariants. */
 function legInvariants(route, label) {
@@ -164,7 +154,8 @@ export async function run({ pageUrl, options, log }) {
                 'The debug hover readout does not show the cost',
             );
 
-            await page.getByTestId('gps-debug-panel').locator('input[type=checkbox]').nth(1).check();
+            // Target by label: a checkbox added before it must not flip the wrong overlay.
+            await page.getByTestId('gps-debug-panel').getByLabel('Height overlay').check();
             await waitForGpsDebug(
                 page,
                 (state) => state.debug?.heightLayer === true,
@@ -770,6 +761,9 @@ export async function run({ pageUrl, options, log }) {
         // Pan the map: the next fix must not recenter while follow is suspended.
         const beforePan = await getMapView(page);
         assert(beforePan, 'The Map view disappeared before panning');
+        // The suspension is set during the drag on the page clock; timestamp
+        // the drag start in-page so the check below measures the same clock.
+        const dragStartPage = await page.evaluate(() => Date.now());
         await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
         await page.mouse.down();
         await page.mouse.move(box.x + box.width * 0.4 + 120, box.y + box.height * 0.5 + 70, { steps: 10 });
@@ -780,7 +774,6 @@ export async function run({ pageUrl, options, log }) {
             'The drag did not pan the map',
         );
 
-        const dragAt = Date.now();
         const awayFix = pointAt(origin, { angleDeg: 0, distanceM: 90, bounds });
         await gpsCall(page, 'applyFix', {
             position: awayFix,
@@ -799,9 +792,13 @@ export async function run({ pageUrl, options, log }) {
             distance([afterFixView.x, afterFixView.y], [panned.x, panned.y]) < 2,
             'The map recentered while auto-follow was suspended by the drag',
         );
+        // The product suspends follow for 5 s from the drag on its own clock;
+        // the test-process Date.now() would include the pan settle and the
+        // waitForGpsDebug poll, so the bound fails spuriously on slow machines.
+        const checkAtPage = await page.evaluate(() => Date.now());
         assert(
-            Date.now() - dragAt < FOLLOW_SUSPENSION_WINDOW_MS,
-            'The follow-suspension check took too long (the suspension lasts 5 s)',
+            checkAtPage - dragStartPage < FOLLOW_SUSPENSION_WINDOW_MS,
+            'The follow-suspension check ran longer than the product suspension window (5 s)',
         );
         log?.('A manual pan suspends auto-follow for the next fix');
 
@@ -1032,7 +1029,7 @@ export async function run({ pageUrl, options, log }) {
                 false,
             ));
         } else {
-            log?.('No ground route for the synthetic auto-repath case; skipped');
+            log?.('No air route for the synthetic auto-repath case; skipped');
         }
 
         // ---- 8. route layers after Clear -------------------------------
@@ -1082,6 +1079,12 @@ export async function run({ pageUrl, options, log }) {
             throw new Error(`The GPS page raised uncaught errors: ${consoleErrors.join(' | ')}`);
         }
     } finally {
+        // Unsubscribe from the route events service and drop the recording globals.
+        await page.evaluate(() => {
+            window.__TACPHONE_GPS_UNSUBSCRIBE__?.();
+            delete window.__TACPHONE_GPS_UNSUBSCRIBE__;
+            delete window.__TACPHONE_GPS_EVENTS__;
+        }).catch(() => {});
         await page.evaluate(() => window.TacPhone.options.set(
             'ACE_TacPhone_Map',
             'gpsAutoRepath',

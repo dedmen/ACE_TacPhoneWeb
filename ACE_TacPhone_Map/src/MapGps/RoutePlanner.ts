@@ -59,8 +59,6 @@ import { distanceBetween } from './SharedRoute';
 import { buildRouteGeometry } from './RouteSplice';
 import { RouteCostField } from './RouteCostField';
 
-export { legSpeed } from '../routing/SpeedModel';
-
 /** Preferred clearance from water on repaired foot legs, metres. */
 const WATER_BUFFER_M = 3;
 /** Water fragments shorter than this are a raster sliver, not a real crossing. */
@@ -208,7 +206,6 @@ export class RoutePlanner {
             : null;
     }
 
-    /** Replaces the terrain snapshot and drops parsed SVG data. */
     /** True when the terrain snapshot already contains the roads layer. */
     public hasRoadLayer(): boolean {
         return this.masks.hasLayer('roads');

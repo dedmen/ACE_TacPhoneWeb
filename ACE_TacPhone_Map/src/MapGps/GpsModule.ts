@@ -16,18 +16,19 @@
  * thin public delegators that forward to the probe. It never renders React;
  * the overlay subscribes through {@link GpsModuleCallbacks.onStateChange}.
  *
- * Player tracking data comes from the game at 10 Hz:
+ * Player tracking data comes from the game at the configured rate
+ * (10 or 30 Hz):
  *
  * ```
  * { a: 'ACE_TacPhone_Map', c: 'GPS.Update',
- *   position, view, direction, speed, velocity }
+ *   position, view, direction, speed, velocity, interval }
  * ```
  *
  * Vehicle changes arrive as `GPS.VehicleChanged` and are debounced because
  * `GetOutMan` + `GetInMan` fire back to back when switching vehicles.
  */
 
-import type { TerrainData } from '@ace-tacphone/api';
+import type { TerrainData, ThemePalette } from '@ace-tacphone/api';
 import type OlMap from 'ol/Map';
 import Feature from 'ol/Feature';
 import Point from 'ol/geom/Point';
@@ -45,13 +46,12 @@ import type {
 } from '../api';
 import { mapCommandRegistry } from '../CommandRegistry';
 import { withAlpha } from '../MapTheme';
-import { t } from '../i18n';
 import {
     registerGpsTestProbe,
     unregisterGpsTestProbe,
     type MapGpsTestProbe,
 } from '../MapMarkers/MapTestHooks';
-import { onGpsSettingsChanged, readGpsSettings, type GpsSettings } from '../MapOptions';
+import { MAP_APP, noteGpsIntervalFromGame, onGpsSettingsChanged, readGpsSettings, type GpsSettings } from '../MapOptions';
 import { DEBUG_OVERLAY_ALPHA } from './GpsDebugOverlay';
 import type {
     ActiveRoute,
@@ -70,7 +70,7 @@ import { remainingEta } from '../routing/RouteMetrics';
 import type { RouteLegHoverInfo } from '../routing/RouteLegInfo';
 import { DeviationTracker } from '../routing/DeviationTracker';
 import { JunctionTracker } from '../routing/JunctionTracker';
-import { parseVehicleChange, VehicleChangeDebouncer } from '../routing/VehicleChange';
+import { parseVehicleChange, samePerformance, VehicleChangeDebouncer } from '../routing/VehicleChange';
 import {
     buildRouteGeometry,
     projectionAlong,
@@ -99,8 +99,6 @@ import { GpsDebugProbe } from './GpsDebugProbe';
 /** Game-side GPS interest; must match INTEREST_GPS in the game add-on. */
 export const GPS_INTEREST = 'ACE_TacPhone_Map.gps';
 
-const MAP_APP = 'ACE_TacPhone_Map';
-
 const FOLLOW_SUSPEND_MS = 5000;
 
 /** Player marker SVG, built from the active palette at module construction. */
@@ -114,6 +112,28 @@ function playerIconUrl(): string {
     ].join('');
 
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * Style of the traveled-route trail. A pale core alone vanishes on light
+ * terrain and a dark casing alone on dark terrain, so the trail draws a dark
+ * casing under a pale core. Cached per palette object: a theme switch
+ * repaints on the next frame without a listener.
+ */
+let behindRouteStyleCache: { palette: ThemePalette; style: Style[] } | null = null;
+function behindRouteStyle(): Style[] {
+    const palette = window.TacPhone.theme.palette();
+    if (!behindRouteStyleCache || behindRouteStyleCache.palette !== palette) {
+        behindRouteStyleCache = {
+            palette,
+            style: [
+                new Style({ stroke: new Stroke({ color: withAlpha(palette.black, 0.45), width: 5 }) }),
+                new Style({ stroke: new Stroke({ color: withAlpha(palette.text, 0.8), width: 2 }) }),
+            ],
+        };
+    }
+
+    return behindRouteStyleCache.style;
 }
 
 /** Callbacks the React overlay provides. */
@@ -188,7 +208,7 @@ export class GpsModule implements MapGpsTestProbe {
         rotation: 0,
     });
     private readonly playerFeature = new Feature(new Point([0, 0]));
-    public readonly legStyles = new Map<string, Style>();
+    public readonly legStyles = new Map<string, Style | Style[]>();
     public readonly waypointStyles: Style[] = [];
 
     private readonly unregisterUpdate: () => void;
@@ -329,12 +349,7 @@ export class GpsModule implements MapGpsTestProbe {
         this.routeBehindLayer = new VectorLayer<VectorSource>({
             source: this.routeBehindSource,
             zIndex: 29,
-            style: new Style({
-                stroke: new Stroke({
-                    color: withAlpha(window.TacPhone.theme.palette().text, 0.22),
-                    width: 3,
-                }),
-            }),
+            style: behindRouteStyle,
         });
         this.routeLayer = new VectorLayer<VectorSource>({ source: this.routeSource, zIndex: 30 });
         this.sharedLayer = new VectorLayer<VectorSource>({ source: this.sharedSource, zIndex: 28 });
@@ -1090,6 +1105,17 @@ export class GpsModule implements MapGpsTestProbe {
         const previousDetected = this.detectedMode;
         const performance = parsed.performance;
 
+        // The game re-sends the state it already has (a GetInMan echo or a
+        // burst that collapsed to the current vehicle); applying it would
+        // only recalculate the route and flash the status for nothing.
+        if (fromEvent
+            && detected === this.detectedMode
+            && parsed.vehicleClass === this.vehicleClass
+            && parsed.waterCapable === this.waterCapable
+            && samePerformance(performance, this.performance)) {
+            return;
+        }
+
         this.detectedMode = detected;
         this.vehicleClass = parsed.vehicleClass;
         this.waterCapable = parsed.waterCapable;
@@ -1141,6 +1167,13 @@ export class GpsModule implements MapGpsTestProbe {
         }
 
         const update = payload as Record<string, unknown>;
+
+        // The push reports the game's effective interval; the gpsUpdateRate
+        // option default follows it (the SQF define is the source of truth).
+        if (isFiniteNumber(update.interval) && update.interval > 0) {
+            noteGpsIntervalFromGame(update.interval);
+        }
+
         const position = readPoint(update.position);
         if (!position) {
             return;
@@ -1281,16 +1314,5 @@ export class GpsModule implements MapGpsTestProbe {
 // Route geometry helpers live in ./RouteSplice (game-free, unit tested).
 // ---------------------------------------------------------------------------
 
-/** Kept so the route panel can show a localized label for the current mode. */
-export function travelModeLabel(mode: TravelMode): string {
-    switch (mode) {
-        case 'foot':
-            return t('STR_ACE_Tacphone_Map_Gps_Mode_Foot');
-        case 'ground':
-            return t('STR_ACE_Tacphone_Map_Gps_Mode_Ground');
-        case 'boat':
-            return t('str_a3_cfgvehicles_abandonedboats_base_f0');
-        case 'air':
-            return t('str_dn_aircraft');
-    }
-}
+/** Localized travel-mode label; lives in GpsRouteChatObject (browser-free). */
+export { travelModeLabel } from './GpsRouteChatObject';

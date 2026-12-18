@@ -22,6 +22,7 @@ import {
     getAllMarkers,
     getMapState,
     getMapView,
+    near,
     openMapPage,
     parseArmaColor,
     requestMap,
@@ -37,13 +38,6 @@ export const description = 'Channel layers: visibility, custom RGBA; multiplayer
 const INACTIVE_CHANNEL_ALPHA = 0.45;
 const CUSTOM_COLOR = '#(0.2,0.4,0.6,0.8)';
 const CUSTOM_COLOR_ALPHA = 0.8;
-
-function near(actual, expected, tolerance, message) {
-    assert(
-        Math.abs(actual - expected) <= tolerance,
-        `${message}\n  expected: ${expected} ± ${tolerance}\n  actual:   ${actual}`,
-    );
-}
 
 /** Finds the layer-switcher row for a channel label and its control ids. */
 async function findChannelRows(page, labels) {

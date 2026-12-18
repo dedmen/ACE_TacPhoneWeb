@@ -20,13 +20,16 @@
 import { GPS_SERVICE, MAP_SERVICE, type GpsApi, type MapFocusMarkerOptions } from './api';
 import { t } from './i18n';
 import { formatSharedSummary } from './MapGps/GpsFormat';
+import { MAP_APP } from './MapOptions';
 import {
     GPS_ROUTE_OBJECT_KIND,
     GPS_ROUTE_OBJECT_VERSION,
     buildGpsRouteAction,
     readGpsRouteObjectData,
+    travelModeLabel,
     type GpsRouteObjectData,
 } from './MapGps/GpsRouteChatObject';
+import { sharedRoutePrimaryMode } from './MapGps/SharedRoute';
 import {
     POSITION_OBJECT_KIND,
     formatPosition,
@@ -42,11 +45,8 @@ export const MESSENGER_PANEL_ID = 'Messaging';
 /** Service name registered by the Messenger panel. */
 export const MESSENGER_SERVICE = 'messenger';
 
-/** App name of this app, used for notification icons. */
-export const MAP_APP_NAME = 'ACE_TacPhone_Map';
-
-/** Panel id of this app, used as the routing target of a marker action. */
-export const MAP_PANEL_ID = 'ACE_TacPhone_Map';
+/** Panel id of the primary Map panel, used as the routing target of a marker action. */
+export const MAP_PANEL_ID = MAP_APP;
 
 /** Chat object kind of a shared map marker. */
 export const MARKER_OBJECT_KIND = 'map.marker';
@@ -429,19 +429,14 @@ export function registerMarkerObjectRenderer(): () => void {
 // MapGps/GpsRouteChatObject.ts (browser-free, unit-tested against the real
 // producer); this file adds the preview and the Messenger send flow.
 
-function modeLabel(mode: string): string {
-    if (mode === 'foot') return t('STR_ACE_Tacphone_Map_Gps_Mode_Foot');
-    if (mode === 'boat') return t('str_a3_cfgvehicles_abandonedboats_base_f0');
-    if (mode === 'air') return t('str_dn_aircraft');
-    return t('STR_ACE_Tacphone_Map_Gps_Mode_Ground');
-}
-
 function buildGpsRoutePreview(data: GpsRouteObjectData): ChatObjectPreview {
     const waypointCount = Math.floor(data.waypoints.length / 2);
     const waypoints = waypointCount === 1
         ? t('STR_ACE_Tacphone_Map_Gps_Shared_Waypoints_One', waypointCount)
         : t('STR_ACE_Tacphone_Map_Gps_Shared_Waypoints_Other', waypointCount);
-    const mode = modeLabel(data.legs[0]?.mode ?? 'ground');
+    // The in-map preview card uses the same rule (first non-walk leg), so the
+    // Messenger card and the map panel never disagree about the mode.
+    const mode = travelModeLabel(sharedRoutePrimaryMode(data));
     return {
         title: data.label || t('STR_ACE_Tacphone_Map_Gps_Shared_Title'),
         subtitle: formatSharedSummary(mode, data.distance, waypoints),
@@ -451,32 +446,24 @@ function buildGpsRoutePreview(data: GpsRouteObjectData): ChatObjectPreview {
     };
 }
 
-export function buildGpsRouteChatObject(data: unknown, author: string): ChatObject {
+export function buildGpsRouteChatObject(data: unknown): ChatObject {
+    // The only caller (`shareGpsRouteToMessenger`) rejects invalid data before
+    // calling this, so `data` is a decoded route here.
     const route = readGpsRouteObjectData(data);
-    const payload: GpsRouteObjectData = route ?? {
-        v: 1,
-        origin: [0, 0],
-        waypoints: [],
-        legs: [],
-        distance: 0,
-        eta: null,
-        author,
-        createdAt: 0,
-    };
-    const preview = route ? buildGpsRoutePreview(route) : {
-        title: t('STR_ACE_Tacphone_Map_Gps_Shared_Unavailable'),
-    };
+    if (!route) {
+        throw new Error('This route cannot be shared.');
+    }
 
     return {
         kind: GPS_ROUTE_OBJECT_KIND,
         version: GPS_ROUTE_OBJECT_VERSION,
-        data: payload,
-        preview,
-        action: buildGpsRouteAction(payload),
+        data: route,
+        preview: buildGpsRoutePreview(route),
+        action: buildGpsRouteAction(route),
     };
 }
 
-export async function shareGpsRouteToMessenger(data: unknown, author: string): Promise<ShareResult> {
+export async function shareGpsRouteToMessenger(data: unknown): Promise<ShareResult> {
     // A route that does not validate here would be stored as an empty card, so
     // the share fails instead of sending a broken object.
     if (!readGpsRouteObjectData(data)) {
@@ -488,7 +475,7 @@ export async function shareGpsRouteToMessenger(data: unknown, author: string): P
         throw new Error('Messenger is not available.');
     }
 
-    return api.shareObject(buildGpsRouteChatObject(data, author));
+    return api.shareObject(buildGpsRouteChatObject(data));
 }
 
 const gpsRouteObjectRenderer: MessengerObjectRenderer = {

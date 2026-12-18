@@ -570,8 +570,10 @@ export class GpsRoutes {
         }
     }
 
-    private routeStyle(kind: RouteLegKind, mode: TravelMode, passable = true): Style {
-        const key = `${mode}:${kind}:${passable ? 'ok' : 'blocked'}`;
+    private routeStyle(kind: RouteLegKind, mode: TravelMode, passable = true): Style | Style[] {
+        // The variant is part of the key: a theme switch mid-session must not
+        // keep serving styles baked from the previous palette.
+        const key = `${window.TacPhone.theme.variant()}:${mode}:${kind}:${passable ? 'ok' : 'blocked'}`;
         const cached = this.m.legStyles.get(key);
         if (cached) {
             return cached;
@@ -586,14 +588,24 @@ export class GpsRoutes {
             air: palette.textMuted,
         };
         const dashed = !passable || kind === 'walk' || kind === 'air';
+        const width = passable ? (mode === 'air' ? 2 : 4) : 5;
+        const lineDash = dashed ? [8, 6] : undefined;
 
-        const style = new Style({
-            stroke: new Stroke({
-                color: passable ? colors[kind] : palette.danger,
-                width: passable ? (mode === 'air' ? 2 : 4) : 5,
-                lineDash: dashed ? [8, 6] : undefined,
+        // The muted palette colours wash out on light terrain, so every leg
+        // draws a dark casing underneath (casing first = drawn first). The
+        // casing repeats the dash pattern so dashed legs stay dashed.
+        const style: Style | Style[] = [
+            new Style({
+                stroke: new Stroke({ color: withAlpha(palette.black, 0.45), width: width + 3, lineDash }),
             }),
-        });
+            new Style({
+                stroke: new Stroke({
+                    color: passable ? colors[kind] : palette.danger,
+                    width,
+                    lineDash,
+                }),
+            }),
+        ];
 
         this.m.legStyles.set(key, style);
         return style;

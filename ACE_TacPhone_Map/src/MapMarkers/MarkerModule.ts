@@ -537,6 +537,30 @@ export class MarkerModule {
         return pixels.length > 0 ? pixels : null;
     }
 
+    /**
+     * Debug-only: whether the context menu's hit test finds this marker at a
+     * viewport pixel. Unlike `getMarkerPixels` (a pure coordinate transform),
+     * this goes through the last rendered frame, so it stays false until the
+     * marker's icon has loaded and the layer has drawn it.
+     */
+    public hitTestMarker(name: string, pixel: [number, number]): boolean {
+        const feature = this.map.forEachFeatureAtPixel(
+            pixel,
+            (candidate) => {
+                if (isShapeMarker(candidate.get('shape'))) {
+                    return undefined;
+                }
+                return candidate;
+            },
+            {
+                layerFilter: (layer) => this.manager.isMarkerLayer(layer),
+                hitTolerance: 6,
+            },
+        );
+
+        return feature !== undefined && this.manager.getMarkerName(feature) === name;
+    }
+
     /** Debug-only live state for the browser tests. */
     public getMapDebugState(): MapDebugState {
         const previewColors = this.polylineDrawing.getDebugColors();

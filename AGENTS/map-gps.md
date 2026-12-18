@@ -95,6 +95,20 @@ The route summary's ETA always shows the route's own expected estimate
 (`remainingEta`), so it stays meaningful while the player is standing still;
 it only falls back to `--` when there is no route or no remaining ETA.
 
+## Line styling
+
+GPS lines take their colours from the active `theme.palette()`, but the terrain
+underneath is game art and stays light in most missions, so every route leg and
+the traveled-path trail draw a semi-transparent dark casing (`palette.black` at
+0.45) under the coloured stroke: the leg colours (`ok`/`warn`/`text`/`accent`/
+`textMuted` per leg kind, `danger` when blocked) stay readable on light terrain
+while the pale core stays readable on dark terrain. The trail behind the player
+is the same casing under a `palette.text` core at 0.8 alpha; before the field
+palette it was a single faint slate stroke that vanished on light terrain.
+The leg-style cache is keyed by theme variant and the trail style is cached per
+palette object, so switching the display variant repaints both without
+remounting the GPS session.
+
 ## Debug hooks
 
 `window.__TACPHONE_MAP_TEST__` (dev builds or `gameInfo.debug`) exposes the

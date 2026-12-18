@@ -2,58 +2,51 @@
  * Pure `map.gps_route` chat-object contract.
  *
  * The Messenger bridge (`MessagingBridge.ts`) wraps this with the preview and
- * the send flow, but the kind/version/data/action shape lives here, free of
- * browser imports, so the unit tier can assert the real producer instead of
- * mirroring it as a literal.
+ * the send flow. The payload shape and the decoder live in `SharedRoute.ts`
+ * (the producer); this module re-exports the kind and version under the
+ * chat-object names, delegates validation to `decodeSharedRoute`, and carries
+ * the travel-mode label the previews share. Stays free of browser imports
+ * (`t()` is only called at call time), so the unit tier can assert the real
+ * producer instead of mirroring it as a literal.
  */
 
+import {
+    decodeSharedRoute,
+    SHARED_ROUTE_KIND,
+    SHARED_ROUTE_VERSION,
+    type SharedRouteData,
+} from './SharedRoute';
 import { GPS_SERVICE } from '../api';
+import { t } from '../i18n';
+import type { TravelMode } from '../routing/RouteTypes';
 
-/** Chat object kind of a shared GPS route. */
-export const GPS_ROUTE_OBJECT_KIND = 'map.gps_route';
+/** Chat object kind of a shared GPS route (the one `map.gps_route` constant). */
+export const GPS_ROUTE_OBJECT_KIND = SHARED_ROUTE_KIND;
 
 /** Version of the `map.gps_route` payload. */
-export const GPS_ROUTE_OBJECT_VERSION = 1;
+export const GPS_ROUTE_OBJECT_VERSION = SHARED_ROUTE_VERSION;
 
-interface GpsRouteObjectLeg {
-    mode: string;
-    kind: string;
-    points: number[];
-    eta: number;
-}
-
-export interface GpsRouteObjectData {
-    v: number;
-    origin: [number, number];
-    waypoints: number[];
-    legs: GpsRouteObjectLeg[];
-    distance: number;
-    eta: number | null;
-    author: string;
-    createdAt: number;
-    label?: string;
-    vehicle?: unknown;
-}
+/** Payload of a `map.gps_route` chat object (the shared-route data). */
+export type GpsRouteObjectData = SharedRouteData;
 
 /** Accepts a payload the Map app produced; null when it cannot be decoded. */
-export function readGpsRouteObjectData(value: unknown): GpsRouteObjectData | null {
-    if (!value || typeof value !== 'object') return null;
-    const data = value as Partial<GpsRouteObjectData>;
-    if (data.v !== 1) return null;
-    if (!Array.isArray(data.origin) || data.origin.length < 2) return null;
-    if (!Number.isFinite(data.origin[0]) || !Number.isFinite(data.origin[1])) return null;
-    if (!Array.isArray(data.waypoints) || data.waypoints.length < 2) return null;
-    if (!data.waypoints.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
-    if (!Array.isArray(data.legs) || data.legs.length === 0) return null;
-    for (const leg of data.legs) {
-        if (!leg || typeof leg !== 'object') return null;
-        if (!Array.isArray(leg.points) || leg.points.length < 4) return null;
-        if (!leg.points.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+export function readGpsRouteObjectData(value: unknown): SharedRouteData | null {
+    const result = decodeSharedRoute(value);
+    return result.ok ? result.data : null;
+}
+
+/** Localized label of one travel mode; the single mapping both previews use. */
+export function travelModeLabel(mode: TravelMode): string {
+    switch (mode) {
+        case 'foot':
+            return t('STR_ACE_Tacphone_Map_Gps_Mode_Foot');
+        case 'ground':
+            return t('STR_ACE_Tacphone_Map_Gps_Mode_Ground');
+        case 'boat':
+            return t('str_a3_cfgvehicles_abandonedboats_base_f0');
+        case 'air':
+            return t('str_dn_aircraft');
     }
-    if (typeof data.distance !== 'number' || !Number.isFinite(data.distance)) return null;
-    if (typeof data.author !== 'string') return null;
-    if (typeof data.createdAt !== 'number' || !Number.isFinite(data.createdAt)) return null;
-    return data as GpsRouteObjectData;
 }
 
 /**

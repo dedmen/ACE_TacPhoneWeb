@@ -5,7 +5,8 @@
  * The script-side helpers are debug-only (`Debug.PrepareBoat`,
  * `Debug.PrepareWaterVehicle`). The Web UI finds the road/water/road waypoints
  * through `gps.findWaterRouteWaypoints`, using the same terrain/road data as the
- * route planner.
+ * route planner. The spawned vehicles are despawned again at scenario end
+ * (`Debug.Eval`), so a failed run leaves no leftovers for the next scenario.
  *
  *   $env:TACPHONE_GPS_INTERACTIVE = '1'
  *   npm run test:gps-interactive -- --scenario gps-water-interactive --slow
@@ -47,7 +48,11 @@ export async function run({ pageUrl, options, log }) {
         headed: true,
         slowMo: options?.slow ?? 0,
         log,
+        // A human is about to get into the spawned boat; the player may still be moving.
+        quiescence: false,
     });
+
+    const spawnedNetIds = [];
 
     try {
         await gpsCall(page, 'setLiveUpdates', true);
@@ -61,6 +66,7 @@ export async function run({ pageUrl, options, log }) {
             searchRadius: 4000,
         });
         assert(boat?.ok, `Debug.PrepareBoat failed: ${JSON.stringify(boat)}`);
+        spawnedNetIds.push(boat.vehicle);
         log?.(`Boat ${boat.class} spawned at water ${boat.water.join(',')}, shore ${boat.player.join(',')}`);
 
         announce('Get into the spawned boat. The test waits until the GPS detects boat mode.');
@@ -111,6 +117,7 @@ export async function run({ pageUrl, options, log }) {
             position: roadway.playerStart,
         });
         assert(vehicle?.ok, `Debug.PrepareWaterVehicle failed: ${JSON.stringify(vehicle)}`);
+        spawnedNetIds.push(vehicle.vehicle);
         log?.(`Water vehicle ${vehicle.class} spawned at ${vehicle.position.join(',')}`);
 
         const teleported = await requestApp(page, 'main', 'GetPlayerPos');
@@ -156,6 +163,30 @@ export async function run({ pageUrl, options, log }) {
     } finally {
         await gpsCall(page, 'stopNavigation').catch(() => {});
         await gpsCall(page, 'clearWaypoints').catch(() => {});
+        // Despawn the vehicles the scenario created; leftovers would pollute
+        // the shared game for the next scenario (a parked boat next to the
+        // player, a truck in the water). Runs on the game through Debug.Eval;
+        // a missing debug build only logs, it does not fail the run.
+        if (spawnedNetIds.length > 0) {
+            const despawnCode = [
+                `private _netIds = [${spawnedNetIds.map((id) => JSON.stringify(String(id))).join(', ')}];`,
+                'private _removed = 0;',
+                '{ private _u = netIdToUnit _x; if (!isNull _u) then {',
+                '    if (driver _u == player) then { moveOut player };',
+                '    deleteVehicle _u;',
+                '    _removed = _removed + 1;',
+                '} } forEach _netIds;',
+                '_removed',
+            ].join(' ');
+            const despawned = await requestApp(page, 'main', 'Debug.Eval', {
+                codeB64: Buffer.from(despawnCode, 'utf8').toString('base64'),
+            }).catch(() => null);
+            if (despawned?.ok === true) {
+                log?.(`Despawned ${despawned.result} test vehicle(s)`);
+            } else {
+                log?.(`Could not despawn the test vehicles (${JSON.stringify(despawned)}); they remain in the scene`);
+            }
+        }
         await page.close().catch(() => {});
         await browser.close().catch(() => {});
     }

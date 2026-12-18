@@ -4,7 +4,7 @@ Three tiers for `ACE_TacPhone_Map`:
 
 | Scenario | Kind | Needs |
 | --- | --- | --- |
-| `gps-speed`, `gps-splice`, `gps-advisor`, `gps-payload`, `gps-routing`, `gps-water-corridor`, `gps-leg-info`, `gps-update-rate-sync`, `gps-coverage`, `map-pick`, `terrain-layer-priority` | Unit (`test/unit/`) | Node only |
+| `gps-speed`, `gps-splice`, `gps-advisor`, `gps-payload`, `position-chat-object`, `gps-routing`, `road-network`, `gps-water-corridor`, `gps-coverage`, `gps-leg-info`, `gps-update-rate-sync`, `terrain-layer-priority`, `map-pick`, `measurement-labels`, `marker-import-export`, `shape-geometry` | Unit (`test/unit/`) | Node only |
 | `marker-protocol` | Node WebSocket | Arma + TacPhone web host on port 8001 |
 | `gps-protocol` | Node WebSocket | Arma + web host; the `map.gps_route` half needs a `__A3_DEBUG__` game |
 | `marker-channels` | Playwright browser | Arma + host page + installed Chrome channel (multiplayer adds active-channel checks) |
@@ -62,7 +62,9 @@ documented exception: it imports browser-free app modules through
   (second channel, active-channel radio, inactive dimming) were skipped.
 - `gps-shared-messenger` and the Messenger half of `gps-protocol` need a
   `__A3_DEBUG__` game (fake players and `Messaging.Debug.Status`); they skip
-  cleanly otherwise. `gps-shared-messenger` leaves one test room in the session.
+  cleanly otherwise. `gps-shared-messenger` deletes its test room again at the
+  end (removing every participant deletes the room); a run that fails before
+  the delete reaches the server leaves it behind.
 - `gps-interactive` needs a human who can get into a vehicle and drive, plus
   `TACPHONE_GPS_INTERACTIVE=1` (or `--opt-in`). It is never part of `test:map`.
 
@@ -215,9 +217,14 @@ test/
 │   ├── gps-water-corridor.unit.mjs   # water runs, corridor bounds, detour guard
 │   ├── gps-leg-info.unit.mjs         # hover leg speed/time and next-waypoint span
 │   ├── gps-payload.unit.mjs          # map.gps_route contract + loader guard
+│   ├── position-chat-object.unit.mjs # map.position payload contract
+│   ├── road-network.unit.mjs         # road graph: A*, DDA crossings, node queries
 │   ├── gps-coverage.unit.mjs         # debouncer, formatters, heights, snap, limit paths
 │   ├── gps-update-rate-sync.unit.mjs # update-rate option sync with the game
 │   ├── map-pick.unit.mjs             # pick-mode target resolution
+│   ├── measurement-labels.unit.mjs   # screen-space declutter of measurement labels
+│   ├── marker-import-export.unit.mjs # TacControl marker file schema round trip
+│   ├── shape-geometry.unit.mjs       # shape size parsing + rect/ellipse geometry
 │   └── terrain-layer-priority.unit.mjs # terrain rank/LOD planning
 ├── benchmark/
 │   ├── tile-size.mjs                 # opt-in terrain tile-size crop benchmark

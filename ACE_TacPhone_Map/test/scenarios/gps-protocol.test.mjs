@@ -27,9 +27,11 @@
 import { gzipSync, gunzipSync } from 'node:zlib';
 
 import { assert, deepEqual, equal, isBoolean, isNumber, isObject, oneOf } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { evalInGame } from '../../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
 import { skip } from '../../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { WsClient, WsTimeoutError } from '../../../ACE_TacPhone_Main/test/lib/ws-client.mjs';
 import { closeGamePhonePanels, waitForInterests } from '../../../ACE_TacPhone_Main/test/lib/game-phone.mjs';
+import { near } from '../lib/map-page.mjs';
 
 export const name = 'gps-protocol';
 export const kind = 'node';
@@ -48,17 +50,19 @@ const MIN_PUSH_INTERVAL_MS = 80;
 const RATE_SAMPLES = 5;
 /** Silence window after releasing the interest (> 10 expected intervals). */
 const SILENCE_MS = 1200;
+/**
+ * Grace for the tick that was already in flight when the interest was released.
+ * The handler pushes every ~0.1 s, so the last tick before `onInterestChanged`
+ * removes it can still be on the wire when the release reply arrives; clearing
+ * the queue at that instant and then measuring would count that push as proof
+ * the handler is stuck. Draining it keeps the assertion about what it claims to
+ * measure - a genuinely stuck handler keeps pushing and still fails.
+ */
+const IN_FLIGHT_DRAIN_MS = 400;
 /** Keys `GetPlayerTravelMode` promises for a vehicle. */
 const PERFORMANCE_KEYS = ['maxSpeedKmh', 'massKg', 'engineHealth', 'widthM', 'lengthM', 'simulation'];
 /** Property that marks a compressed chat object on the wire. */
 const ENVELOPE_KEY = '__tacphoneObject';
-
-function near(actual, expected, tolerance, message) {
-    assert(
-        Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
-        `${message}\n  expected: ${expected} ± ${tolerance}\n  actual:   ${actual}`,
-    );
-}
 
 /**
  * Builds the same envelope `objectCodec.encodeChatObjectsForStorage()` produces:
@@ -358,17 +362,55 @@ async function checkGpsInterest(client, log, { allowSilence = true } = {}) {
 
         const span = stamps[stamps.length - 1] - stamps[0];
         const average = span / (RATE_SAMPLES - 1);
+        // The per-push lower bound is the real assertion; an upper bound on the
+        // wall time to collect the pushes would fail under load (other sessions
+        // driving the shared game) for reasons unrelated to the app.
         assert(
             average >= MIN_PUSH_INTERVAL_MS,
             `GPS.Update arrived every ${average.toFixed(0)} ms; the interval must be at least ${MIN_PUSH_INTERVAL_MS} ms`,
         );
-        assert(span <= 3000, `Collecting ${RATE_SAMPLES} GPS.Update pushes took ${span} ms (expected < 3000)`);
         log?.(`GPS.Update rate: ${RATE_SAMPLES} pushes in ${span} ms (${average.toFixed(0)} ms average)`);
+
+        // ---- re-arm state loss: the PFH must survive undefined vars ----------
+        // Regression: fnc_onGpsUpdate read ace_tacphone_Map_gpsVehicleEventUnit
+        // and ..._Handlers unguarded. A player that was still null when the
+        // interest was activated leaves both unassigned, and every tick then
+        // died with a script error instead of re-arming and pushing. (The
+        // orphaned first handler set stays on the player; it is interest-gated
+        // and cannot push after the release below.)
+        let lostState = null;
+        try {
+            lostState = await evalInGame(client, [
+                'ace_tacphone_Map_gpsVehicleEventUnit = nil;',
+                'ace_tacphone_Map_gpsVehicleEventHandlers = nil;',
+                'true',
+            ].join('\n'));
+        } catch {
+            lostState = null;
+        }
+
+        if (!lostState || lostState.ok === false) {
+            log?.(`Debug.Eval unavailable (${lostState?.error || 'no result'}); the re-arm state-loss check is skipped`);
+        } else {
+            // Clear only after the state loss, so every queued push is proof
+            // that the per-frame handler survived it.
+            client.clearPushes([GPS_COMMAND]);
+            const afterLoss = await client.waitForPush(GPS_COMMAND, (push) => Array.isArray(push?.position), 5000);
+            assertGpsUpdate(afterLoss);
+
+            const reArmed = await evalInGame(client, '!(isNil "ace_tacphone_Map_gpsVehicleEventUnit")');
+            equal(reArmed?.result, true, 'The GPS re-arm path did not reassign the vehicle event unit after losing it');
+            log?.('GPS.Update survived a lost re-arm state and re-armed the vehicle handlers');
+        }
 
         // ---- release: the per-frame handler must stop --------------------
         const released = await setInterest(false);
         equal(released?.ok, true, `Interest.Set active=false failed: ${JSON.stringify(released)}`);
 
+        // Let the tick that was already running finish and land, then start the
+        // queue empty - otherwise an in-flight push from before the release is
+        // read as a handler that never stopped.
+        await new Promise((resolve) => setTimeout(resolve, IN_FLIGHT_DRAIN_MS));
         client.clearPushes([GPS_COMMAND]);
         let silence = null;
 

@@ -18,6 +18,7 @@ import { assert, equal, oneOf } from '../../../ACE_TacPhone_Main/test/lib/assert
 import { launchHostPage, requestApp } from '../../../ACE_TacPhone_Main/test/lib/host-page.mjs';
 import { skip } from '../../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import {
+    distance,
     getGpsDebug,
     gpsPixel,
     gpsT,
@@ -40,10 +41,6 @@ const STATIONARY_TOLERANCE_M = 5;
 const MOVING_TOLERANCE_M = 25;
 /** Context-menu timeout after a right click on a marker. */
 const CONTEXT_MENU_WAIT_MS = 750;
-
-function distance2d(left, right) {
-    return Math.hypot(left[0] - right[0], left[1] - right[1]);
-}
 
 export async function run({ pageUrl, options, log }) {
     const host = await launchHostPage({
@@ -100,7 +97,7 @@ export async function run({ pageUrl, options, log }) {
             'GetPlayerPos did not return a position array',
         );
         const tolerance = fixed.speed > 0.5 ? MOVING_TOLERANCE_M : STATIONARY_TOLERANCE_M;
-        const fixOffset = distance2d(fixed.position, playerPosition);
+        const fixOffset = distance(fixed.position, playerPosition);
         assert(
             fixOffset <= tolerance,
             `The GPS fix is ${fixOffset.toFixed(1)} m from GetPlayerPos (allowed ${tolerance} m)`,
@@ -111,10 +108,10 @@ export async function run({ pageUrl, options, log }) {
         // pull the view back to the player on the next fix.
         const centered = await waitForMapView(
             page,
-            (view) => distance2d([view.x, view.y], fixed.position) <= (fixed.speed > 0.5 ? 50 : 25),
+            (view) => distance([view.x, view.y], fixed.position) <= (fixed.speed > 0.5 ? 50 : 25),
             'the GPS view to center on the player',
         );
-        log?.(`GPS view centered ${distance2d([centered.x, centered.y], fixed.position).toFixed(1)} m from the player`);
+        log?.(`GPS view centered ${distance([centered.x, centered.y], fixed.position).toFixed(1)} m from the player`);
 
         const headingText = await page.getByTestId('gps-heading').textContent();
         if (fixed.heading === null) {

@@ -45,4 +45,5 @@ export const MAP_BASE_GAME_STRINGS: readonly string[] = [
     'str_dn_forest',
     'str_disp_close',
     'str_hc_menu_wpadd',
+    'str_support_done',
 ];

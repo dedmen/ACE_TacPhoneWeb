@@ -10,7 +10,9 @@
  */
 
 import { assert, deepEqual, equal, includes, isString, isType } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { evalInGame } from '../../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
 import { skip } from '../../../ACE_TacPhone_Main/test/lib/skip.mjs';
+import { colorToHex, findMarker, near, parseArmaColor } from '../lib/map-page.mjs';
 
 export const name = 'marker-protocol';
 export const kind = 'node';
@@ -19,44 +21,26 @@ export const description = 'Marker types/channels, custom RGBA colors, 256-char 
 const MAP_APP = 'ACE_TacPhone_Map';
 const MAX_MARKER_TEXT_LENGTH = 256;
 
-/** Parses an Arma `#(r,g,b,a)` custom marker color. */
-function parseCustomColor(value) {
-    const match = /^#\(\s*([0-9.]+)\s*,\s*([0-9.]+)\s*,\s*([0-9.]+)(?:\s*,\s*([0-9.]+))?\s*\)$/.exec(value);
-    if (!match) {
-        return null;
-    }
-
-    return {
-        r: Number(match[1]),
-        g: Number(match[2]),
-        b: Number(match[3]),
-        a: match[4] === undefined ? 1 : Number(match[4]),
-    };
-}
-
-function near(actual, expected, tolerance, message) {
-    assert(
-        Math.abs(actual - expected) <= tolerance,
-        `${message}\n  expected: ${expected} ± ${tolerance}\n  actual:   ${actual}`,
-    );
-}
-
-/** rgb[4] from GetMarkerTypes as a CSS hex string (same conversion as the app). */
-function colorToHex(rgba) {
-    const [r, g, b, a] = rgba;
-    const toHex = (value) => Math.round(Number(value) * 255).toString(16).padStart(2, '0');
-    return `#${toHex(r)}${toHex(g)}${toHex(b)}${toHex(a)}`;
-}
+/**
+ * Engine ground truth for the custom-channel check (Debug.Eval: macro-free,
+ * ends in a value). The scenario's eval path compiles raw (no HEMTT
+ * preprocessing), so this string must carry no SQF comments.
+ */
+const CHANNEL_TRUTH_CODE = [
+    'private _rows = [];',
+    '{',
+    '    private _info = _x;',
+    '    private _channelNum = (_forEachIndex + 1) call BIS_fnc_radioChannelIDToChannelNum;',
+    '    _rows pushBack [_channelNum, _info param [5, false], _info param [1, ""]];',
+    '} forEach radioChannelInfo true;',
+    '_rows',
+].join('\n');
 
 async function getMarkers(client) {
     const reply = await client.request('GetAllMarkers', {}, { app: MAP_APP });
     isType(reply, 'object', 'GetAllMarkers must return an object');
     assert(Array.isArray(reply.markers), 'GetAllMarkers reply is missing the markers array');
     return reply.markers;
-}
-
-function findMarker(markers, markerName) {
-    return markers.find((marker) => Array.isArray(marker) && marker[0] === markerName);
 }
 
 export async function run({ client, log }) {
@@ -153,6 +137,93 @@ export async function run({ client, log }) {
             'Every channel entry must be [id, label, mapMarkersEnabled]',
         );
 
+        // Regression: radioChannelInfo clamps out-of-range ids to the first/
+        // last custom channel, so probing all 50 ids fabricates duplicates;
+        // the SQF must enumerate in-use channels and map ids back to channel
+        // numbers instead.
+        log?.('GetMarkerChannels custom channels against the engine ground truth');
+        let channelTruth = null;
+        try {
+            channelTruth = await evalInGame(client, CHANNEL_TRUTH_CODE);
+        } catch {
+            channelTruth = null;
+        }
+
+        if (!channelTruth || channelTruth.ok === false || !Array.isArray(channelTruth.result)) {
+            log?.(`Debug.Eval unavailable (${channelTruth?.error || 'no result'}); the custom-channel ground truth check is skipped`);
+        } else {
+            const inUseRows = channelTruth.result.filter((row) => row[1] === true);
+
+            for (const [channelNumber, , label] of inUseRows) {
+                const entry = channels.find((channel) => Array.isArray(channel) && channel[0] === channelNumber);
+                assert(entry, `GetMarkerChannels misses in-use channel ${channelNumber}: ${JSON.stringify(channels)}`);
+                equal(
+                    entry[1],
+                    label === '' ? `Channel ${channelNumber}` : label,
+                    `GetMarkerChannels reports the wrong label for channel ${channelNumber}`,
+                );
+            }
+
+            const inUseNumbers = new Set(inUseRows.map((row) => row[0]));
+            for (const channel of channels) {
+                if (!Array.isArray(channel) || channel[0] <= 5) {
+                    continue;
+                }
+                assert(
+                    inUseNumbers.has(channel[0]),
+                    `GetMarkerChannels reports channel ${channel[0]}, which the engine does not consider in use`,
+                );
+            }
+
+            log?.(`Custom channel ground truth: ${inUseRows.length} in-use channel(s) all reported correctly`);
+        }
+
+        // Regression: fnc_onMarkerPosChanged read the never-initialized
+        // ignoreMarkerUpdate GVAR unguarded. Before the first web-side marker
+        // creation on this machine, any marker move (mission script, Zeus, ACE
+        // map drag) aborted the handler with a script error instead of pushing
+        // the Marker.Upsert.
+        log?.('Marker.Upsert for an engine-side marker move before any web-side create');
+        const markersInterest = 'ACE_TacPhone_Map.markers';
+        const setMarkersInterest = (active) => client.request(
+            'Interest.Set',
+            { interest: markersInterest, active },
+            { app: 'main' },
+        );
+        const movedMarkerName = created[0];
+
+        const markersAcquired = await setMarkersInterest(true);
+        equal(markersAcquired?.ok, true, `Interest.Set for ${markersInterest} failed: ${JSON.stringify(markersAcquired)}`);
+
+        try {
+            // Reset the flag to its pre-first-create state (undefined) and move
+            // the marker engine-side, bypassing fnc_createMarker.
+            const moved = await evalInGame(client, [
+                'ace_tacphone_Map_ignoreMarkerUpdate = nil;',
+                `private _moved = "${movedMarkerName}";`,
+                '_moved setMarkerPosLocal [1234.5, 6789.9];',
+                'true',
+            ].join('\n'));
+
+            if (!moved || moved.ok === false) {
+                log?.(`Debug.Eval unavailable (${moved?.error || 'no result'}); the marker-move regression check is skipped`);
+            } else {
+                // The predicate filters stale queued upserts by the new position.
+                const movePush = await client.waitForPush('Marker.Upsert', (push) => (
+                    push?.c === 'Marker.Upsert'
+                    && Array.isArray(push.marker)
+                    && push.marker[0] === movedMarkerName
+                    && Array.isArray(push.marker[4])
+                    && Math.abs(push.marker[4][0] - 1234.5) < 0.01
+                ), 5000);
+                equal(movePush.a, MAP_APP, 'The marker-move push must be sent by the Map app');
+                assert(movePush.marker.length >= 10, 'The marker-move push carries a malformed marker tuple');
+                log?.(`Marker.Upsert arrived for the engine-side move of ${movedMarkerName}`);
+            }
+        } finally {
+            await setMarkersInterest(false).catch(() => undefined);
+        }
+
         // ---- custom RGBA colors (Arma 3 2.20+) -------------------------
         log?.('CreateMarker with a custom #(r,g,b,a) color');
         // The game marker name uses a coarse timestamp; two creates in one tick
@@ -173,7 +244,7 @@ export async function run({ client, log }) {
 
         const customStored = findMarker(await getMarkers(client), customReply.name);
         assert(customStored, 'GetAllMarkers does not contain the custom-color marker');
-        const storedCustom = parseCustomColor(customStored[2]);
+        const storedCustom = parseArmaColor(customStored[2]);
         if (!storedCustom) {
             skip(
                 `The installed PBO stored the marker color as "${customStored[2]}" instead of #(r,g,b,a); ` +
@@ -196,7 +267,7 @@ export async function run({ client, log }) {
 
         const updatedStored = findMarker(await getMarkers(client), customReply.name);
         assert(updatedStored, 'GetAllMarkers lost the marker after the color update');
-        const parsedUpdated = parseCustomColor(updatedStored[2]);
+        const parsedUpdated = parseArmaColor(updatedStored[2]);
         assert(parsedUpdated, `The updated color is not #(r,g,b,a): ${updatedStored[2]}`);
         near(parsedUpdated.r, 1, 0.01, 'Updated red component is wrong');
         near(parsedUpdated.g, 0, 0.01, 'Updated green component is wrong');

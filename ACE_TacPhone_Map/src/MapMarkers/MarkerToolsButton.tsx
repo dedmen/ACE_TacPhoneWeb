@@ -33,7 +33,6 @@ export function MarkerToolsButton({
     onClose,
 }: MarkerToolsButtonProps): React.JSX.Element {
     const containerRef = useRef<HTMLDivElement>(null);
-    const buttonRef = useRef<HTMLButtonElement>(null);
     const openedAtRef = useRef(0);
     const pressedRef = useRef<string | null>(null);
 
@@ -158,7 +157,6 @@ export function MarkerToolsButton({
                 </div>
             )}
             <button
-                ref={buttonRef}
                 type="button"
                 className={`${MenuStyle.tools_btn}${open ? ` ${MenuStyle.active}` : ''}`}
                 aria-label={t('STR_ACE_Tacphone_Map_MarkerTools_Title')}

@@ -14,8 +14,9 @@
  * checked by capturing the outgoing `SendMessage` request; the Messenger store
  * itself always holds decoded objects (see `objectCodec.ts`).
  *
- * The created room and its message stay in the session (the scenario never
- * resets the Messenger database, so a running mission keeps its other rooms).
+ * The created room is deleted again at the end (removing every participant
+ * empties the room, which the server drops); a run that fails before the
+ * delete can reach the server leaves it behind for inspection.
  *
  *   $env:TACPHONE_TEST_URL = 'http://localhost:5173/'
  *   npm run test:map -- --scenario gps-shared-messenger --slow
@@ -35,6 +36,7 @@ import {
     gpsT,
     GPS_PANEL_ID,
     openGpsPage,
+    point,
     pointAt,
     waitForGpsDebug,
     waitForTerrainBounds,
@@ -57,8 +59,27 @@ function escapeRegExp(value) {
     return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function point(state) {
-    return [state.position[0], state.position[1]];
+/**
+ * Deletes the scenario's room through `RemoveParticipants`: removing every
+ * participant empties the room, which deletes it from the server maps.
+ * Returns the removal result, or null when the room (or the debug store) is
+ * already gone.
+ */
+async function deleteRoomByName(page, roomName) {
+    const found = await page.evaluate((name) => {
+        const state = window.__messengerStore?.getSnapshot?.();
+        const room = state?.rooms?.find((entry) => entry.name === name);
+        return room ? { id: room.id, uids: room.participants.map((entry) => entry.uid) } : null;
+    }, roomName).catch(() => null);
+
+    if (!found) {
+        return null;
+    }
+
+    return requestApp(page, 'Messaging', 'RemoveParticipants', {
+        roomId: found.id,
+        playerUids: found.uids,
+    });
 }
 
 export async function run({ pageUrl, options, log }) {
@@ -68,6 +89,8 @@ export async function run({ pageUrl, options, log }) {
         slowMo: options?.slow ?? 0,
         log,
     });
+
+    let roomName = null;
 
     try {
         // ---- Messenger next to the GPS panel ---------------------------
@@ -113,7 +136,7 @@ export async function run({ pageUrl, options, log }) {
             await collapseDebug.click();
         }
 
-        const roomName = `TacPhone GPS route ${Date.now()}`;
+        roomName = `TacPhone GPS route ${Date.now()}`;
         await page.getByRole('button', { name: 'New chat' }).first().click();
         const createDialog = page.getByRole('dialog', { name: 'New chat' });
         await createDialog.waitFor({ state: 'visible', timeout: 10000 });
@@ -286,12 +309,16 @@ export async function run({ pageUrl, options, log }) {
         await card.waitFor({ state: 'visible', timeout: DIALOG_TIMEOUT_MS });
         await card.click();
 
-        // `policy: 'ask'` can show the host target chooser even with one GPS panel.
-        await page.waitForTimeout(800);
+        // `policy: 'ask'` can show the host target chooser even with one GPS
+        // panel. Wait for it with a bound instead of a blind sleep: it never
+        // appears on some layouts, and a fixed pause is a race on slow machines.
         const chooser = page.locator(`button[title*="${GPS_PANEL_ID}"]`);
-        if (await chooser.count() > 0) {
+        try {
+            await chooser.first().waitFor({ state: 'visible', timeout: 1500 });
             await chooser.first().click();
             log?.('Picked the GPS panel in the target chooser');
+        } catch {
+            // No chooser: the shared card resolved to the GPS panel directly.
         }
 
         const author = await page.evaluate(() => window.TacPhone.gameInfo.get()?.playerId ?? '');
@@ -331,6 +358,23 @@ export async function run({ pageUrl, options, log }) {
         }
     } finally {
         await page.evaluate(() => window.__tacphoneRestoreRequest?.()).catch(() => {});
+        // Leave no room behind on success; on a failure the delete still runs
+        // and only logs when the store or the room is already gone.
+        if (roomName) {
+            const removed = await deleteRoomByName(page, roomName)
+                .catch((error) => { log?.(`Room deletion failed: ${error.message}`); return null; });
+            if (removed?.ok) {
+                log?.(`Deleted the test room (${removed.removed} participant(s))`);
+                await page.waitForFunction(
+                    (name) => !(window.__messengerStore?.getSnapshot?.()?.rooms ?? [])
+                        .some((entry) => entry.name === name),
+                    roomName,
+                    { timeout: 5000 },
+                ).catch(() => log?.(`The deleted room ${roomName} is still in the store snapshot`));
+            } else if (removed !== null) {
+                log?.(`The test room could not be deleted (it stays in the session): ${JSON.stringify(removed)}`);
+            }
+        }
         await gpsCall(page, 'discardSharedRoute').catch(() => {});
         await gpsCall(page, 'stopNavigation').catch(() => {});
         await gpsCall(page, 'clearWaypoints').catch(() => {});

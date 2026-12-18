@@ -24,6 +24,7 @@ import {
     getGpsDebug,
     gpsCall,
     openGpsPage,
+    point,
     pointAt,
     waitForGpsDebug,
     waitForTerrainBounds,
@@ -70,10 +71,6 @@ function sleep(milliseconds) {
 
 function say(message) {
     console.log(`\n${message}`);
-}
-
-function point(state) {
-    return [state.position[0], state.position[1]];
 }
 
 /** Expected ground speed from the planned route, or the vehicle fallback (m/s). */
@@ -171,6 +168,8 @@ export async function run({ pageUrl, options, log }) {
         headed: true,
         slowMo: options?.slow ?? 0,
         log,
+        // A human is about to get into a vehicle; the player may still be moving.
+        quiescence: false,
     });
 
     let previousRepathOption = null;

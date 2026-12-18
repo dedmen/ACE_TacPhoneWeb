@@ -2,7 +2,7 @@ import React, { createRef, type RefObject } from 'react'
 import styles from './styles.module.scss'
 
 import "ol/ol.css";
-import type { AppProps, TerrainData, TerrainLayer, TerrainLayerProgress } from '@ace-tacphone/api';
+import { errorMessage, type AppProps, type TerrainData, type TerrainLayer, type TerrainLayerProgress } from '@ace-tacphone/api';
 import { View } from 'ol';
 import type { ViewOptions } from 'ol/View.js';
 import VectorLayer from 'ol/layer/Vector';
@@ -66,11 +66,18 @@ const INITIAL_TERRAIN_EXTENT: [number, number, number, number] = [0, 0, 30720, 3
 /**
  * One terrain request per page: the game terrain does not change while the
  * page is open, and a StrictMode double-mount (or a second Map panel) would
- * otherwise queue a duplicate `LoadGameTerrain` on the game side. Callers
- * that join an in-flight load wait for its final payload; only the initiating
- * instance receives the incremental progress layers.
+ * otherwise queue a duplicate `LoadGameTerrain` on the game side. Panels that
+ * join an in-flight load subscribe to its progress stream, so every mounted
+ * panel renders the incremental layers as they arrive (each listener guards
+ * itself with its own load token); a failed load is dropped so a later mount
+ * can retry.
  */
-let sharedTerrainLoad: Promise<TerrainData> | null = null;
+interface SharedTerrainLoad {
+    promise: Promise<TerrainData>;
+    /** Progress listeners, one per panel that joined this load. */
+    progressListeners: Set<(progress: TerrainLayerProgress) => void>;
+}
+let sharedTerrainLoad: SharedTerrainLoad | null = null;
 
 /**
  * Temporary outline used by `flyTo({ highlight: true })`. It is built from the
@@ -116,6 +123,8 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
     private map: PriorityMap | null = null;
     private terrainPipeline: TerrainLayerPipeline | null = null;
     private terrainLoadToken = 0;
+    /** This panel's listener on the shared terrain load's progress stream. */
+    private sharedTerrainProgress: ((progress: TerrainLayerProgress) => void) | null = null;
     private terrainViewReady = false;
     private lastTerrainTileEventAt = 0;
 
@@ -326,17 +335,29 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
 
         // Join the in-flight request when one exists instead of firing a
         // second; a failed load is dropped so a later mount can retry.
-        const load = (sharedTerrainLoad ??= window.TacPhone.networking
-            .LoadGameTerrain(
+        const shared = sharedTerrainLoad ??= {
+            promise: window.TacPhone.networking.LoadGameTerrain(
                 { drawTreeObjects: false, layerMountains: true, simpleRoads: true },
                 (progress) => {
-                    if (this.map && loadToken === this.terrainLoadToken) {
-                        this.receiveTerrainLayer(progress);
+                    // Fan the progress out to every panel that joined this
+                    // load; each listener guards itself with its own token.
+                    for (const listener of sharedTerrainLoad?.progressListeners ?? []) {
+                        listener(progress);
                     }
                 },
-            ));
+            ),
+            progressListeners: new Set(),
+        };
 
-        void load
+        const onProgress = (progress: TerrainLayerProgress): void => {
+            if (this.map && loadToken === this.terrainLoadToken) {
+                this.receiveTerrainLayer(progress);
+            }
+        };
+        shared.progressListeners.add(onProgress);
+        this.sharedTerrainProgress = onProgress;
+
+        void shared.promise
             .then((terrain) => {
                 if (!this.map || loadToken !== this.terrainLoadToken) {
                     return;
@@ -865,6 +886,10 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
         this.pendingInitialFit = false;
 
         this.terrainLoadToken += 1;
+        if (this.sharedTerrainProgress && sharedTerrainLoad) {
+            sharedTerrainLoad.progressListeners.delete(this.sharedTerrainProgress);
+        }
+        this.sharedTerrainProgress = null;
         this.terrainSource = null;
 
         // Dispose the pipeline while the map is still attached: it has to
@@ -901,7 +926,7 @@ class App extends React.Component<AppProps & { mode?: 'map' | 'gps' }, MapState>
         }
 
         this.setState({
-            terrainError: error instanceof Error ? error.message : String(error),
+            terrainError: errorMessage(error),
         });
     }
 

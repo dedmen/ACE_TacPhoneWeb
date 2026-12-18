@@ -4,7 +4,7 @@
 // (256 mobile, 512 otherwise). Presets are stateless shortcuts that write several
 // individual values at once.
 
-import type { AppOptionDefinition, AppOptionPreset } from "@ace-tacphone/api";
+import { onAppOptionsChanged, readOptionBool, readOptionChoice, readOptionNumber, type AppOptionDefinition, type AppOptionPreset } from "@ace-tacphone/api";
 import { t } from './i18n';
 
 /** App name used as the options registration key. */
@@ -28,6 +28,57 @@ export const GPS_UPDATE_RATES = [10, 30] as const;
 
 export type GpsUpdateRate = (typeof GPS_UPDATE_RATES)[number];
 
+/** Fallback rate until the game reports its effective interval (Hz). */
+const GPS_RATE_FALLBACK: GpsUpdateRate = 10;
+
+/**
+ * Effective GPS.Update interval in seconds, as the game reports it in each
+ * push. The SQF define is the source of truth for the push rate, so the
+ * `gpsUpdateRate` option default follows it; a stored value always wins.
+ */
+let gpsIntervalFromGame: number | undefined;
+
+/**
+ * Default for the `gpsUpdateRate` option: the game's pushed interval snapped
+ * to the offered rates, or 10 Hz before the first push.
+ */
+export function defaultGpsUpdateRate(): GpsUpdateRate {
+    if (gpsIntervalFromGame === undefined) {
+        return GPS_RATE_FALLBACK;
+    }
+
+    // The game reports a rounded interval (0.0333 for 30 Hz), so snap to the
+    // nearest offered rate instead of matching an exact product.
+    let best = GPS_RATE_FALLBACK;
+    let bestDistance = Infinity;
+    const hz = 1 / gpsIntervalFromGame;
+    for (const rate of GPS_UPDATE_RATES) {
+        const distance = Math.abs(rate - hz);
+        if (distance < bestDistance) {
+            best = rate;
+            bestDistance = distance;
+        }
+    }
+    return best;
+}
+
+/**
+ * Remembers the interval pushed with GPS.Update. When it changes the derived
+ * default, the schema is re-registered (stored values are kept) so the
+ * Options panel offers the game's rate as the default.
+ */
+export function noteGpsIntervalFromGame(intervalSeconds: number): void {
+    if (!Number.isFinite(intervalSeconds) || intervalSeconds <= 0) {
+        return;
+    }
+    if (intervalSeconds === gpsIntervalFromGame) {
+        return;
+    }
+
+    gpsIntervalFromGame = intervalSeconds;
+    registerMapOptions();
+}
+
 /** GPS settings read from the shared Map option schema. */
 export interface GpsSettings {
     rotateWithPlayer: boolean;
@@ -39,28 +90,23 @@ export interface GpsSettings {
 }
 
 export function readGpsSettings(): GpsSettings {
-    const rotate = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsRotateWithPlayer);
-    const auto = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsAutoRepath);
-    const speech = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsSpeech);
-    const rate = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.gpsUpdateRate);
+    const fallback = defaultGpsUpdateRate();
+    const rate = readOptionNumber(MAP_APP, MAP_OPTION_KEYS.gpsUpdateRate, fallback);
 
     return {
-        rotateWithPlayer: typeof rotate === "boolean" ? rotate : true,
-        autoRepath: typeof auto === "boolean" ? auto : false,
+        rotateWithPlayer: readOptionBool(MAP_APP, MAP_OPTION_KEYS.gpsRotateWithPlayer, true),
+        autoRepath: readOptionBool(MAP_APP, MAP_OPTION_KEYS.gpsAutoRepath, false),
         // ON keeps the current test behaviour; the final default is still an
         // open decision (TODO.md, GPS section).
-        speech: typeof speech === "boolean" ? speech : true,
-        updateRate: typeof rate === "number" && (GPS_UPDATE_RATES as readonly number[]).includes(rate)
+        speech: readOptionBool(MAP_APP, MAP_OPTION_KEYS.gpsSpeech, true),
+        updateRate: (GPS_UPDATE_RATES as readonly number[]).includes(rate)
             ? rate as GpsUpdateRate
-            : 10,
+            : fallback,
     };
 }
 
 export function onGpsSettingsChanged(listener: (settings: GpsSettings) => void): () => void {
-    return window.TacPhone.options.onDidChange(change => {
-        if (change.app === MAP_APP)
-            listener(readGpsSettings());
-    });
+    return onAppOptionsChanged(MAP_APP, () => listener(readGpsSettings()));
 }
 
 /**
@@ -254,7 +300,7 @@ const MAP_OPTIONS = (): readonly AppOptionDefinition[] => [
         label: t('STR_ACE_Tacphone_Map_Gps_Options_UpdateRate_Label'),
         description: t('STR_ACE_Tacphone_Map_Gps_Options_UpdateRate_Desc'),
         type: "select",
-        default: 10,
+        default: defaultGpsUpdateRate(),
         choices: [
             { label: t('STR_ACE_Tacphone_Map_Gps_Options_UpdateRate_10'), value: 10 },
             { label: t('STR_ACE_Tacphone_Map_Gps_Options_UpdateRate_30'), value: 30 },
@@ -314,39 +360,29 @@ export function registerMapOptions(): void {
     });
 }
 
-function readChoice<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
-    const value = window.TacPhone.options.get<unknown>(MAP_APP, key);
-    return typeof value === "string" && (allowed as readonly string[]).includes(value)
-        ? value as T
-        : fallback;
-}
-
-function readNumber(key: string, fallback: number): number {
-    const value = window.TacPhone.options.get<unknown>(MAP_APP, key);
-    return typeof value === "number" && Number.isFinite(value) ? value : fallback;
-}
-
 /** Reads and validates the current Map settings. */
 export function readMapRenderSettings(): MapRenderSettings {
-    const terrainQuality = readChoice<TerrainQuality>(
+    const terrainQuality = readOptionChoice<TerrainQuality>(
+        MAP_APP,
         MAP_OPTION_KEYS.terrainQuality,
         ["low", "balanced", "high"],
         "balanced",
     );
     const profile = QUALITY_PROFILES[terrainQuality];
 
-    const tileCacheSize = readNumber(MAP_OPTION_KEYS.tileCacheSize, 48);
-    const requestedTileSize = readNumber(MAP_OPTION_KEYS.tileSize, defaultTerrainTileSize());
+    const tileCacheSize = readOptionNumber(MAP_APP, MAP_OPTION_KEYS.tileCacheSize, 48);
+    const requestedTileSize = readOptionNumber(MAP_APP, MAP_OPTION_KEYS.tileSize, defaultTerrainTileSize());
     const tileSize = (TERRAIN_TILE_SIZE_CHOICES as readonly number[]).includes(requestedTileSize)
         ? requestedTileSize
         : defaultTerrainTileSize();
-    const tilePreload = readNumber(MAP_OPTION_KEYS.tilePreload, 0);
-    const pixelRatioChoice = readChoice<PixelRatioChoice>(
+    const tilePreload = readOptionNumber(MAP_APP, MAP_OPTION_KEYS.tilePreload, 0);
+    const pixelRatioChoice = readOptionChoice<PixelRatioChoice>(
+        MAP_APP,
         MAP_OPTION_KEYS.pixelRatio,
         ["device", "1.5", "1"],
         "device",
     );
-    const smoothScaling = window.TacPhone.options.get<unknown>(MAP_APP, MAP_OPTION_KEYS.smoothScaling);
+    const smoothScaling = readOptionBool(MAP_APP, MAP_OPTION_KEYS.smoothScaling, true);
 
     const devicePixelRatio = typeof window.devicePixelRatio === "number" && window.devicePixelRatio > 0
         ? window.devicePixelRatio
@@ -365,14 +401,11 @@ export function readMapRenderSettings(): MapRenderSettings {
         tileCacheSize: effectiveTileCacheSize(tileCacheSize, tileSize),
         pixelRatio: Math.max(1, pixelRatio),
         tilePreload: Math.min(2, Math.max(0, Math.round(tilePreload))),
-        smoothScaling: typeof smoothScaling === "boolean" ? smoothScaling : true,
+        smoothScaling,
     };
 }
 
 /** Calls `listener` with fresh settings after any Map option changes. */
 export function onMapRenderSettingsChanged(listener: (settings: MapRenderSettings) => void): () => void {
-    return window.TacPhone.options.onDidChange(change => {
-        if (change.app === MAP_APP)
-            listener(readMapRenderSettings());
-    });
+    return onAppOptionsChanged(MAP_APP, () => listener(readMapRenderSettings()));
 }

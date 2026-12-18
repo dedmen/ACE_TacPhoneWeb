@@ -10,7 +10,7 @@
  */
 
 import { assert, deepEqual, equal, isType } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
-import { openMapPage, parseArmaColor } from '../lib/map-page.mjs';
+import { openMapPage, parseArmaColor, setNativeInputValue } from '../lib/map-page.mjs';
 
 export const name = 'marker-ui';
 export const kind = 'browser';
@@ -30,21 +30,6 @@ const CUSTOM_POPOVER = '[data-testid="marker-color-custom-popover"]';
 const SEARCH_INPUT = '[data-testid="select-menu-search"]';
 const POLYLINE_PICKER = '[data-testid="polyline-color-picker"]';
 const MAX_MARKER_TEXT_LENGTH = 256;
-
-/** Sets a native input value through the prototype setter so React sees it. */
-async function setNativeInputValue(page, selector, value) {
-    await page.evaluate(({ target, next }) => {
-        const input = document.querySelector(target);
-        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
-        if (!input || !setter) {
-            throw new Error(`Input ${target} is missing`);
-        }
-
-        setter.call(input, next);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-    }, { target: selector, next: value });
-}
 
 async function measureDialog(page) {
     return page.locator(DIALOG).evaluate((element) => ({
@@ -257,35 +242,43 @@ async function checkSelectMenuOpensUpwards(page, log) {
     });
 
     const trigger = page.locator('#select-up-test-trigger');
-    await trigger.click();
-    const menu = page.locator('#select-up-test-trigger-menu');
-    await menu.waitFor({ state: 'visible', timeout: 5000 });
 
-    const geometry = await page.evaluate(() => {
-        const triggerRect = document.getElementById('select-up-test-trigger').getBoundingClientRect();
-        const menuRect = document.querySelector('#select-up-test-trigger-menu').getBoundingClientRect();
-        return {
-            triggerTop: triggerRect.top,
-            triggerBottom: triggerRect.bottom,
-            menuTop: menuRect.top,
-            menuBottom: menuRect.bottom,
-        };
-    });
+    try {
+        await trigger.click();
+        const menu = page.locator('#select-up-test-trigger-menu');
+        await menu.waitFor({ state: 'visible', timeout: 5000 });
 
-    assert(
-        geometry.menuBottom <= geometry.triggerTop + 2,
-        `A SelectMenu near the viewport bottom did not open upwards: menu bottom ${geometry.menuBottom}, trigger top ${geometry.triggerTop}`,
-    );
-    assert(
-        geometry.menuTop < geometry.triggerTop,
-        `A SelectMenu near the viewport bottom opened below the trigger: menu top ${geometry.menuTop}, trigger top ${geometry.triggerTop}`,
-    );
+        const geometry = await page.evaluate(() => {
+            const triggerRect = document.getElementById('select-up-test-trigger').getBoundingClientRect();
+            const menuRect = document.querySelector('#select-up-test-trigger-menu').getBoundingClientRect();
+            return {
+                triggerTop: triggerRect.top,
+                triggerBottom: triggerRect.bottom,
+                menuTop: menuRect.top,
+                menuBottom: menuRect.bottom,
+            };
+        });
 
-    await page.keyboard.press('Escape');
-    await page.evaluate(() => {
-        window.__selectUpTestRoot?.unmount();
-        document.getElementById('select-up-test')?.remove();
-    });
+        assert(
+            geometry.menuBottom <= geometry.triggerTop + 2,
+            `A SelectMenu near the viewport bottom did not open upwards: menu bottom ${geometry.menuBottom}, trigger top ${geometry.triggerTop}`,
+        );
+        assert(
+            geometry.menuTop < geometry.triggerTop,
+            `A SelectMenu near the viewport bottom opened below the trigger: menu top ${geometry.menuTop}, trigger top ${geometry.triggerTop}`,
+        );
+    } finally {
+        // Always unmount the test root and remove its host: a leftover fixed
+        // overlay (z-index 5000) would sit over the panel and skew the
+        // assertions of the scenarios that run afterwards in this page.
+        await page.keyboard.press('Escape').catch(() => {});
+        await page.evaluate(() => {
+            window.__selectUpTestRoot?.unmount();
+            delete window.__selectUpTestRoot;
+            document.getElementById('select-up-test')?.remove();
+        }).catch(() => {});
+    }
+
     log?.('SelectMenu opened upwards near the viewport bottom');
 }
 
@@ -296,6 +289,10 @@ export async function run({ pageUrl, options, log }) {
         slowMo: options?.slow ?? 0,
         log,
     });
+
+    // Markers this scenario creates; deleted again in the finally so a
+    // mid-run failure leaves nothing behind in the shared game.
+    const createdMarkers = [];
 
     try {
         // ---- dropdown scrollbar / portal --------------------------------
@@ -618,6 +615,7 @@ export async function run({ pageUrl, options, log }) {
         await page.locator(DIALOG).waitFor({ state: 'detached', timeout: 10000 });
 
         const storedUiMarker = await waitForGameMarker(page, uniqueLabel);
+        createdMarkers.push(storedUiMarker[0]);
         const storedCustom = parseArmaColor(storedUiMarker[2]);
         assert(
             storedCustom,
@@ -636,18 +634,6 @@ export async function run({ pageUrl, options, log }) {
             storedUiMarker[0],
             { timeout: 15000 },
         );
-
-        await page.evaluate((name) => window.TacPhone.networking.Request({
-            a: 'ACE_TacPhone_Map',
-            c: 'DeleteMarker',
-            marker: name,
-        }), storedUiMarker[0]);
-        await page.waitForFunction(
-            (name) => !window.__TACPHONE_MAP_TEST__?.getMapState?.().markers
-                .some((marker) => marker.name === name),
-            storedUiMarker[0],
-            { timeout: 10000 },
-        ).catch(() => {});
 
         // ---- marker text is optional -----------------------------------
         const markersBeforeEmpty = new Set((await getAllGameMarkers(page)).map((marker) => marker[0]));
@@ -672,18 +658,8 @@ export async function run({ pageUrl, options, log }) {
             }
         }
         assert(emptyMarker, 'Creating a marker without a name did not store an empty marker text');
+        createdMarkers.push(emptyMarker[0]);
         log?.(`Created the unnamed marker ${emptyMarker[0]}`);
-        await page.evaluate((name) => window.TacPhone.networking.Request({
-            a: 'ACE_TacPhone_Map',
-            c: 'DeleteMarker',
-            marker: name,
-        }), emptyMarker[0]);
-        await page.waitForFunction(
-            (name) => !window.__TACPHONE_MAP_TEST__?.getMapState?.().markers
-                .some((marker) => marker.name === name),
-            emptyMarker[0],
-            { timeout: 10000 },
-        ).catch(() => {});
 
         // ---- polyline color picker ------------------------------------
         await page.getByRole('button', { name: 'Draw polyline marker' }).click();
@@ -738,9 +714,24 @@ export async function run({ pageUrl, options, log }) {
             isType(consoleErrors[0], 'string');
             throw new Error(`The Map page raised uncaught errors: ${consoleErrors.join(' | ')}`);
         }
-
-        await page.close();
     } finally {
+        // The dialog-created markers are deleted here (not inline), so a
+        // failure between the create click and the old inline delete cannot
+        // leave them in the shared game.
+        for (const markerName of createdMarkers) {
+            await page.evaluate((name) => window.TacPhone.networking.Request({
+                a: 'ACE_TacPhone_Map',
+                c: 'DeleteMarker',
+                marker: name,
+            }), markerName).catch(() => {});
+        }
+        await page.waitForFunction(
+            (names) => !(window.__TACPHONE_MAP_TEST__?.getMapState?.().markers ?? [])
+                .some((marker) => names.includes(marker.name)),
+            createdMarkers,
+            { timeout: 10000 },
+        ).catch(() => {});
+        await page.close().catch(() => {});
         await browser.close();
     }
 }

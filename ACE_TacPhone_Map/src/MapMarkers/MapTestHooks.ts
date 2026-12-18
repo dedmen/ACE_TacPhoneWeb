@@ -341,6 +341,8 @@ export interface MapTestManager {
     getMapDebugState(): MapDebugState;
     /** Viewport pixels of a marker's vertices, for context-menu/drag tests. */
     getMarkerPixels?(name: string): [number, number][] | null;
+    /** Whether the context menu's hit test finds this marker at the pixel. */
+    hitTestMarker?(name: string, pixel: [number, number]): boolean;
 }
 
 /** Implemented by Map.tsx so the debug hook can report terrain tile loading. */
@@ -416,6 +418,11 @@ export interface MapTestHooks {
     getMapState: () => MapDebugState | null;
     /** Viewport pixels of a marker's vertices, or null when it is not rendered. */
     getMarkerPixels: (name: string) => [number, number][] | null;
+    /**
+     * Whether the context menu's hit test finds the marker at the viewport
+     * pixel; false while the icon is still loading or the panel is unmounted.
+     */
+    hitTestMarker: (name: string, pixel: [number, number]) => boolean;
     /** Terrain readiness and tile loading, or null while no Map panel is mounted. */
     getViewState: () => MapViewDebugState | null;
     /** Live GPS state, or null while no GPS panel is mounted. */
@@ -495,6 +502,7 @@ function install(): void {
         clampMarkerText,
         getMapState: () => debugManager?.getMapDebugState() ?? null,
         getMarkerPixels: (name: string) => debugManager?.getMarkerPixels?.(name) ?? null,
+        hitTestMarker: (name: string, pixel: [number, number]) => debugManager?.hitTestMarker?.(name, pixel) ?? false,
         getViewState: () => debugViewProbe?.getMapViewDebugState() ?? null,
         getGpsDebugState: () => debugGpsProbe?.getGpsDebugState() ?? null,
         gps: {

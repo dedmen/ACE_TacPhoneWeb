@@ -270,9 +270,18 @@ the `brushes` table as `[className, name, texture, drawBorder]` rows.
   file twice updates the same markers), `text`→`label`, `pos`→`position` (z
   dropped), `size` parsed to a tuple, `channel` `-1`→`0` (TacControl's default
   → Global), empty or TacControl's `Empty` `type` omitted so the game
-  applies its default icon (an unknown type would simply not apply in
-  setMarkerType), `dir`/
+  applies its default icon, `dir`/
   `alpha`/`color`/`brush` pass through, polyline pairs flattened.
+- Unknown-type guard: a type not in the loaded `GetMarkerTypes` list would
+  make the game's `setMarkerType` raise a config error, which in a debug
+  client pops an error dialog and freezes the game. The app therefore
+  refuses such values before sending: `MarkerModule.createMarker` rejects
+  them (the create dialog already holds submit via `canSubmit`; this
+  catches imports of files from other mod setups), and
+  `MarkerLayerManager.updateMarkerProperties` keeps the marker's own type
+  when known, falls back to `mil_dot`, and drops the field from the update
+  payload otherwise. `MarkerLayerManager.isKnownMarkerType()` is the check
+  (empty value or not-yet-loaded list passes).
   `POLYLINE` (with points), `RECTANGLE` and `ELLIPSE` are sent as `shape`
   (all valid `setMarkerShape` values); a bare `ICON` is omitted so the game
   applies its default. Export writes the TacControl default brush `Solid`;
@@ -300,8 +309,11 @@ the `brushes` table as `[className, name, texture, drawBorder]` rows.
 - In multiplayer the marker layer is split into one OpenLayers layer per
   channel. Channels 0, 1, 3 and 5 (Global, Side, Group, Direct) always get a
   layer; 2, 4 and custom channels appear only while they contain markers.
-- Custom channel IDs/names come from `GetMarkerChannels`: IDs `6..15` and
-  `26..65`, only when `radioChannelInfo` reports them as in use.
+- Custom channel IDs/names come from `GetMarkerChannels`: engine channel
+  numbers `6..15` and `26..65`, only when `radioChannelInfo` reports them as
+  in use. The game side converts the engine number to a radio channel ID
+  (`1..50`, via `BIS_fnc_channelNumToRadioChannelID`) before that lookup;
+  `radioChannelInfo` does not accept engine channel numbers.
 - The layer switcher itself is generic. The marker overlay registers a section
   through `LayerSwitcherRegistry`; that section renders the channel checkboxes,
   active-channel radio and active label. With no marker module attached, no
@@ -549,7 +561,7 @@ The Map registers its schema from `init()` and reads it through
 | `gpsRotateWithPlayer` | boolean | true | GPS camera follows the player heading |
 | `gpsAutoRepath` | boolean | false | recalculate the route after deviating |
 | `gpsSpeech` | boolean | true (final default undecided) | speak the voice guidance cues; off silences `speakGuidance()` entirely, visual turn indicator and route guidance unchanged |
-| `gpsUpdateRate` | select 10/30 | 10 | game-side `GPS.Update` push rate in Hz |
+| `gpsUpdateRate` | select 10/30 | derived from the pushed `interval` (10 Hz fallback) | game-side `GPS.Update` push rate in Hz |
 
 Presets `weak`, `balanced` and `desktop` are stateless shortcuts rendered as
 buttons; they call `options.apply()` and write the individual values.
@@ -560,6 +572,12 @@ rate sent only when the request succeeds. The value is re-sent after `init()`
 because the saved layout (and its stored options) can arrive late, and a failed
 send is re-sent on the next Map option change (any option, not just a rate
 change); an already-sent value is not re-sent unless it changes.
+
+The option's default is derived, not fixed: every `GPS.Update` push carries the
+game's current `interval` (seconds), `GpsModule` notes it
+(`noteGpsIntervalFromGame`), and `defaultGpsUpdateRate()` snaps it to the
+offered rates — falling back to 10 Hz before the first push arrives. Stored
+values are kept; only the schema default and the read fallback derive from it.
 
 The terrain/tile options in depth (defaults by device, cache scaling,
 `getViewState()`, why 1024 is never auto-selected):
@@ -639,7 +657,12 @@ RGBA colors. `polyline-draw` covers mouse clicks, touch taps and freehand
 strokes. `polyline-edit` opens the context menu on a created polyline, drags one
 vertex, saves, checks `GetAllMarkers`, then drags again and cancels; it uses
 `getMarkerPixels(name)` and `polyline.points` from the debug hook and compares
-menu/button text through `t('STR_...')` values, not English literals. All are
+menu/button text through `t('STR_...')` values, not English literals.
+`getMarkerPixels` is a pure coordinate transform: a freshly created icon
+marker is not hit-testable until its icon has loaded and the layer has drawn
+it (the declutter layers hit-test the last rendered frame), so a scenario that
+right-clicks a just-created marker waits on `hitTestMarker(name, pixel)` (the
+context menu's own hit test) before clicking. All are
 deterministic and headless-capable and use DOM, attribute,
 geometry and `getComputedStyle()` assertions; canvas state is checked through
 `window.__TACPHONE_MAP_TEST__` (`getMapState()` plus the pure color helpers),

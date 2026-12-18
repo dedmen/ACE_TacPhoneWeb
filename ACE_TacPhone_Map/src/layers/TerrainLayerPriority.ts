@@ -188,6 +188,14 @@ export function planTerrainLayer(
     };
 }
 
+/** Orders two plans by rank, then by their position in the terrain document. */
+export function compareTerrainLayerPlans(
+    left: TerrainLayerPlan,
+    right: TerrainLayerPlan,
+): number {
+    return left.rank - right.rank || left.documentIndex - right.documentIndex;
+}
+
 /**
  * Orders terrain layers by loading priority and assigns their LOD cut-off.
  *
@@ -203,5 +211,5 @@ export function planTerrainLayers(
 ): TerrainLayerPlan[] {
     return layers
         .map((layer, documentIndex) => planTerrainLayer(layer, documentIndex))
-        .sort((left, right) => left.rank - right.rank || left.documentIndex - right.documentIndex);
+        .sort(compareTerrainLayerPlans);
 }

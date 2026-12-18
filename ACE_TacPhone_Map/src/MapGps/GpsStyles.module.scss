@@ -66,34 +66,6 @@
   flex: 0 0 auto;
 }
 
-.compassEast,
-.compassSouth,
-.compassWest {
-  position: absolute;
-  color: var(--tp-text-muted);
-  font-family: var(--tp-font-data);
-  font-size: 9px;
-  font-weight: 700;
-}
-
-.compassEast {
-  top: 50%;
-  right: 3px;
-  transform: translateY(-50%);
-}
-
-.compassSouth {
-  bottom: 2px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-.compassWest {
-  top: 50%;
-  left: 3px;
-  transform: translateY(-50%);
-}
-
 .turnIndicator {
   display: flex;
   align-items: center;
@@ -128,17 +100,6 @@
 
 .routeWarning {
   color: var(--tp-warn);
-}
-
-.compass {
-  position: absolute;
-  left: 12px;
-  bottom: 12px;
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  background: var(--tp-panel);
-  border: 1px solid var(--tp-line-strong);
 }
 
 .arrivedBadge {

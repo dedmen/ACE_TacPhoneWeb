@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { MarkerCreationData } from './MarkerApi';
 import type { ExportableMarkerData } from './MarkerLayer';
 import {
@@ -94,6 +94,18 @@ export function MarkerImportExportDialog({
     const dialogRef = useRef<HTMLDivElement>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const jsonViewRef = useRef<HTMLTextAreaElement>(null);
+
+    // A marker added while the dialog is open (another player's upsert) must
+    // re-enable the export buttons: the count is a snapshot refreshed by the
+    // marker manager's markers.changed publish, not a registry read in render.
+    const markerCount = useSyncExternalStore(
+        useCallback(
+            (onStoreChange: () => void) =>
+                window.TacPhone.interApp.subscribe('markers.changed', onStoreChange),
+            [],
+        ),
+        () => getExportMarkers().length,
+    );
 
     // Centered: the dialog has no anchor marker to place against.
     useLayoutEffect(() => {
@@ -291,7 +303,6 @@ export function MarkerImportExportDialog({
     const importRows = importStatus.kind === 'ready' ? importStatus.result.markers : [];
     const checkedCount = importStatus.kind === 'ready' ? importStatus.checked.size : 0;
     const skippedCount = importStatus.kind === 'ready' ? importStatus.result.skipped.length : 0;
-    const markerCount = getExportMarkers().length;
     // With nothing checked there is nothing to import (e.g. every name
     // already exists and is locked), so the button must not silently close
     // the dialog doing nothing.
