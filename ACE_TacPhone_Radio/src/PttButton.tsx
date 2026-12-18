@@ -4,8 +4,10 @@
  * Hold, latch and stop are three separate affordances so a miss-tap never
  * latches a transmitter: the big button is hold-to-talk (pointer-driven,
  * minimum 64x64 CSS px, pointer capture), the small button latches and
- * becomes the stop. Window blur, a hidden tab and `pagehide` end a hold, and
- * the context menu is suppressed so a long press never opens it.
+ * becomes the stop. Window blur, a hidden tab and `pagehide` end a hold, the
+ * context menu is suppressed so a long press never opens it, and a new press
+ * on the big button ends a stuck hold (pointer capture lost while the
+ * pointer was still down, so its pointerup never arrives).
  */
 
 import { useEffect, useRef } from 'react';
@@ -74,7 +76,15 @@ export function PttButton(props: PttButtonProps): React.JSX.Element {
                 : t('STR_ACE_Tacphone_Radio_Ptt_Transmit');
 
     const onPointerDown = (event: React.PointerEvent<HTMLButtonElement>): void => {
-        if (mainDisabled || status !== 'idle' || holdingRef.current) {
+        // A stuck hold (capture lost with the pointer still down) never
+        // receives its pointerup: a new press on this button ends it, so the
+        // radio is never keyed with no in-UI release path.
+        if (holdingRef.current) {
+            endHold();
+            return;
+        }
+
+        if (mainDisabled || status !== 'idle') {
             return;
         }
 
@@ -82,7 +92,7 @@ export function PttButton(props: PttButtonProps): React.JSX.Element {
             event.currentTarget.setPointerCapture(event.pointerId);
         } catch {
             // Capture can fail on detached nodes; the global safety release
-            // still covers the hold.
+            // and the stuck-hold press above still cover the hold.
         }
 
         holdingRef.current = true;

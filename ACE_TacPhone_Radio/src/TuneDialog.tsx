@@ -11,11 +11,9 @@
 
 import { useEffect, useState } from 'react';
 import type { RadioDevice } from './api';
-import { formatFrequency, initialTuneChannel, parseFrequency } from './Frequency';
+import { formatFrequency, initialTuneChannel, parseFrequency, radioChannelCount } from './Frequency';
 import styles from './RadioStyles.module.scss';
 import { t } from './i18n';
-
-const CHANNEL_COUNT = 8;
 
 export interface TuneDialogProps {
     /** The frequency the user wants to apply, MHz. */
@@ -89,7 +87,7 @@ export function TuneDialog(props: TuneDialogProps): React.JSX.Element {
         setSelection({ radioId: next.id, channel: initialTuneChannel(next, frequency) });
     };
 
-    const channels = Array.from({ length: CHANNEL_COUNT }, (_entry, index) => index + 1);
+    const channels = Array.from({ length: radioChannelCount(radio) }, (_entry, index) => index + 1);
 
     return (
         <div

@@ -1,17 +1,17 @@
 /**
  * Channel strip of one radio card.
  *
- * Eight chips (1..8) with the main and alt markers. The small toggle chooses
- * whether a chip click writes the main or the alt channel, and the frequency
- * field edits the frequency of the channel being tuned: it validates typed
- * input against the game's contract (one decimal, inside the radio's band)
- * without clearing the field, marks a rejected value, and writes once per
- * 300 ms debounce window.
+ * One chip per channel the radio reports (1..8 on a TFAR radio) with the main
+ * and alt markers. The small toggle chooses whether a chip click writes the
+ * main or the alt channel, and the frequency field edits the frequency of the
+ * channel being tuned: it validates typed input against the game's contract
+ * (one decimal, inside the radio's band) without clearing the field, marks a
+ * rejected value, and writes once per 300 ms debounce window.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RadioDevice } from './api';
-import { FREQUENCY_INPUT_PATTERN, formatFrequency, frequencyInRange, parseFrequency } from './Frequency';
+import { FREQUENCY_INPUT_PATTERN, formatFrequency, frequencyInRange, parseFrequency, radioChannelCount } from './Frequency';
 import { createDebouncedWrite } from './DebouncedWrite';
 import styles from './RadioStyles.module.scss';
 import { t } from './i18n';
@@ -20,11 +20,13 @@ export interface ChannelStripProps {
     radio: RadioDevice;
     /** Selects the main or alt channel on the game. */
     onSetChannel: (radioId: string, main: boolean, channel: number) => void;
-    /** Writes one channel frequency (already debounced by this strip). */
-    onSetFrequency: (radioId: string, channel: number, frequency: number) => void;
+    /**
+     * Writes one channel frequency (already debounced by this strip);
+     * resolves true only when the game accepted the write.
+     */
+    onSetFrequency: (radioId: string, channel: number, frequency: number) => void | boolean | Promise<void | boolean>;
 }
 
-const CHANNEL_COUNT = 8;
 const FREQUENCY_DEBOUNCE_MS = 300;
 
 export function ChannelStrip(props: ChannelStripProps): React.JSX.Element {
@@ -45,6 +47,30 @@ export function ChannelStrip(props: ChannelStripProps): React.JSX.Element {
     const previousKeyRef = useRef(channelKey);
     const previousValueRef = useRef(displayValue);
 
+    // One debounced writer for this strip; the live props go through refs so
+    // the debounce identity stays stable for the life of the card.
+    const onSetFrequencyRef = useRef(onSetFrequency);
+    onSetFrequencyRef.current = onSetFrequency;
+    const targetRef = useRef({ radioId: radio.id, channel: editChannel });
+    targetRef.current = { radioId: radio.id, channel: editChannel };
+
+    // The write's acceptance report flows back: a value the game rejected
+    // (ok:false or a transport failure) is not recorded as written, so
+    // re-typing it can be retried.
+    const debounced = useMemo(
+        () => createDebouncedWrite<number>((frequency) => {
+            const target = targetRef.current;
+            if (target.channel >= 1) {
+                return onSetFrequencyRef.current(target.radioId, target.channel, frequency);
+            }
+
+            return false;
+        }, { delayMs: FREQUENCY_DEBOUNCE_MS }),
+        [],
+    );
+
+    useEffect(() => () => debounced.cancel(), [debounced]);
+
     // A new channel (or a new snapshot value the field is not editing) resets
     // the field; while editing, a value that matches the draft only gets its
     // formatting normalized.
@@ -54,6 +80,10 @@ export function ChannelStrip(props: ChannelStripProps): React.JSX.Element {
             previousValueRef.current = displayValue;
             setDraft(displayValue);
             setInvalid(false);
+            // The pending write would fire against the channel the field no
+            // longer edits: drop it, so a main/alt toggle or chip click in
+            // the debounce window never overwrites the new channel.
+            debounced.cancel();
             return;
         }
 
@@ -75,26 +105,7 @@ export function ChannelStrip(props: ChannelStripProps): React.JSX.Element {
             setInvalid(false);
             setDraft(displayValue);
         }
-    }, [channelKey, displayValue, draft]);
-
-    // One debounced writer for this strip; the live props go through refs so
-    // the debounce identity stays stable for the life of the card.
-    const onSetFrequencyRef = useRef(onSetFrequency);
-    onSetFrequencyRef.current = onSetFrequency;
-    const targetRef = useRef({ radioId: radio.id, channel: editChannel });
-    targetRef.current = { radioId: radio.id, channel: editChannel };
-
-    const debounced = useMemo(
-        () => createDebouncedWrite<number>((frequency) => {
-            const target = targetRef.current;
-            if (target.channel >= 1) {
-                onSetFrequencyRef.current(target.radioId, target.channel, frequency);
-            }
-        }, { delayMs: FREQUENCY_DEBOUNCE_MS }),
-        [],
-    );
-
-    useEffect(() => () => debounced.cancel(), [debounced]);
+    }, [channelKey, displayValue, draft, debounced]);
 
     const onFrequencyChange = (event: React.ChangeEvent<HTMLInputElement>): void => {
         const value = event.target.value;
@@ -115,7 +126,7 @@ export function ChannelStrip(props: ChannelStripProps): React.JSX.Element {
         debounced.set(frequency);
     };
 
-    const chips = Array.from({ length: CHANNEL_COUNT }, (_entry, index) => index + 1);
+    const chips = Array.from({ length: radioChannelCount(radio) }, (_entry, index) => index + 1);
 
     return (
         <div className={styles.strip}>

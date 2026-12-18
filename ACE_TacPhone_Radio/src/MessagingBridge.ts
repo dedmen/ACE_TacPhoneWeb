@@ -18,6 +18,7 @@
 import { RADIO_PANEL_ID, RADIO_SERVICE, type RadioApi } from './api';
 import {
     buildFrequencyChatObject,
+    previewColor,
     readFrequencyObjectData,
     type RadioFrequencyData,
 } from './RadioFrequencyObject';
@@ -103,13 +104,6 @@ function buildFrequencyPreview(data: { frequency: number; band?: 'sr' | 'lr'; au
         subtitle: `${band} · ${data.author}`,
         color: previewColor(),
     };
-}
-
-/** Theme amber for the object card; absent outside a host page (unit tests). */
-function previewColor(): string | undefined {
-    return typeof window === 'undefined'
-        ? undefined
-        : window.TacPhone?.theme?.palette?.().accent;
 }
 
 // ---------------------------------------------------------------------------

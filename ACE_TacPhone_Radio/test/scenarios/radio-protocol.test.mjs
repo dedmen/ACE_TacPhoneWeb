@@ -16,7 +16,7 @@
  *   npm run test:radio -- --scenario radio-protocol --verbose
  */
 
-import { assert, equal, isBoolean, isNumber, isArray, isObject } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { assert, equal, isBoolean, isNumber, isArray, isObject, oneOf } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { skip } from '../../../ACE_TacPhone_Main/test/lib/skip.mjs';
 
 export const name = 'radio-protocol';
@@ -60,7 +60,7 @@ function assertGetStateShape(reply, label) {
     for (const radio of reply.radios) {
         isObject(radio, `${label}: each radio must be an object`);
         assert(typeof radio.id === 'string' && radio.id !== '', `${label}: radio.id must be a string`);
-        equal(radio.kind, radio.kind === 'sr' ? 'sr' : 'lr', `${label}: radio.kind must be sr or lr`);
+        oneOf(radio.kind, ['sr', 'lr'], `${label}: radio.kind must be sr or lr`);
         isNumber(radio.mainChannel, `${label}: mainChannel must be a number`);
         isArray(radio.frequencies, `${label}: frequencies must be an array`);
     }
@@ -68,10 +68,18 @@ function assertGetStateShape(reply, label) {
     return reply;
 }
 
-/** Waits for the next Radio.State push and asserts it reflects `check`. */
-async function waitStateReflecting(client, check, timeout) {
+/**
+ * Waits for the next Radio.State push newer than `preWriteRevision` and
+ * asserts it reflects `check`. The revision gate keeps a concurrent session's
+ * write from satisfying the wait on the value alone.
+ */
+async function waitStateReflecting(client, preWriteRevision, check, timeout) {
     const push = await client.waitForPush(STATE_PUSH, (entry) => {
-        if (!entry || !Array.isArray(entry.radios)) {
+        if (!entry || !Array.isArray(entry.radios) || typeof entry.revision !== 'number') {
+            return false;
+        }
+
+        if (entry.revision <= preWriteRevision) {
             return false;
         }
 
@@ -96,6 +104,11 @@ export async function run({ client, options, log }) {
     const acquired = await setInterest(client, true);
     equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
 
+    // The shared player's original settings, written back before the interest
+    // is released so a concurrent session (or the user) does not inherit the
+    // test's writes.
+    let original = null;
+
     try {
         const first = assertGetStateShape(
             await client.request('GetState', {}, { app: RADIO_APP }),
@@ -110,6 +123,13 @@ export async function run({ client, options, log }) {
 
         const radio = first.radios[0];
         let revision = first.revision;
+        original = {
+            radioId: radio.id,
+            volume: radio.volume,
+            mainChannel: radio.mainChannel,
+            mainStereo: radio.mainStereo,
+            speakers: radio.speakers,
+        };
 
         // ---- SetVolume --------------------------------------------------
         const targetVolume = (radio.volume + 1) % 11;
@@ -133,10 +153,12 @@ export async function run({ client, options, log }) {
         );
         equal(channelReply?.ok, true, `SetChannel failed: ${JSON.stringify(channelReply)}`);
         assert(channelReply.revision > revision, 'SetChannel must move the revision forward');
+        const channelPreRevision = revision;
         revision = channelReply.revision;
 
         const stateAfterChannel = await waitStateReflecting(
             client,
+            channelPreRevision,
             (state) => {
                 const entry = state.radios.find((candidate) => candidate.id === radio.id);
                 assert(entry, `Radio.State does not list ${radio.id}`);
@@ -157,10 +179,12 @@ export async function run({ client, options, log }) {
         );
         equal(stereoReply?.ok, true, `SetStereo failed: ${JSON.stringify(stereoReply)}`);
         assert(stereoReply.revision > revision, 'SetStereo must move the revision forward');
+        const stereoPreRevision = revision;
         revision = stereoReply.revision;
 
         await waitStateReflecting(
             client,
+            stereoPreRevision,
             (state) => {
                 const entry = state.radios.find((candidate) => candidate.id === radio.id);
                 assert(entry, `Radio.State does not list ${radio.id}`);
@@ -178,10 +202,12 @@ export async function run({ client, options, log }) {
         );
         equal(speakersReply?.ok, true, `SetSpeakers failed: ${JSON.stringify(speakersReply)}`);
         assert(speakersReply.revision > revision, 'SetSpeakers must move the revision forward');
+        const speakersPreRevision = revision;
         revision = speakersReply.revision;
 
         await waitStateReflecting(
             client,
+            speakersPreRevision,
             (state) => {
                 const entry = state.radios.find((candidate) => candidate.id === radio.id);
                 assert(entry, `Radio.State does not list ${radio.id}`);
@@ -225,6 +251,17 @@ export async function run({ client, options, log }) {
         equal(gone?.error, 'radioGone', 'A write to an unknown radio must report radioGone');
         log?.('Unknown radioId rejected with radioGone');
     } finally {
+        // Best effort: a mid-run loadout change (radio gone) makes the writes
+        // fail, which is fine — the interest release is the backstop.
+        if (original !== null) {
+            await Promise.allSettled([
+                client.request('SetVolume', { radioId: original.radioId, volume: original.volume }, { app: RADIO_APP }),
+                client.request('SetChannel', { radioId: original.radioId, main: true, channel: original.mainChannel }, { app: RADIO_APP }),
+                client.request('SetStereo', { radioId: original.radioId, main: true, mode: original.mainStereo }, { app: RADIO_APP }),
+                client.request('SetSpeakers', { radioId: original.radioId, enabled: original.speakers }, { app: RADIO_APP }),
+            ]);
+            log?.('The original radio settings were restored (best effort)');
+        }
         await setInterest(client, false).catch(() => undefined);
     }
 }

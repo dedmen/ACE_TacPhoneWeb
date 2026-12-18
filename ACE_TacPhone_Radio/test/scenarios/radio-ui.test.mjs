@@ -27,12 +27,13 @@ import {
     captureRequests,
     closePanelTab,
     getCapturedRequests,
+    getRadioTestState,
     getRootAttributes,
     openRadioPage,
     radioSendKey,
+    radioTileTitle,
     requestRadio,
     restoreRequests,
-    TILE_TITLE,
     waitForDataPtt,
 } from '../lib/radio-page.mjs';
 
@@ -108,6 +109,12 @@ export async function run({ pageUrl, options, log }) {
         const card = page.locator('section[data-radio-id]').first();
         await card.waitFor({ state: 'visible', timeout: WAIT_MS });
 
+        // The socket-loss and tangent sections below drive the PTT machine
+        // only through the debug hook and the debug tangent; on a page
+        // without the hook (a release page of a non-debug game via
+        // --page-url) they are skipped instead of timing out.
+        const hasDebugHook = Boolean(await getRadioTestState(page));
+
         // ---- channel chip: exactly one SetChannel ----------------------
         await captureRequests(page);
         const mainChannel = Number(await card.locator('button[data-marker="main"]').first().getAttribute('data-channel'));
@@ -152,7 +159,9 @@ export async function run({ pageUrl, options, log }) {
         await freqInput.fill(written.toFixed(1));
         const setFrequency = await waitCaptured(page, 'SetFrequency', freqBefore + 1);
         equal(setFrequency.length - freqBefore, 1, 'A settled frequency field must send exactly one SetFrequency');
-        equal(setFrequency[setFrequency.length - 1].frequency, written.toFixed(1), 'SetFrequency must carry the typed value');
+        // The app stores one decimal and cuts a trailing .0 (43.0 sends "43"),
+        // so the expected value is the number's own string, not a forced 1-decimal.
+        equal(setFrequency[setFrequency.length - 1].frequency, String(written), 'SetFrequency must carry the typed value');
         equal(setFrequency[setFrequency.length - 1].channel, targetChannel, 'SetFrequency must target the tuned channel');
         log?.(`The frequency field wrote ${written} MHz once`);
 
@@ -170,26 +179,51 @@ export async function run({ pageUrl, options, log }) {
         // Trial press: when the player's own radio tangent is still held in
         // game (Arma drops the key-up on window focus loss), SQF considers
         // the player to be transmitting and nacks every web Transmit with
-        // `inGameTransmit`. Wait for the round trip and skip the PTT checks
-        // if the machine went back to idle instead of staying transmitting.
+        // `inGameTransmit`. Poll for the settled outcome instead of a fixed
+        // sleep: either the hold becomes transmitting, or the start was
+        // already sent and the machine went back to idle (the nack landed).
         await pointerEvent(ptt, 'pointerdown');
-        await page.waitForTimeout(1500);
-        const probed = (await ptt.getAttribute('data-ptt')) ?? 'idle';
-        if (probed !== 'transmitting') {
+        const settled = await page.waitForFunction(
+            (before) => {
+                const root = document.querySelector('[data-tfar]');
+                const status = root?.getAttribute('data-ptt') ?? 'idle';
+                const startSent = (window.__tacphoneRadioRequests ?? [])
+                    .slice(before)
+                    .some((entry) => entry.c === 'Transmit' && entry.active === true);
+                if (status === 'transmitting') {
+                    return 'transmitting';
+                }
+                return status === 'idle' && startSent ? 'refused' : false;
+            },
+            txBefore,
+            { timeout: WAIT_MS },
+        ).then((handle) => handle.jsonValue()).catch(() => 'timeout');
+        if (settled !== 'transmitting') {
             await pointerEvent(ptt, 'pointerup').catch(() => undefined);
-            log?.(`PTT refused by the game (data-ptt="${probed}"); the player's own radio keying is probably still active, so the PTT checks are skipped`);
+            log?.(settled === 'refused'
+                ? 'PTT refused by the game (data-ptt="idle"); the player own radio keying is probably still active, so the PTT checks are skipped'
+                : 'The trial press never became transmitting; the PTT checks are skipped');
             return;
         }
         await waitForDataPtt(page, 'transmitting');
+
+        // The 2 s keepalive can land before this read under --slow, so the
+        // start is checked by identity, not by count: the first new entry is
+        // the active start and every new entry after it is a keepalive that
+        // reuses the start token.
         const started = await waitCaptured(page, 'Transmit', txBefore + 1);
-        equal(started.length - txBefore, 1, 'A hold must send exactly one Transmit start');
-        equal(started[started.length - 1].active, true, 'The start must be active:true');
-        assert(typeof started[started.length - 1].token === 'string', 'The start must carry a token');
+        const newTransmits = started.slice(txBefore);
+        equal(newTransmits[0].active, true, 'The start must be active:true');
+        assert(typeof newTransmits[0].token === 'string', 'The start must carry a token');
+        for (const entry of newTransmits) {
+            equal(entry.active, true, 'A new Transmit entry is a start or a keepalive');
+            equal(entry.token, newTransmits[0].token, 'A keepalive must reuse the start token');
+        }
 
         // The 2 s keepalive extends the hold with the same token.
         const kept = await waitCaptured(page, 'Transmit', txBefore + 2);
         equal(kept[kept.length - 1].active, true, 'A keepalive must be active:true');
-        equal(kept[kept.length - 1].token, started[started.length - 1].token, 'The keepalive must reuse the start token');
+        equal(kept[kept.length - 1].token, newTransmits[0].token, 'The keepalive must reuse the start token');
 
         await pointerEvent(ptt, 'pointerup');
         await waitForDataPtt(page, 'idle');
@@ -218,40 +252,45 @@ export async function run({ pageUrl, options, log }) {
             'A hidden tab must end the hold with exactly one StopTransmit');
         log?.('visibilitychange (hidden) ended the hold');
 
-        // ---- a socket loss leaves the indicator -------------------------
-        // The host cannot drop its own transport on demand, so the connection
-        // release path is approximated with the debug-hook release; both funnel
-        // into the same machine `release` event and the same StopTransmit.
-        const stopBefore4 = (await getCapturedRequests(page, 'StopTransmit')).length;
-        await radioSendKey(page, 'press');
-        await waitForDataPtt(page, 'transmitting');
-        await indicator(page).first().waitFor({ state: 'visible', timeout: WAIT_MS });
-        await radioSendKey(page, 'release');
-        await waitForDataPtt(page, 'idle');
-        await waitIndicatorGone(page);
-        equal((await getCapturedRequests(page, 'StopTransmit')).length - stopBefore4, 1,
-            'The connection release must end the hold with exactly one StopTransmit');
-        log?.('Simulated socket loss: the indicator left transmitting');
+        if (hasDebugHook) {
+            // ---- a socket loss leaves the indicator -------------------------
+            // The host cannot drop its own transport on demand, so the
+            // connection release path is approximated with the debug-hook
+            // release; both funnel into the same machine `release` event and
+            // the same StopTransmit.
+            const stopBefore4 = (await getCapturedRequests(page, 'StopTransmit')).length;
+            await radioSendKey(page, 'press');
+            await waitForDataPtt(page, 'transmitting');
+            await indicator(page).first().waitFor({ state: 'visible', timeout: WAIT_MS });
+            await radioSendKey(page, 'release');
+            await waitForDataPtt(page, 'idle');
+            await waitIndicatorGone(page);
+            equal((await getCapturedRequests(page, 'StopTransmit')).length - stopBefore4, 1,
+                'The connection release must end the hold with exactly one StopTransmit');
+            log?.('Simulated socket loss: the indicator left transmitting');
 
-        // ---- the in-game PTT mirror raises and leaves the banner ---------
-        // The debug tangent fires the game-side handler directly (no real
-        // TFAR transmission): the mirror start must raise the banner and the
-        // mirror end must leave it (the release push was missing once, which
-        // left the banner stuck).
-        const radioId = await card.getAttribute('data-radio-id');
-        const tangent = (active) => requestRadio(page, 'Radio.Debug.Tangent', { radioId, active });
-        equal((await tangent(true))?.ok, true, 'The debug tangent start must be accepted');
-        await indicator(page).first().waitFor({ state: 'visible', timeout: WAIT_MS });
-        equal((await tangent(false))?.ok, true, 'The debug tangent release must be accepted');
-        await waitIndicatorGone(page);
-        log?.('In-game PTT mirror raised and left the banner');
+            // ---- the in-game PTT mirror raises and leaves the banner ---------
+            // The debug tangent fires the game-side handler directly (no real
+            // TFAR transmission): the mirror start must raise the banner and
+            // the mirror end must leave it (the release push was missing once,
+            // which left the banner stuck).
+            const radioId = await card.getAttribute('data-radio-id');
+            const tangent = (active) => requestRadio(page, 'Radio.Debug.Tangent', { radioId, active });
+            equal((await tangent(true))?.ok, true, 'The debug tangent start must be accepted');
+            await indicator(page).first().waitFor({ state: 'visible', timeout: WAIT_MS });
+            equal((await tangent(false))?.ok, true, 'The debug tangent release must be accepted');
+            await waitIndicatorGone(page);
+            log?.('In-game PTT mirror raised and left the banner');
+        } else {
+            log?.('The debug radio hook is missing; the socket-loss and tangent sections are skipped');
+        }
 
         // ---- unmounting the panel ends the hold -------------------------
         const stopBefore5 = (await getCapturedRequests(page, 'StopTransmit')).length;
         await pointerEvent(ptt, 'pointerdown');
         await waitForDataPtt(page, 'transmitting');
 
-        const closed = await closePanelTab(page, TILE_TITLE);
+        const closed = await closePanelTab(page, await radioTileTitle(page));
         if (closed) {
             await page.waitForFunction(
                 () => document.querySelector('[data-tfar]') === null,

@@ -200,15 +200,6 @@
   text-transform: uppercase;
 }
 
-.freqValue {
-  flex: 0 0 auto;
-  color: var(--tp-text);
-  font-family: var(--tp-font-data);
-  font-size: 14px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-
 .freqInput {
   width: 96px;
   min-height: var(--tp-control);

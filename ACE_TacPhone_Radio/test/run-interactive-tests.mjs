@@ -29,6 +29,7 @@
 import { createInterface } from 'node:readline/promises';
 
 import { DEFAULT_PAGE_URL, browserChannel } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import { assert, equal } from '../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import {
@@ -43,7 +44,7 @@ import {
     getRadioTestState,
     openRadioPage,
     radioSendKey,
-    TILE_TITLE,
+    radioTileTitle,
     waitForDataPtt,
 } from './lib/radio-page.mjs';
 
@@ -231,7 +232,7 @@ async function runInteractive({ pageUrl, slow, log }) {
             );
 
             // ---- check 4: closing the panel stops the transmission ------
-            const closed = await closePanelTab(page, TILE_TITLE);
+            const closed = await closePanelTab(page, await radioTileTitle(page));
             equal(closed, true, 'The panel tab could not be closed');
             await page.waitForFunction(
                 () => document.querySelector('[data-tfar]') === null,
@@ -289,6 +290,8 @@ async function main() {
         process.exitCode = 2;
         return;
     }
+
+    await requireDevServer();
 
     console.log(`TacPhone Radio interactive TFAR tests (Node ${process.version})`);
     console.log(`Page: ${options.pageUrl} (browser channel: ${browserChannel()}, visible window)`);

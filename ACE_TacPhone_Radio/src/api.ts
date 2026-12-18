@@ -14,14 +14,15 @@ export interface RadioDevice {
     kind: 'sr' | 'lr';
     /** Game-supplied config displayName (falls back to the id); never translated. */
     displayName: string;
-    /** Main channel, 1..8; 0 when unknown. */
+    /** Main channel, 1-based; 0 when unknown. */
     mainChannel: number;
-    /** Alt channel, 1..8; 0 when none. */
+    /** Alt channel, 1-based; 0 when none. */
     altChannel: number;
     /**
-     * Channel frequencies in 1..8 order. Config-default channels arrive as
-     * strings, channels written through `SetFrequency` (or TFAR's own
-     * setters) as numbers; `""` when unreadable. Parse through
+     * Channel frequencies in 1-based order, one entry per channel of the
+     * radio (its length is the channel count). Config-default channels
+     * arrive as strings, channels written through `SetFrequency` (or TFAR's
+     * own setters) as numbers; `""` when unreadable. Parse through
      * `parseFrequency`, which accepts both.
      */
     frequencies: (string | number)[];
@@ -33,7 +34,7 @@ export interface RadioDevice {
     altStereo: 0 | 1 | 2;
     /** External speakers enabled. */
     speakers: boolean;
-    /** 1..8 while this radio transmits, 0 otherwise. */
+    /** The 1-based channel while this radio transmits, 0 otherwise. */
     txChannel: number;
     /** True while transmitting on the alt channel. */
     txAdditional: boolean;
@@ -53,6 +54,12 @@ export interface RadioSnapshot {
     } | null;
     /** Monotonically increasing snapshot revision. */
     revision: number;
+    /**
+     * The SQF watchdog timeout in seconds (`TX_KEEPALIVE_TIMEOUT`): how long
+     * the game holds a transmission without a keepalive. The game is the
+     * single source; the panel derives its release timeout from it.
+     */
+    keepaliveSec?: number;
 }
 
 /** One `Radio.Transmit` push: every transmit transition, never coalesced. */
@@ -66,12 +73,6 @@ export interface RadioTransmitMessage {
     source: 'web' | 'game' | 'remote';
     token?: string;
 }
-
-/** Push command names the game sends to interested clients. */
-export type RadioCommand =
-    | 'Radio.State'
-    | 'Radio.Transmit'
-    | 'Radio.ExternalTransmit';
 
 /** Reply of every `Set*` write request; carries the fresh snapshot. */
 export interface RadioWriteReply {
@@ -99,7 +100,7 @@ export interface RadioApi {
     /**
      * Tune a radio to a frequency (from a `radio.frequency` object).
      * The radio is the given `radioId`, else the selected one, else the
-     * first SR, else the first. With `channel` (1..8) the frequency is
+     * first SR, else the first. With `channel` (1-based) the frequency is
      * written to that channel directly; without it the panel opens a
      * channel-selection dialog (showing the channel's current frequency)
      * and resolves with the user's choice. Resolves false when no radio

@@ -34,7 +34,7 @@ export interface RadioCardProps {
     onSelect: (radioId: string) => void;
     /** Sends one write request; the parent reconciles the reply. */
     write: (command: RadioRequestCommand, payload: Record<string, unknown>) => Promise<RadioWriteReply>;
-    onShareFrequency: (radioId: string) => void;
+    onShareFrequency: (radioId: string) => Promise<void>;
     /** Forwards PTT intent together with its target radio. */
     onPttEvent: (event: 'press' | 'release' | 'latch' | 'stop', radioId: string) => void;
 }
@@ -73,11 +73,19 @@ export function RadioCard(props: RadioCardProps): React.JSX.Element {
     const radioIdRef = useRef(radio.id);
     radioIdRef.current = radio.id;
 
+    // The acceptance report flows back: a rejected volume is not recorded as
+    // written, so re-dragging to the same value can be retried.
     const volumeDebounced = useMemo(
         () => createDebouncedWrite<number>((volume) => {
-            void writeRef.current('SetVolume', { radioId: radioIdRef.current, volume })
-                .then(() => setVolumeDraft((current) => (current === volume ? null : current)))
-                .catch(() => setVolumeDraft((current) => (current === volume ? null : current)));
+            return writeRef.current('SetVolume', { radioId: radioIdRef.current, volume })
+                .then((reply) => {
+                    setVolumeDraft((current) => (current === volume ? null : current));
+                    return reply.ok === true;
+                })
+                .catch(() => {
+                    setVolumeDraft((current) => (current === volume ? null : current));
+                    return false;
+                });
         }, { delayMs: VOLUME_DEBOUNCE_MS }),
         [],
     );
@@ -123,7 +131,9 @@ export function RadioCard(props: RadioCardProps): React.JSX.Element {
                     void write('SetChannel', { radioId, main, channel });
                 }}
                 onSetFrequency={(radioId, channel, frequency) => {
-                    void write('SetFrequency', { radioId, channel, frequency: formatFrequency(frequency) });
+                    return write('SetFrequency', { radioId, channel, frequency: formatFrequency(frequency) })
+                        .then((reply) => reply.ok === true)
+                        .catch(() => false);
                 }}
             />
 
@@ -186,7 +196,7 @@ export function RadioCard(props: RadioCardProps): React.JSX.Element {
                 <button
                     type="button"
                     className={styles.shareButton}
-                    onClick={() => onShareFrequency(radio.id)}
+                    onClick={() => { void onShareFrequency(radio.id); }}
                 >
                     {t('STR_ACE_Tacphone_Radio_Card_ShareFrequency')}
                 </button>

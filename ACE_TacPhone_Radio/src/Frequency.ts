@@ -93,15 +93,25 @@ export function formatFrequency(frequency: number): string {
 }
 
 /**
- * Clamps a channel number into 1..8, rounding first.
+ * The number of channels a radio reports: the length of its state array.
+ * The panel clamps and renders against this, not a fixed count.
+ */
+export function radioChannelCount(radio: Pick<RadioDevice, 'frequencies'>): number {
+    return radio.frequencies.length;
+}
+
+/**
+ * Clamps a channel number into 1..`maxChannel`, rounding first. The default
+ * bound is the TFAR radio's channel count; the panel passes
+ * {@link radioChannelCount} once a state snapshot has arrived.
  * `clampChannel(0) === 1`, `clampChannel(9) === 8`.
  */
-export function clampChannel(channel: number): number {
+export function clampChannel(channel: number, maxChannel = 8): number {
     if (!Number.isFinite(channel)) {
         return 1;
     }
 
-    return Math.min(8, Math.max(1, Math.round(channel)));
+    return Math.min(maxChannel, Math.max(1, Math.round(channel)));
 }
 
 /**
@@ -162,5 +172,5 @@ export function initialTuneChannel(
     frequency: number,
 ): number {
     const match = nearestChannel(radio.frequencies, frequency);
-    return match !== null ? match : clampChannel(radio.mainChannel);
+    return match !== null ? match : clampChannel(radio.mainChannel, radioChannelCount(radio));
 }

@@ -2,10 +2,13 @@
  * Trailing debounce with an injectable scheduler.
  *
  * The frequency field uses it: last value wins, one write per window, and a
- * value identical (Object.is) to the one already written or pending is not
- * written again. The default scheduler is `setTimeout`, but it is only
- * referenced inside the returned methods, so importing this module never
- * touches a browser global. Unit tests inject a fake scheduler.
+ * value identical (Object.is) to the last accepted write or the pending one
+ * is not written again. The write callback reports acceptance — `false`, or
+ * a promise that settles with `false`/rejects — and such a value is not
+ * recorded as written, so it can be retried. The default scheduler is
+ * `setTimeout`, but it is only referenced inside the returned methods, so
+ * importing this module never touches a browser global. Unit tests inject a
+ * fake scheduler.
  */
 
 export interface DebouncedWriteOptions {
@@ -29,7 +32,7 @@ export interface DebouncedWrite<T> {
 }
 
 export function createDebouncedWrite<T>(
-    write: (value: T) => void,
+    write: (value: T) => void | boolean | Promise<void | boolean>,
     options: DebouncedWriteOptions,
 ): DebouncedWrite<T> {
     const schedule = options.schedule ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
@@ -41,6 +44,11 @@ export function createDebouncedWrite<T>(
     let lastWritten: T;
     let hasLastWritten = false;
 
+    function recordWritten(value: T): void {
+        lastWritten = value;
+        hasLastWritten = true;
+    }
+
     function invoke(): void {
         handle = undefined;
         if (!hasPending) {
@@ -50,9 +58,22 @@ export function createDebouncedWrite<T>(
         hasPending = false;
         const value = pendingValue;
         pendingValue = undefined as unknown as T;
-        write(value);
-        lastWritten = value;
-        hasLastWritten = true;
+
+        // Only accepted writes count as written; a rejected value stays
+        // retryable by selecting it again.
+        const result = write(value);
+        if (result instanceof Promise) {
+            void result.then(
+                (ok) => {
+                    if (ok !== false) {
+                        recordWritten(value);
+                    }
+                },
+                () => undefined,
+            );
+        } else if (result !== false) {
+            recordWritten(value);
+        }
     }
 
     return {

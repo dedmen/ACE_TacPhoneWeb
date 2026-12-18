@@ -22,7 +22,7 @@ export interface RadioListProps {
     pttRadioId: string | null;
     onSelect: (radioId: string) => void;
     write: (command: RadioRequestCommand, payload: Record<string, unknown>) => Promise<RadioWriteReply>;
-    onShareFrequency: (radioId: string) => void;
+    onShareFrequency: (radioId: string) => Promise<void>;
     onPttEvent: (event: 'press' | 'release' | 'latch' | 'stop', radioId: string) => void;
 }
 

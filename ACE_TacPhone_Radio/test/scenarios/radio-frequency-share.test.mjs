@@ -35,6 +35,7 @@ import {
     getRootAttributes,
     openRadioPage,
     pageT,
+    waitForPageT,
 } from '../lib/radio-page.mjs';
 
 export const name = 'radio-frequency-share';
@@ -101,13 +102,24 @@ export async function run({ pageUrl, options, log }) {
             skip(`No usable radio (data-tfar="${attributes?.tfar ?? 'missing'}"); the share checks are skipped`);
         }
 
+        // The debug hook is installed only on dev pages and in debug games;
+        // on a non-debug page reached via --page-url the scenario is a SKIP.
         const state = await getRadioTestState(page);
-        const radio = state?.snapshot?.radios?.[0];
+        if (!state || !state.snapshot) {
+            skip('The debug radio hook is missing (non-debug page or game); the share checks are skipped');
+        }
+        const radio = state.snapshot.radios?.[0];
         assert(radio, 'The panel has no radio to share a frequency from');
 
         // ---- Messenger next to the Radio panel --------------------------
-        await openAppThroughChooser(page, 'Messaging', { tileTitle: 'Messenger', tabsetIndex: 1 });
-        await page.getByRole('button', { name: 'New chat' }).first()
+        // The Messenger tile title is a base-game key; the host asks the
+        // game for it on demand, so wait for the resolved text first.
+        const messengerTitle = await waitForPageT(page, 'str_a3_c_man_messenger_01_f0');
+        const newChatLabel = await pageT(page, 'STR_ACE_Tacphone_Messenger_RoomList_NewChat');
+        const createDialogTitle = await pageT(page, 'STR_ACE_Tacphone_Messenger_CreateRoom_Title');
+        const createRoomLabel = await pageT(page, 'STR_ACE_Tacphone_Messenger_CreateRoom_CreateRoom');
+        await openAppThroughChooser(page, 'Messaging', { tileTitle: messengerTitle, tabsetIndex: 1 });
+        await page.getByRole('button', { name: newChatLabel }).first()
             .waitFor({ state: 'visible', timeout: DIALOG_TIMEOUT_MS });
         assert(
             await activatePanelTab(page, RADIO_PANEL_ID),
@@ -127,6 +139,8 @@ export async function run({ pageUrl, options, log }) {
         }
 
         // ---- fake players and a room, through the Messenger UI ----------
+        // The debug toolbar labels are debug-only English by design (they
+        // are not in the stringtable), so they stay hardcoded.
         const debugButton = page.getByRole('button', { name: 'Messenger debug tools' });
         if (await debugButton.count() > 0) {
             await debugButton.click();
@@ -148,14 +162,15 @@ export async function run({ pageUrl, options, log }) {
         }
 
         const roomName = `TacPhone radio ${Date.now()}`;
-        await page.getByRole('button', { name: 'New chat' }).first().click();
-        const createDialog = page.getByRole('dialog', { name: 'New chat' });
+        await page.getByRole('button', { name: newChatLabel }).first().click();
+        const createDialog = page.getByRole('dialog', { name: createDialogTitle });
         await createDialog.waitFor({ state: 'visible', timeout: 10000 });
         await page.locator('#messenger-room-name').fill(roomName);
+        // The fake player names are game-supplied (SQF) and not localized.
         const playerOption = page.getByRole('option', { name: /^Fake Alpha 1\b/ }).first();
         await playerOption.waitFor({ state: 'visible', timeout: 10000 });
         await playerOption.click();
-        await createDialog.getByRole('button', { name: 'Create room' }).click();
+        await createDialog.getByRole('button', { name: createRoomLabel }).click();
         await createDialog.waitFor({ state: 'detached', timeout: DIALOG_TIMEOUT_MS });
         await page.getByText(roomName, { exact: true }).first()
             .waitFor({ state: 'visible', timeout: DIALOG_TIMEOUT_MS });
@@ -255,23 +270,33 @@ export async function run({ pageUrl, options, log }) {
 
         // The renderer resolves the radio service directly; a host target
         // chooser only appears for the ask policy with several candidate
-        // panels — accept both. Click the first VISIBLE tile: the mounted
-        // (inactive) app-chooser tab also carries a Radio tile in the DOM.
-        await page.waitForTimeout(800);
-        const chooser = page.locator(`button[title*="${RADIO_PANEL_ID}"]`);
-        const chooserCount = await chooser.count();
-        for (let index = 0; index < chooserCount; index += 1) {
-            const tile = chooser.nth(index);
-            if (await tile.isVisible()) {
-                await tile.click();
-                log?.('Picked the Radio panel in the target chooser');
-                break;
-            }
+        // panels. Wait for whichever outcome appears first instead of a
+        // fixed sleep.
+        const tuneTitle = await pageT(page, 'STR_ACE_Tacphone_Radio_Tune_DialogTitle');
+        const tuneDialog = page.getByRole('dialog', { name: tuneTitle });
+        // Click the first VISIBLE tile: the mounted (inactive) app-chooser
+        // tab also carries a Radio tile in the DOM.
+        const chooserTile = page.locator(`button[title*="${RADIO_PANEL_ID}"]`)
+            .filter({ visible: true })
+            .first();
+        const outcome = await Promise.race([
+            chooserTile.waitFor({ state: 'visible', timeout: DIALOG_TIMEOUT_MS })
+                .then(() => 'chooser')
+                .catch(() => 'none'),
+            tuneDialog.waitFor({ state: 'visible', timeout: DIALOG_TIMEOUT_MS })
+                .then(() => 'dialog')
+                .catch(() => 'none'),
+        ]);
+        if (outcome === 'chooser') {
+            await chooserTile.click();
+            log?.('Picked the Radio panel in the target chooser');
+        } else if (outcome === 'dialog') {
+            log?.('The renderer resolved the radio service directly');
+        } else {
+            throw new Error('Neither the target chooser nor the tune dialog appeared after clicking the card');
         }
 
         // `tuneTo` without a channel opens the channel-selection dialog.
-        const tuneTitle = await pageT(page, 'STR_ACE_Tacphone_Radio_Tune_DialogTitle');
-        const tuneDialog = page.getByRole('dialog', { name: tuneTitle });
         await tuneDialog.waitFor({ state: 'visible', timeout: DIALOG_TIMEOUT_MS });
         log?.('The tune dialog is open');
 

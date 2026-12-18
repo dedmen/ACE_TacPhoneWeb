@@ -15,8 +15,9 @@
  *   emits `stopTransmit` once; `ack`/`timeout` in `releasing` go to idle
  *   with no further effects;
  * - keepalive only emits while keyed and with the current token;
- * - `releasing` expires to idle after {@link KEEPALIVE_TIMEOUT_MS} of
- *   injected time on any dispatch.
+ * - `releasing` expires to idle after the SQF watchdog timeout (the
+ *   injected `keepaliveMs`, falling back to {@link KEEPALIVE_TIMEOUT_MS})
+ *   of injected time on any dispatch.
  */
 
 export type PttEvent =
@@ -41,6 +42,12 @@ export interface PttMachineOptions {
     emit(effect: PttEffect): void;
     /** Token factory; a random string by default. */
     makeToken?(): string;
+    /**
+     * The SQF watchdog timeout in ms, read on every dispatch so the panel
+     * can feed it from the latest `Radio.State` push (`keepaliveSec`);
+     * {@link KEEPALIVE_TIMEOUT_MS} applies until one arrives.
+     */
+    keepaliveMs?(): number;
 }
 
 export interface PttState {
@@ -55,7 +62,12 @@ export interface PttMachine {
     dispatch(event: PttEvent): void;
 }
 
-/** The SQF watchdog gives up a transmission after this many ms without keepalive. */
+/**
+ * Cold-start fallback for the SQF watchdog timeout in ms. The panel
+ * overrides it from the `keepaliveSeconds` of the `Radio.State` push (the
+ * game is the single source); this only applies before the first state
+ * arrives.
+ */
 export const KEEPALIVE_TIMEOUT_MS = 6000;
 
 let tokenCounter = 0;
@@ -87,10 +99,11 @@ export function createPttMachine(options: PttMachineOptions): PttMachine {
 
     /** The watchdog already gave up; a stale releasing must not outlive it. */
     function expireIfReleasing(): void {
+        const timeoutMs = options.keepaliveMs?.() ?? KEEPALIVE_TIMEOUT_MS;
         if (
             state.status === 'releasing'
             && state.releasedAt !== null
-            && options.now() - state.releasedAt >= KEEPALIVE_TIMEOUT_MS
+            && options.now() - state.releasedAt >= timeoutMs
         ) {
             toIdle();
         }

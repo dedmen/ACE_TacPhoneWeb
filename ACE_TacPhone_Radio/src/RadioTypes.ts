@@ -8,7 +8,6 @@
 
 export type {
     RadioApi,
-    RadioCommand,
     RadioDevice,
     RadioError,
     RadioSnapshot,
@@ -33,15 +32,6 @@ export const RADIO_REQUESTS = {
 
 export type RadioRequestCommand = (typeof RADIO_REQUESTS)[keyof typeof RADIO_REQUESTS];
 
-/** Push command names the game sends to the clients holding the interest. */
-export const RADIO_PUSHES = {
-    State: 'Radio.State',
-    Transmit: 'Radio.Transmit',
-    ExternalTransmit: 'Radio.ExternalTransmit',
-} as const;
-
-export type RadioPushCommand = (typeof RADIO_PUSHES)[keyof typeof RADIO_PUSHES];
-
 /** `GetState` — the snapshot after acquiring the interest. */
 export interface GetStateRequest {
     /** Requested state push floor in ms; the game clamps 100..2000. */
@@ -55,14 +45,14 @@ export interface GetStateRequest {
 export interface SetChannelRequest {
     radioId: string;
     main: boolean;
-    /** 1..8. */
+    /** 1-based channel of the radio. */
     channel: number;
 }
 
 /** `SetFrequency` — write one channel frequency, then re-read from TFAR. */
 export interface SetFrequencyRequest {
     radioId: string;
-    /** 1..8. */
+    /** 1-based channel of the radio. */
     channel: number;
     /**
      * Plain decimal string, at most one decimal, the way TFAR stores
@@ -100,7 +90,7 @@ export interface SetSpeakersRequest {
  */
 export interface TransmitRequest {
     radioId: string;
-    /** 1..8. */
+    /** 1-based channel of the radio. */
     channel: number;
     /** Transmit on the alt channel. */
     additional: boolean;

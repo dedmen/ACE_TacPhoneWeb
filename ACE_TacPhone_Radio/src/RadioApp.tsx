@@ -40,11 +40,11 @@ import {
     type PttEvent,
     type PttMachine,
 } from './PttMachine';
-import { clampChannel, formatFrequency, parseFrequency } from './Frequency';
+import { clampChannel, formatFrequency, parseFrequency, radioChannelCount } from './Frequency';
 import { RADIO_APP, onRadioSettingsChanged, readRadioSettings, type RadioSettings } from './RadioOptions';
 import { isMessengerInstalled, registerFrequencyObjectRenderer, shareFrequencyToMessenger } from './MessagingBridge';
 import type { RadioFrequencyData } from './RadioFrequencyObject';
-import { radioCommandRegistry } from './CommandRegistry.ts';
+import { radioCommandRegistry } from './CommandRegistry';
 import { registerRadioTestProbe, unregisterRadioTestProbe, type RadioTestProbe } from './RadioTestHooks';
 import { RadioList } from './RadioList';
 import { TuneDialog } from './TuneDialog';
@@ -52,7 +52,7 @@ import { TransmitIndicator } from './TransmitIndicator';
 import styles from './RadioStyles.module.scss';
 import { t } from './i18n';
 
-/** Keepalive cadence of the PTT; the SQF watchdog gives up after 6 s. */
+/** Keepalive cadence of the PTT; well below the SQF watchdog timeout. */
 const PTT_KEEPALIVE_INTERVAL_MS = 2000;
 
 /** The latest `GetState` reply is a snapshot plus transport fields. */
@@ -63,8 +63,6 @@ interface GetStateReply {
     radios?: RadioDevice[];
     tx?: RadioSnapshot['tx'];
     revision?: number;
-    /** The clamped push floor SQF stored for this client. */
-    pushMs?: number;
 }
 
 /** Ends the transmission when the UI tree fails to render. */
@@ -128,6 +126,22 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
 
     const machineRef = useRef<PttMachine | null>(null);
 
+    // The SQF watchdog timeout in ms, from the keepaliveSec of the latest
+    // Radio.State push; the cold-start fallback until the first state arrives.
+    const keepaliveMsRef = useRef(KEEPALIVE_TIMEOUT_MS);
+    useEffect(() => {
+        const seconds = state.snapshot?.keepaliveSec;
+        if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0) {
+            keepaliveMsRef.current = Math.round(seconds * 1000);
+        }
+    }, [state.snapshot]);
+
+    // The token of the last transmission start the game accepted; a failed
+    // keepalive for a confirmed token defers to the releasing/timeout path
+    // (SQF may still hold the key until its own watchdog) instead of idling
+    // the UI session at once.
+    const confirmedTokenRef = useRef<string | null>(null);
+
     // Mirrors the machine state into the panel state for the render.
     const syncPtt = useCallback((): void => {
         const machine = machineRef.current;
@@ -176,26 +190,46 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
             return;
         }
 
+        // Replies for a token the machine no longer holds are stale (a newer
+        // transmission took over); they are ignored in both directions.
+        const isCurrentToken = (): boolean => machineRef.current?.state.token === effect.token;
+
         void window.TacPhone.networking.Request({
             a: RADIO_APP,
             c: 'Transmit',
             radioId: radio.id,
-            channel: clampChannel(radio.mainChannel),
+            channel: clampChannel(radio.mainChannel, radioChannelCount(radio)),
             additional: false,
             active: effect.active,
             token: effect.token,
         })
             .then((reply) => {
                 const result = reply as unknown as RadioWriteReply;
-                if (result?.ok === false) {
-                    if (effect.active) {
-                        notifyRadioError(result.error);
-                        dispatchPtt({ type: 'nack', token: effect.token });
+
+                if (result?.ok === true) {
+                    // The start (or a keepalive) landed: the session is confirmed.
+                    if (effect.active && isCurrentToken()) {
+                        confirmedTokenRef.current = effect.token;
                     }
+                    return;
+                }
+
+                if (effect.active && isCurrentToken()) {
+                    if (confirmedTokenRef.current === effect.token) {
+                        // A confirmed session whose keepalive failed: SQF drops
+                        // the key at its own watchdog, and a Radio.Transmit
+                        // active:false push (or the releasing timeout) ends the
+                        // UI session; idling now would drop it early.
+                        return;
+                    }
+
+                    // The start itself was rejected: the session never began.
+                    notifyRadioError(result?.error);
+                    dispatchPtt({ type: 'nack', token: effect.token });
                 }
             })
             .catch(() => {
-                if (effect.active) {
+                if (effect.active && isCurrentToken() && confirmedTokenRef.current !== effect.token) {
                     dispatchPtt({ type: 'nack', token: effect.token });
                 }
             });
@@ -205,6 +239,7 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
         machineRef.current = createPttMachine({
             now: () => Date.now(),
             emit: handlePttEffect,
+            keepaliveMs: () => keepaliveMsRef.current,
         });
     }
 
@@ -256,7 +291,7 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
 
         const timeout = window.setTimeout(() => {
             dispatchPtt({ type: 'timeout' });
-        }, KEEPALIVE_TIMEOUT_MS);
+        }, keepaliveMsRef.current);
 
         return () => window.clearTimeout(timeout);
     }, [pttStatus, dispatchPtt]);
@@ -399,9 +434,10 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
             // An explicit channel is a programmatic direct write; no dialog.
             const channel = target.channel;
             if (typeof channel === 'number' && Number.isInteger(channel)) {
+                const clamped = clampChannel(channel, radioChannelCount(radio));
                 const reply = await write('SetFrequency', {
                     radioId: radio.id,
-                    channel: clampChannel(channel),
+                    channel: clamped,
                     frequency: formatFrequency(target.frequency),
                 });
 
@@ -410,7 +446,7 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
                 }
 
                 window.TacPhone.notifications.show({
-                    title: t('STR_ACE_Tacphone_Radio_Notify_Tune_Written', String(clampChannel(channel))),
+                    title: t('STR_ACE_Tacphone_Radio_Notify_Tune_Written', String(clamped)),
                     app: RADIO_PANEL_ID,
                 });
                 return true;
@@ -528,10 +564,21 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
                 return;
             }
 
-            const event = payload as { clientId?: string } | null;
+            const event = payload as { radioId?: string; token?: string } | null;
+
+            // The page whose own PTT session carries the token originated it
+            if (event?.token !== undefined && machineRef.current?.state.token === event.token) {
+                return;
+            }
+
+            // The readable %1 label: the radio's display name (a clientId is not one)
+            const radio = event?.radioId !== undefined
+                ? findRadio(stateRef.current.snapshot, event.radioId)
+                : undefined;
+
             window.TacPhone.notifications.show({
                 title: t('STR_ACE_Tacphone_Radio_Notify_RemoteTransmit_Title'),
-                body: t('STR_ACE_Tacphone_Radio_Notify_RemoteTransmit_Body', String(event?.clientId ?? '')),
+                body: t('STR_ACE_Tacphone_Radio_Notify_RemoteTransmit_Body', radio?.displayName ?? event?.radioId ?? ''),
                 app: RADIO_PANEL_ID,
             });
         }));
@@ -624,7 +671,7 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
 
     // --------------------------------------------------------- share
 
-    const onShareFrequency = useCallback((radioId: string): void => {
+    const onShareFrequency = useCallback(async (radioId: string): Promise<void> => {
         const snapshot = stateRef.current.snapshot;
         const radio = findRadio(snapshot, radioId);
 
@@ -633,7 +680,7 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
             return;
         }
 
-        const channel = clampChannel(radio.mainChannel);
+        const channel = clampChannel(radio.mainChannel, radioChannelCount(radio));
         const frequency = parseFrequency(radio.frequencies[channel - 1] ?? '');
 
         if (frequency === null) {
@@ -644,9 +691,25 @@ export default function RadioApp(props: AppProps): React.JSX.Element {
             return;
         }
 
-        const author = window.TacPhone.gameInfo.get()?.playerId ?? '';
+        // The identity is the object's author: wait for the game snapshot so
+        // it is a real DirectPlay id, never the pre-reply empty string (an
+        // empty author would make the stored object unreadable).
+        let author = '';
+        try {
+            author = (await window.TacPhone.gameInfo.whenReady()).playerId;
+        } catch {
+            // The snapshot never arrived; the identity is unavailable.
+        }
 
-        // The GPS route object uses the same seconds-based timestamp for
+        if (author === '') {
+            window.TacPhone.notifications.show({
+                title: t('STR_ACE_Tacphone_Radio_Notify_ShareFailed'),
+                app: RADIO_PANEL_ID,
+            });
+            return;
+        }
+
+        // The GPS route object uses the same wall-clock seconds timestamp for
         // `createdAt`; the game mission time has no public web getter.
         const data: RadioFrequencyData = {
             v: 1,

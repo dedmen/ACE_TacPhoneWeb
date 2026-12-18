@@ -8,7 +8,8 @@
  *
  * Covers:
  * 1. a latched transmission emits `Radio.Transmit active:true` with the
- *    test token and exactly one owner,
+ *    test token, `source: "remote"` (the client is a non-local peer) and
+ *    exactly one owner,
  * 2. a second latched radio replaces the first owner,
  * 3. `active:false` ends the transmission,
  * 4. a token mismatch does not end a newer transmission,
@@ -46,11 +47,20 @@ function setInterest(client, active) {
     );
 }
 
-function transmit(client, payload) {
-    return client.request('Transmit', payload, { app: RADIO_APP });
+/**
+ * A `Transmit` request. A refusal with `inGameTransmit` (a human in the
+ * shared game keying a radio) is a skip, not a failure: the single-
+ * transmission invariants cannot be observed while the player holds the key.
+ */
+async function transmit(client, payload) {
+    const reply = await client.request('Transmit', payload, { app: RADIO_APP });
+    if (reply?.error === 'inGameTransmit') {
+        skip('The player is keying a radio in game, so web transmits are refused');
+    }
+    return reply;
 }
 
-function assertTransmitPush(push, { active, radioId, token }) {
+function assertTransmitPush(push, { active, radioId, token, source }) {
     equal(push.a, RADIO_APP, 'Radio.Transmit must be sent by the Radio app');
     equal(push.c, TRANSMIT_PUSH, 'The push command must be Radio.Transmit');
     isBoolean(push.active, 'Radio.Transmit.active must be a boolean');
@@ -60,6 +70,9 @@ function assertTransmitPush(push, { active, radioId, token }) {
     }
     if (token !== undefined) {
         equal(push.token, token, 'Radio.Transmit.token must match');
+    }
+    if (source !== undefined) {
+        equal(push.source, source, `Radio.Transmit.source must be "${source}"`);
     }
     return push;
 }
@@ -92,8 +105,9 @@ export async function run({ client, url, options, log }) {
         const [first, second] = state.radios;
 
         // The player's own in-game keying blocks every web Transmit
-        // (`GVAR(inGameTx)` in SQF); a probe start detects that. A successful
-        // probe is stopped again before the real checks run.
+        // (`GVAR(inGameTx)` in SQF); a probe start detects that and takes
+        // the skip path. A successful probe is stopped again before the real
+        // checks run.
         const probeToken = `radio-transmit-probe-${Date.now()}`;
         const probe = await transmit(client, {
             radioId: first.id,
@@ -102,9 +116,6 @@ export async function run({ client, url, options, log }) {
             active: true,
             token: probeToken,
         });
-        if (probe?.ok === false && probe?.error === 'inGameTransmit') {
-            skip('The player is keying a radio in game, so web transmits are refused');
-        }
         equal(probe?.ok, true, `The probe Transmit failed: ${JSON.stringify(probe)}`);
         const probeEnd = await transmit(client, {
             radioId: first.id,
@@ -132,8 +143,13 @@ export async function run({ client, url, options, log }) {
         equal(startOne?.ok, true, `Transmit start failed: ${JSON.stringify(startOne)}`);
 
         const ownerOne = assertTransmitPush(
-            await client.waitForPush(TRANSMIT_PUSH, (push) => push?.active === true, timeout),
-            { active: true, radioId: first.id, token: tokenOne },
+            await client.waitForPush(
+                TRANSMIT_PUSH,
+                (push) => push?.active === true && push?.radioId === first.id && push?.token === tokenOne,
+                timeout,
+            ),
+            // The test client connects through the hub, so its frames are remote
+            { active: true, radioId: first.id, token: tokenOne, source: 'remote' },
         );
         log?.(`Owner started: ${first.id} on channel ${ownerOne.channel} (token ${tokenOne.slice(-4)})`);
 
@@ -179,13 +195,22 @@ export async function run({ client, url, options, log }) {
         if (secondLatchOk) {
             // The first owner is ended exactly once, then the second owns.
             const endedOne = assertTransmitPush(
-                await client.waitForPush(TRANSMIT_PUSH, (push) => push?.active === false && push?.radioId === first.id, timeout),
-                { active: false, radioId: first.id },
+                await client.waitForPush(
+                    TRANSMIT_PUSH,
+                    (push) => push?.active === false && push?.radioId === first.id && push?.token === tokenOne,
+                    timeout,
+                ),
+                // The stop echoes the start's source from the tx hashmap
+                { active: false, radioId: first.id, source: 'remote' },
             );
             equal(endedOne.token, tokenOne, 'The end of the first owner must carry its token');
 
             const ownerTwo = assertTransmitPush(
-                await client.waitForPush(TRANSMIT_PUSH, (push) => push?.active === true && push?.radioId === second.id, timeout),
+                await client.waitForPush(
+                    TRANSMIT_PUSH,
+                    (push) => push?.active === true && push?.radioId === second.id && push?.token === tokenTwo,
+                    timeout,
+                ),
                 { active: true, radioId: second.id, token: tokenTwo },
             );
             log?.(`Owner replaced by ${second.id} (token ${ownerTwo.token.slice(-4)})`);
@@ -199,11 +224,17 @@ export async function run({ client, url, options, log }) {
                 active: false,
                 token: 'stale-token',
             });
-            assert(mismatched?.ok !== true || true, 'The mismatched end is either refused or ignored');
+            // A stale end matches no open transmission: SQF answers ok and
+            // nothing is ended (the timeout check below proves that).
+            equal(mismatched?.ok, true, 'The stale-token end is accepted (and ignored)');
 
             let staleEnded = null;
             try {
-                await client.waitForPush(TRANSMIT_PUSH, (push) => push?.active === false && push?.radioId === second.id, 3000);
+                await client.waitForPush(
+                    TRANSMIT_PUSH,
+                    (push) => push?.active === false && push?.radioId === second.id && push?.token === tokenTwo,
+                    3000,
+                );
             } catch (error) {
                 staleEnded = error;
             }
@@ -225,7 +256,11 @@ export async function run({ client, url, options, log }) {
             equal(stopTwo?.ok, true, `The matching end failed: ${JSON.stringify(stopTwo)}`);
 
             assertTransmitPush(
-                await client.waitForPush(TRANSMIT_PUSH, (push) => push?.active === false && push?.radioId === second.id, timeout),
+                await client.waitForPush(
+                    TRANSMIT_PUSH,
+                    (push) => push?.active === false && push?.radioId === second.id && push?.token === tokenTwo,
+                    timeout,
+                ),
                 { active: false, radioId: second.id, token: tokenTwo },
             );
             log?.('The matching token ended the second owner');
@@ -263,7 +298,9 @@ export async function run({ client, url, options, log }) {
         log?.('Every owner ended cleanly; the force-end check has nothing to wait for');
     } else {
         try {
-            await client.waitForPush(TRANSMIT_PUSH, (push) => push?.active === false, FORCE_END_TIMEOUT_MS);
+            // The open transmission carries the restart token; a concurrent
+            // session's end push for another transmission must not satisfy it.
+            await client.waitForPush(TRANSMIT_PUSH, (push) => push?.active === false && push?.token === openToken, FORCE_END_TIMEOUT_MS);
             log?.('Releasing the interest force-ended the transmission');
         } catch (error) {
             assert(error instanceof WsTimeoutError, 'The force-end produced an unexpected error');

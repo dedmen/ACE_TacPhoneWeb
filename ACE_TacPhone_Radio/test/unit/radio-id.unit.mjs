@@ -9,7 +9,7 @@ import {
     encodeRadioId,
     isLrId,
     isLrObjectGone,
-} from '../../src/RadioId.ts';
+} from './RadioId.ts';
 
 export const name = 'radio-id';
 export const description = 'radio id decode/encode round-trip and rejections';

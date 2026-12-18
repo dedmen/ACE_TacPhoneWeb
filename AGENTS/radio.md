@@ -25,7 +25,7 @@ Web (`ACE_TacPhone_Radio/`):
 | Inter-app contract (source of `dist/ace_tacphone_radio.d.ts`) | `src/api.ts` |
 | Protocol payload types, `RADIO_INTEREST`, command names | `src/RadioTypes.ts` |
 | Frequency parse/validate/format (one decimal, per-kind bands), channel clamp, `nearestChannel`, `initialTuneChannel` | `src/Frequency.ts` |
-| Radio id encode/decode, `isLrId` | `src/RadioId.ts` |
+| Radio id encode/decode, `isLrId` (unit-tested module, test-only) | `test/unit/RadioId.ts` |
 | Snapshot validation and reducer (`applySnapshot`, `applyTransmit`, `visibleRadios`) | `src/RadioState.ts` |
 | PTT state machine (injected clock; emits effects, never touches the network) | `src/PttMachine.ts` |
 | Trailing debounce (300 ms frequency typing) | `src/DebouncedWrite.ts` |
@@ -58,7 +58,7 @@ Game (`../../apps/radio/functions`):
 | `fnc_txWatchdog.sqf` | PFH while transmitting: keepalive timeout, death, radio loss, interest loss. |
 | `fnc_onTfarTangent.sqf`, `fnc_onTfarRadioEvent.sqf` | `TFAR_event_OnTangent` → in-game PTT mirror (self-tangent guard); TFAR events → coalesced push. |
 | `fnc_onInterestChanged.sqf` | Interest branch; installs/removes TFAR handlers, stops transmit on release. |
-| `fnc_onPlayerKilled.sqf`, `fnc_onPlayerRespawned.sqf`, `fnc_onEnded.sqf`, `fnc_onVehicleChanged.sqf` | Safety paths that end transmit and push. |
+| `fnc_onPlayerKilled.sqf`, `fnc_onPlayerRespawned.sqf`, `fnc_onEnded.sqf`, `fnc_onVehicleChanged.sqf` | Safety paths that end transmit and push; `fnc_onPlayerRespawned` ends the transmission but deliberately does not re-arm the `GetInMan`/`GetOutMan` pair (the engine transfers them on respawn). |
 | `fnc_debugRadioState.sqf` | `__A3_DEBUG__` only; radio ids, active transmit, and the channel-base probe. |
 
 ## Requests and pushes
@@ -71,14 +71,23 @@ Every write reply carries the fresh snapshot.
 
 | `c` | Payload | Reply |
 | --- | --- | --- |
-| `GetState` | `pushMs?` (clamped 100..2000), `allowRemoteTransmit`, `notifyRemoteTransmit` | `{ ok, ready, radios, tx, revision, pushMs }` |
-| `SetChannel` | `radioId, main, channel 1..8` | `{ ok, radios, revision }` |
-| `SetFrequency` | `radioId, channel 1..8, frequency` (string, one decimal) | `{ ok, radios, revision }` |
+| `GetState` | `pushMs?` (clamped 100..2000), `allowRemoteTransmit`, `notifyRemoteTransmit` | `{ ok, ready, radios, tx, revision, pushMs, keepaliveSec }` |
+| `SetChannel` | `radioId, main, channel 1..<channels>` | `{ ok, radios, revision }` |
+| `SetFrequency` | `radioId, channel 1..<channels>, frequency` (string, one decimal) | `{ ok, radios, revision }` |
 | `SetVolume` | `radioId, volume 0..10` | `{ ok, radios, revision }` |
 | `SetStereo` | `radioId, main, mode 0..2` (centre/left/right) | `{ ok, radios, revision }` |
 | `SetSpeakers` | `radioId, enabled` | `{ ok, radios, revision }` |
-| `Transmit` | `radioId, channel 1..8, additional, active, token` | `{ ok, radioId, channel, token, error? }` |
+| `Transmit` | `radioId, channel 1..<channels>, additional, active, token` | `{ ok, radioId, channel, token, error? }` |
 | `StopTransmit` | `token?` (empty token forces) | `{ ok, stopped }` |
+
+Every `RadioDevice` in `radios` carries `channels` (how many protocol channels
+the device has; SQF validates writes against `RADIO_CHANNEL_COUNT`, currently
+8, and the web renders as many channel chips as the device reports).
+`keepaliveSec` in the `GetState` reply and the `Radio.State` push is the
+SQF-side transmit keepalive timeout in seconds (`TX_KEEPALIVE_TIMEOUT`); the
+web PTT machine adopts it as its in-transmission release/keepalive timeout
+(the exported `KEEPALIVE_TIMEOUT_MS` stays the cold-start fallback before the
+first snapshot arrives).
 
 Tuning a frequency is a plain `SetFrequency` write (the tune dialog picks
 radio + channel and shows the channel's current frequency before applying).
@@ -91,9 +100,9 @@ Game → web:
 
 | `c` | When |
 | --- | --- |
-| `Radio.State` | Snapshot: interest activation, any TFAR event, any applied write, watchdog change. Coalesced to `min(pushMs)` across interested clients. |
-| `Radio.Transmit` | Every transmit transition, immediately, never coalesced. Start and stop frames both carry the session `token` (the stop's token identifies which session ended on a same-radio re-key). |
-| `Radio.ExternalTransmit` | A non-`local` client started transmitting. Target lists no longer exist, so the frame reaches every peer of the phone; each page filters it on its **own** `notifyRemoteTransmit` setting. |
+| `Radio.State` | Snapshot: interest activation, any TFAR event, any applied write, watchdog change. Coalesced to `max(pushMs)` across the currently interested clients (each value is that client's requested floor; the slowest floor wins, and floors left by clients that departed while others remain are ignored). Also carries `keepaliveSec`. |
+| `Radio.Transmit` | Every transmit transition, immediately, never coalesced. `source` is `web` (the in-game page), `remote` (a non-`local` client) or `game` (a real handset). Start and stop frames both carry the session `token` (the stop's token identifies which session ended on a same-radio re-key). |
+| `Radio.ExternalTransmit` | A non-`local` client started transmitting (`radioId`, `channel`, `clientId`, the start `token`). Target lists no longer exist, so the frame reaches every peer of the phone; each page filters it on its **own** `notifyRemoteTransmit` setting and skips it when the token is that page's own PTT session. |
 
 The interest is `ACE_TacPhone_Radio.radios` (reference-counted by
 `interests.acquire`). There is deliberately no second transmit interest: a
@@ -258,6 +267,13 @@ A transmission must never get stuck. `GVAR(tx)` is `nil` or a hashmap
   death (`dead`), respawn (`respawn`), vehicle change (`vehicle`), radio
   removal (`radioGone`), mission end (`ended`), in-game PTT release
   (`tangentEnd`).
+- **Unit EHs and respawn**: `GetInMan`/`GetOutMan` are **persistent on respawn**
+  when assigned where the unit was local — the engine transfers them to the
+  respawned unit (same for `SeatSwitchedMan`), so an app must NOT re-arm them in
+  its `EntityRespawned` handler: a second install fires every vehicle change
+  twice. `GVAR(vehicleEhUnit)` only guards the deferred postInit install against
+  running twice. This is the rule for every TacPhone app that installs
+  unit-level handlers (the vehicle app and the GPS install follow it).
 - **Self-tangent guard**: a programmatic `do*Transmit`/`do*TransmitEnd`
   fires `TFAR_event_OnTangent` for the player's own unit a few frames later.
   `fnc_transmit`/`fnc_stopTransmit` park the expected self-event in
@@ -284,8 +300,8 @@ A transmission must never get stuck. `GVAR(tx)` is `nil` or a hashmap
 - Push targets are always `getInterestClients(INTEREST_RADIOS)`, never `"*"`.
 - `allowRemoteTransmit` (default on, read by SQF through `GetState`) gates
   non-`"local"` transmitters (`forbidden`); a remote start also raises
-  `Radio.ExternalTransmit` in the in-game page when `notifyRemoteTransmit` is
-  on.
+  `Radio.ExternalTransmit` (tokenled), which every page filters on its own
+  `notifyRemoteTransmit` and skips when the token is its own PTT session.
 
 ## Options
 

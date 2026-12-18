@@ -15,12 +15,34 @@ import { assert } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { launchHostPage, openAppThroughChooser, requestApp } from '../../../ACE_TacPhone_Main/test/lib/host-page.mjs';
 
 export const RADIO_APP = 'ACE_TacPhone_Radio';
-/** App chooser tile title: the localized `Panel_Title`. */
-export const TILE_TITLE = 'Radios';
 
 /** Localized text of a key, as the host resolves it on the page. */
 export function pageT(page, key) {
     return page.evaluate((name) => window.TacPhone.localization.t(name), key);
+}
+
+/**
+ * Localized text of a key, waited for until the game's table provides it.
+ * The host answers an unknown key with the key itself and asks the game for
+ * it on demand; base-game keys (like the Messenger tile title) only arrive
+ * that way, so a one-shot read can return the key.
+ */
+export async function waitForPageT(page, key, timeout = 10000) {
+    await page.evaluate((name) => window.TacPhone.localization.t(name), key);
+    const value = await page.waitForFunction(
+        (name) => {
+            const text = window.TacPhone.localization.t(name);
+            return text === name ? undefined : text;
+        },
+        key,
+        { timeout },
+    );
+    return value.jsonValue();
+}
+
+/** App chooser tile title: the localized `Panel_Title`, resolved on the page. */
+export function radioTileTitle(page) {
+    return pageT(page, 'STR_ACE_Tacphone_Radio_Panel_Title');
 }
 
 /** The panel root with its `data-tfar` / `data-ptt` attributes, or null. */
@@ -174,7 +196,8 @@ export async function openRadioPage({
     const { browser, page } = host;
 
     try {
-        await openAppThroughChooser(page, RADIO_APP, { tileTitle: TILE_TITLE });
+        const tileTitle = await radioTileTitle(page);
+        await openAppThroughChooser(page, RADIO_APP, { tileTitle });
         await waitForDataTfar(page, waitForTfar);
 
         const attributes = await getRootAttributes(page);

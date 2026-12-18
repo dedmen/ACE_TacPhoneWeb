@@ -1,7 +1,10 @@
 /**
  * The `radio.frequency` chat object of `PLAN_RADIO.md` §6.5: produced by the
  * Radio app (sharing a frequency) and rendered by the Radio app (opening it
- * tunes a radio through `RadioApi.tuneTo`). Browser-free.
+ * tunes a radio through `RadioApi.tuneTo`).
+ *
+ * `readFrequencyObjectData()` is browser-free; the build path needs the host
+ * page (`t()` for the subtitle, {@link previewColor} for the card colour).
  */
 
 import { RADIO_PANEL_ID, RADIO_SERVICE } from './api';
@@ -18,12 +21,12 @@ export interface RadioFrequencyData {
     frequency: number;
     /** Sender hint only; the receiver may have the other band. */
     band?: 'sr' | 'lr';
-    /** 1..8 when the author had it on a channel. */
+    /** The 1-based channel when the author had it on one. */
     channel?: number;
     label?: string;
-    /** Player name of the author, shown as sent. */
+    /** The sharer's DirectPlay playerId (the game exposes no display name yet), shown as sent. */
     author: string;
-    /** Game mission time. */
+    /** Wall-clock seconds since the epoch, like the GPS route object; the game mission time has no public web getter. */
     createdAt: number;
 }
 
@@ -46,8 +49,8 @@ export interface RadioFrequencyChatObject {
     };
 }
 
-/** Theme amber for the object card; empty outside a host page (unit tests). */
-function previewColor(): string {
+/** The theme accent of the object card (`palette().accent`); empty outside a host page (unit tests). */
+export function previewColor(): string {
     return typeof window === 'undefined'
         ? ''
         : window.TacPhone?.theme?.palette?.().accent ?? '';
