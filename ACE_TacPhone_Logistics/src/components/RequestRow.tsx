@@ -7,7 +7,6 @@ import type { LogisticsRequestInfo } from '../types';
 import { StateBadge } from './StateBadge';
 import styles from './LogisticsStyles.module.css';
 
-/** One line of the queue; closed requests get a struck-through description. */
 const EXCERPT_LENGTH = 90;
 
 interface RequestRowProps {

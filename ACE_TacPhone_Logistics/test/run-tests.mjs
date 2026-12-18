@@ -12,6 +12,12 @@
  * The suite talks to the game over the real WebSocket protocol. It does not
  * import app source or patch the game; it is safe to store and rerun.
  *
+ * The suite needs EXCLUSIVE access to the shared game's mission state: the
+ * setup Debug.Reset wipes the mission-wide queue, role map, id counter and
+ * request rooms, and scenarios (initial-state, debug-reset,
+ * closed-history-prune) assert that pristine state. Do not run it in
+ * parallel with another session or suite driving the same game.
+ *
  * Setup (before any scenario): connect, Hello for the identity, acquire the
  * ACE_TacPhone_Logistics.requests interest, then probe Debug.Reset, which
  * doubles as the initial queue reset. A rejected probe (non-debug build or
@@ -42,6 +48,7 @@ import {
 } from '../../ACE_TacPhone_Main/test/lib/ws-client.mjs';
 import { runSuite } from '../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import {
     armScriptErrorGuard,
     finishScriptErrorGuard,
@@ -73,6 +80,7 @@ import * as closedHistoryPrune from './scenarios/closed-history-prune.test.mjs';
 import * as setStateUnchangedNoop from './scenarios/set-state-unchanged-noop.test.mjs';
 import * as malformedCreateRequest from './scenarios/malformed-create-request.test.mjs';
 import * as createdSanitize from './scenarios/created-sanitize.test.mjs';
+import * as malformedRequestId from './scenarios/malformed-request-id.test.mjs';
 
 const ALL_SCENARIOS = [
     initialState,
@@ -90,6 +98,7 @@ const ALL_SCENARIOS = [
     setStateUnchangedNoop,
     malformedCreateRequest,
     createdSanitize,
+    malformedRequestId,
 ];
 
 function printHelp() {
@@ -398,9 +407,10 @@ async function main() {
 
         // Best-effort cleanup: leave the queue empty, the fake players gone
         // and the interest released. Cleanup must not hide the real result.
-        // Awaited: the reset pushes the blank Error that clears the in-game
-        // page's test-induced banner, and an unawaited reset could close the
-        // client before that push is delivered.
+        // Awaited so the mission server processes the reset (snapshot, blank
+        // banner-clear Error and room cleanup) before the client closes; the
+        // await resolves on the relay ack, and the reset's pushes leave to
+        // the in-game page over its own connection.
         if (connected) {
             await client.request('Debug.Reset', {}, { timeout: 3000 }).catch(() => {});
         }
@@ -426,5 +436,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

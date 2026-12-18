@@ -14,6 +14,7 @@
  */
 
 import { deepEqual, equal, ok, matchString } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { makeRequestPayload as makeRequest } from '../lib/logistics-request.mjs';
 import {
     STATE_LABEL_KEYS,
     excerpt,
@@ -29,22 +30,6 @@ import {
 
 export const name = 'request-model';
 export const description = 'Queue sort/filter, open states, excerpt, validation, local time formatting';
-
-/** A complete `LogisticsRequestInfo` (plan §4.2) for the helper cases. */
-function makeRequest(overrides = {}) {
-    return {
-        id: 'L-1',
-        description: 'Sandwiches and water',
-        location: { kind: 'marker', marker: 'h_q', position: [120.5, -34.25] },
-        requesterUid: 'uid-1',
-        requesterName: 'Alpha 1-1',
-        created: '1762404000',
-        state: 'queued',
-        history: [{ state: 'queued', byUid: 'uid-1', byName: 'Alpha 1-1', at: '1762404000' }],
-        roomId: '',
-        ...overrides,
-    };
-}
 
 /** The viewer-local `Date` of a UTC epoch-seconds string. */
 function localDate(utcEpochSeconds) {
@@ -95,9 +80,11 @@ export async function run() {
             'a bogus created does not reorder the queue (ids decide the order)',
         );
 
-        // Malformed ids (no L-<n> number) fall back to the created epoch.
-        // Nine digits sort lexicographically after ten-digit epochs but are
-        // numerically older — the fallback must be numeric, not lexicographic.
+        // Malformed ids (no L-<n> number) rank below every L-<n> id and fall
+        // back to the created epoch among themselves (interleaving them with
+        // well-formed ids by created alone was non-transitive). Nine digits
+        // sort lexicographically after ten-digit epochs but are numerically
+        // older — the fallback must be numeric, not lexicographic.
         const malformedNewest = makeRequest({ id: 'x-2', created: '1762500000' });
         const malformedOld = makeRequest({ id: 'x-1', created: '1762400000' });
         const malformedOldest = makeRequest({ id: 'x-3', created: '999999999' });
@@ -106,8 +93,8 @@ export async function run() {
 
         deepEqual(
             mixed.map(request => request.id),
-            ['x-2', 'L-2', 'x-1', 'x-3'],
-            'malformed ids fall back to the created epoch (numeric, not lexicographic)',
+            ['L-2', 'x-2', 'x-1', 'x-3'],
+            'malformed ids rank below the L-<n> ids and sort by the created epoch (numeric)',
         );
         deepEqual(
             mixedInput.map(request => request.id),
@@ -216,11 +203,14 @@ export async function run() {
             const date = localDate(epoch);
             const full = formatDateTime(epoch);
             const month = new Intl.DateTimeFormat(undefined, { month: 'short' }).format(date);
-            // Same options as `formatDateTime` (24-hour, two-digit).
+            // Same options as `formatDateTime` (24-hour, two-digit); `h23`
+            // pins the midnight rendering on ICU builds that would show
+            // "24:xx" with only `hour12: false`.
             const shortTime = new Intl.DateTimeFormat(undefined, {
                 hour: '2-digit',
                 minute: '2-digit',
                 hour12: false,
+                hourCycle: 'h23',
             }).format(date);
 
             ok(full.length > 0, `the full date of ${epoch} is not empty`);

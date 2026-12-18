@@ -114,6 +114,21 @@ export function LogisticsPanel(props: AppProps): ReactElement {
         if (logisticsModule.localRole !== role) logisticsModule.setRole(role);
     }, []);
 
+    // The role option can change while the detail view is open (the host
+    // Options panel), when RoleControl is not mounted; the subscription
+    // lives here, in the container of both views, so the change is applied
+    // in either.
+    useEffect(() => {
+        return window.TacPhone.options.onDidChange(change => {
+            if (change.app !== APP_NAME || change.key !== LOGISTICS_OPTION_KEYS.role) return;
+
+            const value: unknown = change.value;
+            if (value !== 'player' && value !== 'worker') return;
+
+            handleRoleOptionChanged(value);
+        });
+    }, [handleRoleOptionChanged]);
+
     // Stable for the dialog: its effects re-subscribe when it changes.
     const closeDialog = useCallback(() => {
         setDialogOpen(false);
@@ -201,7 +216,6 @@ export function LogisticsPanel(props: AppProps): ReactElement {
                         <RoleControl
                             role={localRole}
                             onSwitch={handleRoleSwitch}
-                            onOptionChanged={handleRoleOptionChanged}
                         />
                     </div>
 
@@ -256,6 +270,7 @@ export function LogisticsPanel(props: AppProps): ReactElement {
                 </>
             ) : (
                 <RequestDetail
+                    key={detailRequest.id}
                     request={detailRequest}
                     mine={isOwnRequest(detailRequest, playerUid)}
                     isWorker={isWorker}

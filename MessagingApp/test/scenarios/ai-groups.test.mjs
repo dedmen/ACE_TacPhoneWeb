@@ -24,13 +24,6 @@ async function createAIGroup(client, fake, name, count = 2) {
     return { group, members };
 }
 
-async function roomInfo(client, roomId) {
-    client.clearPushes('Debug.RoomInfo');
-    await client.request('Messaging.Debug.RoomInfo', { roomId });
-
-    return client.waitForPush('Debug.RoomInfo', data => data.roomId === roomId);
-}
-
 export const name = 'ai-groups';
 export const description = 'AI group inter-chat and group deletion, including deletion of a group-only room.';
 
@@ -96,9 +89,14 @@ export async function run(context) {
     // Delete Alpha while the room still has local + Bravo.
     client.clearPushes(['Message.New', 'Room.Upsert']);
     await client.request('Messaging.Debug.AIGroup', { action: 'delete', groupId: alpha.group.id });
+    // The deletion notice is identified by its flags (a sender-less system
+    // message in the room); the wording is game-side, not a contract.
     await client.waitForPush(
         'Message.New',
-        data => data.message?.system === true && /group was deleted/i.test(data.message.content || ''),
+        data =>
+            data.message?.system === true &&
+            data.message?.roomId === room.id &&
+            (data.message?.senderUid || '') === '',
     );
 
     const afterAlpha = (await fake.sync()).rooms.get(room.id);
@@ -130,6 +128,6 @@ export async function run(context) {
 
     await client.request('Messaging.Debug.AIGroup', { action: 'delete', groupId: charlie.group.id });
 
-    const gone = await roomInfo(client, soloRoom.id);
+    const gone = await fake.roomInfo(soloRoom.id);
     equal(gone.exists, false, 'Deleting the only group in a room should delete the room.');
 }

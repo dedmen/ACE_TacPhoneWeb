@@ -5,7 +5,7 @@
  * in-game group was invited cannot leave individually.
  */
 
-import { assert, equal, includes, ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { assert, equal, ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { fakePlayersForSide, uniqueRoomName } from '../lib/fake-players.mjs';
 
 export const name = 'leave';
@@ -78,11 +78,13 @@ export async function run(context) {
 
     const lockedLeave = await leave(client, locked.id, self.uid);
 
+    // The denial is identified by its command and the echoed room id; the
+    // wording is game-side, not a contract.
     equal(lockedLeave.c, 'Error', 'Group-invited members must not be able to leave');
-    includes(
-        (lockedLeave.message || '').toLowerCase(),
-        'cannot leave',
-        'The error should explain that a whole-group invite blocks leaving',
+    equal(lockedLeave.roomId, locked.id, 'The denial should name the room it rejected');
+    ok(
+        typeof lockedLeave.message === 'string' && lockedLeave.message.length > 0,
+        'The denial should carry an error message',
     );
 
     const lockedState = await fake.sync();

@@ -218,6 +218,15 @@ async function expectRoleChanged(client, command, uid, role, timeout) {
     return push;
 }
 
+/**
+ * Waits for the `Logistics.Role.Changed` push for `uid` carrying `role`,
+ * throwing the game's message on an `Error` push for the role command.
+ * Sends nothing; pair it with `sendDebugRole`, which does not assert the ack.
+ */
+export async function waitForRoleChanged(client, uid, role, timeout) {
+    return expectRoleChanged(client, 'Debug.SetRole', uid, role, timeout);
+}
+
 /** Public SetRole for the local player; resolves with the Role.Changed push. */
 export async function setLocalRole(client, role, selfUid, timeout) {
     client.clearPushes([PUSH.roleChanged, PUSH.error]);
@@ -244,6 +253,17 @@ export async function debugSetRole(client, role, selfUid, { uid, name = '', time
     assertPendingAck('Debug.SetRole', ack);
 
     return expectRoleChanged(client, 'Debug.SetRole', expectedUid, role, timeout);
+}
+
+/**
+ * Debug.SetRole without asserting the ack: the unchanged-role no-op (M-8)
+ * answers `{ ok: true }` without the `pending` flag, so `debugSetRole`'s
+ * pending check does not fit re-assertions. Resolves with the raw ack; the
+ * caller asserts what it needs and waits for the push itself
+ * (`waitForRoleChanged` or `expectNoPush`).
+ */
+export async function sendDebugRole(client, role, timeout) {
+    return client.request('Debug.SetRole', { role }, { timeout });
 }
 
 /**

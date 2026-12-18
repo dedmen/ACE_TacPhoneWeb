@@ -157,11 +157,10 @@ export async function pickLocation(): Promise<LocationPickResult> {
 
     if (!result) return { kind: 'cancelled' };
 
-    if (result.kind === 'marker') {
-        // The marker name must survive the round trip (position-only when empty).
-        return result.marker === ''
-            ? { kind: 'unavailable' }
-            : { kind: 'location', location: { kind: 'marker', marker: result.marker, position: result.position } };
+    if (result.kind === 'marker' && result.marker !== '') {
+        // The marker name must survive the round trip; an empty name means
+        // the pick was position-only, not a missing Map app.
+        return { kind: 'location', location: { kind: 'marker', marker: result.marker, position: result.position } };
     }
 
     return { kind: 'location', location: { kind: 'position', marker: '', position: result.position } };

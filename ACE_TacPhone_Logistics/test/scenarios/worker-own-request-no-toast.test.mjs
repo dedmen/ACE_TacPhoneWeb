@@ -9,6 +9,7 @@ import {
     getNotifications,
     LOCAL_UID,
     makeRequest,
+    NO_TOAST_SETTLE_MS,
     openStubPage,
     pushRole,
     pushUpsert,
@@ -32,7 +33,7 @@ const workerOwnRequestNoToast = {
                 requesterUid: LOCAL_UID,
                 requesterName: 'Local Player',
             }));
-            await page.waitForTimeout(250); // allow (a missing) toast to appear
+            await page.waitForTimeout(NO_TOAST_SETTLE_MS); // allow (a missing) toast to appear
             equal(
                 (await getNotifications(page)).length,
                 0,

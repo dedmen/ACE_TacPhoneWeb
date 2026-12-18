@@ -16,6 +16,8 @@ import {
     fetchSnapshot,
     NO_PUSH_WINDOW_MS,
     PUSH,
+    sendDebugRole,
+    waitForRoleChanged,
 } from '../lib/logistics-commands.mjs';
 
 export const name = 'setrole-unchanged-noop';
@@ -27,26 +29,13 @@ export async function run(context) {
 
     await debugReset(client, timeout);
 
-    const expectRoleChanged = async (role) => {
-        const push = await client.waitForPush(null, data => {
-            if (data?.c === PUSH.error && data.request === 'Debug.SetRole') return true;
-            return data?.c === PUSH.roleChanged && data.uid === self.uid && data.role === role;
-        }, timeout);
-
-        if (push.c === PUSH.error) {
-            throw new Error(`Debug.SetRole failed: ${push.message}`);
-        }
-
-        return push;
-    };
-
-    const first = await client.request('Debug.SetRole', { role: 'worker' }, { timeout });
+    const first = await sendDebugRole(client, 'worker', timeout);
     assert(first?.ok === true, 'The first Debug.SetRole worker must be accepted');
-    await expectRoleChanged('worker');
+    await waitForRoleChanged(client, self.uid, 'worker', timeout);
 
     // The unchanged re-assertion: ok, but no push of any kind.
     client.clearPushes([PUSH.roleChanged, PUSH.error]);
-    const second = await client.request('Debug.SetRole', { role: 'worker' }, { timeout });
+    const second = await sendDebugRole(client, 'worker', timeout);
     assert(
         second?.ok === true,
         `The unchanged Debug.SetRole worker must still be accepted: ${JSON.stringify(second)}`,
@@ -69,9 +58,9 @@ export async function run(context) {
     equal(snapshot.roles[self.uid], 'worker', 'The role map must still show the worker role');
 
     // A real change still pushes.
-    const third = await client.request('Debug.SetRole', { role: 'player' }, { timeout });
+    const third = await sendDebugRole(client, 'player', timeout);
     assert(third?.ok === true, 'The Debug.SetRole player must be accepted');
-    await expectRoleChanged('player');
+    await waitForRoleChanged(client, self.uid, 'player', timeout);
 
     await debugReset(client, timeout);
 }

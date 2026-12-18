@@ -68,15 +68,17 @@ function requestOrder(id: string): number | undefined {
 }
 
 /**
- * Newest first: the numeric `L-<n>` id descending, with the `created` epoch
- * as tie-break when the ids are malformed (or equal), so a wrong client clock
- * can only misdisplay a time, never reorder the queue (L-3, M-1).
+ * Newest first: the numeric `L-<n>` id descending. A malformed id ranks
+ * below every well-formed id (fixed rank -1), with the `created` epoch as
+ * the tie-break among malformed (or equal) ids: the comparator is total and
+ * transitive, and a wrong client clock can only misdisplay a time, never
+ * reorder the queue (L-3, M-1).
  */
 export function sortNewestFirst(requests: readonly LogisticsRequestInfo[]): LogisticsRequestInfo[] {
     return [...requests].sort((a, b) => {
-        const ai = requestOrder(a.id);
-        const bi = requestOrder(b.id);
-        if (ai !== undefined && bi !== undefined && ai !== bi) return bi - ai;
+        const ai = requestOrder(a.id) ?? -1;
+        const bi = requestOrder(b.id) ?? -1;
+        if (ai !== bi) return bi - ai;
 
         return (epochSeconds(b.created) ?? 0) - (epochSeconds(a.created) ?? 0);
     });

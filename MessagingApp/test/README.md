@@ -69,6 +69,19 @@ values, and the process exits non-zero if any scenario fails. Scenarios run
 sequentially on one connection (except where a check explicitly opens a second
 connection or reconnects).
 
+## Run lock (concurrent sessions)
+
+The live game is shared between concurrent sessions and subagents. Every
+Messaging scenario resets the fake roster and the room state, so two
+simultaneous runs destroy each other's state. Both live runners
+(`run-tests.mjs`, `run-browser-tests.mjs`) claim a mission-namespace token
+through the debug `Debug.Eval` bridge before their scenarios
+(`lib/run-lock.mjs`) and release it afterwards. If a fresh token is owned by
+another run the runner prints `SKIP` and exits without touching the game
+state; a token left behind by a killed run expires after 300 s, and a mission
+restart clears it. Without the debug bridge the lock reports unavailable and
+the suite runs unguarded.
+
 ## Layout
 
 ```text
@@ -77,9 +90,12 @@ test/
 ├── run-browser-tests.mjs          # Playwright Messenger UI suite
 ├── run-unit-tests.mjs             # game-free codec unit runner (Vite loader)
 ├── lib/
-│   └── fake-players.mjs           # Messaging.Debug.* helpers and fake fixtures
+│   ├── fake-players.mjs           # Messaging.Debug.* helpers and fake fixtures
+│   ├── run-lock.mjs               # game-side run lock (serializes concurrent runs)
+│   └── english-ui.mjs             # skip guard for non-English host pages
 ├── unit/
 │   ├── object-codec.unit.mjs      # gzip envelope, size helper, cache (node:zlib stub)
+│   ├── position-object.unit.mjs   # map.position object: builder, formatter, pick flow
 │   └── public-room-utils.unit.mjs # parse/sort/prune/search of the public room list
 ├── scenarios/
 │   ├── connection.test.mjs        # Hello identity, RequestChatState -> Done
@@ -87,7 +103,9 @@ test/
 │   ├── messages.test.mjs          # send + clientMessageId echo + sync
 │   ├── forwarding.test.mjs        # forward metadata and original body
 │   ├── invites.test.mjs           # invite object, invalid key, JoinRoom
-│   ├── groups.test.mjs            # groupInvited leader flag, AI excluded
+│   ├── groups.test.mjs            # groupInvited member flag, AI excluded
+│   ├── group-events.test.mjs      # UnitJoined/UnitLeft/deleted notices for group rooms
+│   ├── ai-groups.test.mjs         # AI group inter-chat, group deletion, group-only room
 │   ├── leave.test.mjs             # self-leave, direct leave, group-invite lock
 │   ├── presence.test.mjs          # local modes, external page, fake presence
 │   ├── side-filtering.test.mjs    # players follow enemy chat, groups do not
@@ -234,7 +252,10 @@ protocol concern.
 
 ## Live UI checks
 
-`run-browser-tests.mjs` is the automated Playwright suite:
+`run-browser-tests.mjs` is the automated Playwright suite. The UI scenarios
+drive the app by its English labels; on a non-English host page
+`lib/english-ui.mjs` skips them with a clear message instead of failing on
+selectors:
 
 ```powershell
 npm run test:messaging-ui
@@ -253,7 +274,8 @@ rooms yet" empty state; a Join tap shows "Joining…", moves the room into the
 chats section and opens it (the in-page `TacPhone.networking.Request` wrapper
 stub returns the pending join and the join sync is stubbed); a denied join
 (stubbed `Error` push for `JoinRoom`) shows the localized alert and reverts the
-button; the chat header shows the "Make room public" action only to the room
+button, and a join the game never announces shows its own 5 s timeout reason
+instead of the stale denial; the chat header shows the "Make room public" action only to the room
 creator; and the create dialog enables the "Public room" checkbox only for a
 group selection.
 

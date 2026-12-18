@@ -9,18 +9,8 @@ import {
     openStubPage,
     pushState,
     rowFor,
+    visibleRowIds,
 } from './helpers.mjs';
-
-async function visibleRowIds(page) {
-    return page.evaluate(() =>
-        [...document.querySelectorAll('button')]
-            .map((row) => {
-                const top = row.querySelector('span');
-                return top?.firstElementChild?.textContent ?? '';
-            })
-            .filter((text) => text.startsWith('req-')),
-    );
-}
 
 const filterSwitching = {
     name: 'filter-switching',

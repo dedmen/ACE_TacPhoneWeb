@@ -46,9 +46,9 @@
 //   denied join.
 // - `setMessengerRooms(rooms)` — the stub's `getRooms()` list.
 
-export const LOCAL_PLAYER_ID = 'local-1';
+const LOCAL_PLAYER_ID = 'local-1';
 /** Stable per-account id: the value the server uses for ownership and roles. */
-export const LOCAL_PLAYER_UID = 'uid-1';
+const LOCAL_PLAYER_UID = 'uid-1';
 
 // English texts of plans/PLAN_LOGISTICS.md §9 (the stringtable entries are
 // added separately). The base-game keys come from the app's

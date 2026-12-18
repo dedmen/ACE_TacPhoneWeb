@@ -14,6 +14,7 @@ import {
     requestApp,
 } from '../../../ACE_TacPhone_Main/test/lib/host-page.mjs';
 import { skip } from '../../../ACE_TacPhone_Main/test/lib/skip.mjs';
+import { requireEnglishUi } from '../lib/english-ui.mjs';
 
 export const name = 'layout-scrollbars';
 export const kind = 'browser';
@@ -43,6 +44,10 @@ export async function run({ pageUrl, options, log }) {
     });
 
     try {
+        // The scenario drives the UI by its English labels; on a non-English
+        // page it skips with a clear message instead of selector timeouts.
+        await requireEnglishUi(page);
+
         await openAppThroughChooser(page, 'Messaging', {
             tileTitle: 'Messenger',
             tabsetIndex: 0,
@@ -174,8 +179,10 @@ export async function run({ pageUrl, options, log }) {
             throw new Error(`The Messenger page raised uncaught errors: ${consoleErrors.join(' | ')}`);
         }
     } finally {
+        // Each step is independent: a failing cleanup must not skip the
+        // debug reset or the browser close.
         await requestApp(page, 'Messaging', 'Messaging.Debug.Reset').catch(() => undefined);
-        await page.close();
-        await browser.close();
+        await page.close().catch(() => undefined);
+        await browser.close().catch(() => undefined);
     }
 }

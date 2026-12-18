@@ -25,6 +25,8 @@ import {
     listPublicRooms,
     NO_PUSH_WINDOW_MS,
     PUSH,
+    sendDebugRole,
+    waitForRoleChanged,
 } from '../lib/logistics-commands.mjs';
 
 export const name = 'worker-rejoin';
@@ -47,39 +49,25 @@ export async function run(context) {
         return roomInfo.participants.filter(row => row[0] === self.uid).length;
     };
 
-    const sendDebugRole = async (role) => {
-        const ack = await client.request('Debug.SetRole', { role }, { timeout });
-        assert(
-            ack?.ok === true,
-            `Debug.SetRole ${role} must be accepted: ${JSON.stringify(ack)}`,
-        );
-        return ack;
-    };
-
-    const expectRoleChanged = async (role) => {
-        const push = await client.waitForPush(null, data => {
-            if (data?.c === PUSH.error && data.request === 'Debug.SetRole') return true;
-            return data?.c === PUSH.roleChanged && data.uid === self.uid && data.role === role;
-        }, timeout);
-
-        if (push.c === PUSH.error) {
-            throw new Error(`Debug.SetRole failed: ${push.message}`);
-        }
-
-        return push;
-    };
-
     // Worker: the request room auto-joins every worker, including the local
     // player (the requester).
-    await sendDebugRole('worker');
-    await expectRoleChanged('worker');
+    const workerAck = await sendDebugRole(client, 'worker', timeout);
+    assert(
+        workerAck?.ok === true,
+        `Debug.SetRole worker must be accepted: ${JSON.stringify(workerAck)}`,
+    );
+    await waitForRoleChanged(client, self.uid, 'worker', timeout);
     equal(await selfParticipantCount(), 1, 'The worker must be in the room exactly once');
     equal((await listRequestRooms()).length, 1, 'The request must have exactly one room');
 
     // The unchanged re-assertion: the ack returns without a room scan and
     // without a push.
     client.clearPushes([PUSH.roleChanged, PUSH.error]);
-    await sendDebugRole('worker');
+    const reassertAck = await sendDebugRole(client, 'worker', timeout);
+    assert(
+        reassertAck?.ok === true,
+        `Debug.SetRole worker must be accepted: ${JSON.stringify(reassertAck)}`,
+    );
     await expectNoPush(
         client,
         PUSH.roleChanged,
@@ -103,11 +91,19 @@ export async function run(context) {
     // player -> worker re-runs the room loop on a real role change; the
     // worker is still a participant, so the addWorker already-participant
     // branch must fire (the H-3 guard shape).
-    await sendDebugRole('player');
-    await expectRoleChanged('player');
+    const playerAck = await sendDebugRole(client, 'player', timeout);
+    assert(
+        playerAck?.ok === true,
+        `Debug.SetRole player must be accepted: ${JSON.stringify(playerAck)}`,
+    );
+    await waitForRoleChanged(client, self.uid, 'player', timeout);
 
-    await sendDebugRole('worker');
-    await expectRoleChanged('worker');
+    const rejoinAck = await sendDebugRole(client, 'worker', timeout);
+    assert(
+        rejoinAck?.ok === true,
+        `Debug.SetRole worker must be accepted: ${JSON.stringify(rejoinAck)}`,
+    );
+    await waitForRoleChanged(client, self.uid, 'worker', timeout);
     equal(
         (await listRequestRooms()).length,
         1,
@@ -129,7 +125,11 @@ export async function run(context) {
     equal(snapshot.roles[self.uid], 'worker', 'The snapshot must still show the worker role');
 
     // Leave the mission the way we found it.
-    await sendDebugRole('player');
-    await expectRoleChanged('player');
+    const exitAck = await sendDebugRole(client, 'player', timeout);
+    assert(
+        exitAck?.ok === true,
+        `Debug.SetRole player must be accepted: ${JSON.stringify(exitAck)}`,
+    );
+    await waitForRoleChanged(client, self.uid, 'player', timeout);
     await debugReset(client, timeout);
 }

@@ -75,4 +75,51 @@ export async function run(context) {
 
     includes(directUids, self.uid, 'Direct room should include the local player');
     includes(directUids, second.uid, 'Direct room should include the other player');
+
+    // Regression: reopening the DM must return the same room with its history
+    // intact — the nested exitWith guards used to fall through and re-store a
+    // fresh record over it.
+    const dmMessage = await fake.sendMessage(expectedDirectId, 'T7 rooms reopen probe');
+
+    ok(dmMessage?.id, 'Probe message in the direct room should get a server id');
+
+    const reopenedRoom = await fake.createDirectRoom(second.uid);
+
+    equal(reopenedRoom.id, expectedDirectId, 'Reopened direct room should keep its deterministic id');
+    equal(reopenedRoom.kind, 'direct', 'Reopened room should still be a direct room');
+
+    const reopenedUids = reopenedRoom.participants.map(participant => participant.uid);
+
+    equal(reopenedUids.length, 2, 'Reopened direct room should still contain exactly two participants');
+    includes(reopenedUids, self.uid, 'Reopened direct room should include the local player');
+
+    const { rooms: roomsAfterReopen } = await fake.sync();
+
+    equal(roomsAfterReopen.size, 2, 'Reopening should not create another room for the local player');
+
+    const dmEntry = roomsAfterReopen.get(expectedDirectId);
+
+    ok(dmEntry, 'Sync should contain the direct room');
+
+    includes(
+        (dmEntry?.messages || []).map(message => message.id),
+        dmMessage.id,
+        'Reopening should keep the direct room history',
+    );
+
+    // Regression: a direct spec whose only target cannot be used must be
+    // rejected cleanly instead of falling through into room creation.
+    let rejection = '';
+
+    try {
+        await fake.createDirectRoom('76561199999999999');
+    } catch (error) {
+        rejection = String(error?.message ?? error);
+    }
+
+    includes(
+        rejection,
+        'exactly one other participant',
+        'An unusable direct target should be rejected with the documented error',
+    );
 }

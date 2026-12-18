@@ -12,6 +12,9 @@ export const LOCAL_UID = 'uid-1';
 /** 2026-01-01T00:00:00Z as the UTC epoch-seconds string the game sends. */
 export const FIXED_EPOCH = '1767225600';
 
+/** Settle window for the negative "no toast" checks (the toast scenarios). */
+export const NO_TOAST_SETTLE_MS = 250;
+
 /**
  * Opens a fresh stub page and waits until the app is mounted and the stub
  * reports `ready`. Each scenario gets its own page, so every scenario starts
@@ -60,6 +63,21 @@ export async function openStubPage(context, pageUrl, log, initConfig, { fakeCloc
 export function rowFor(page, id) {
     // The `(?!-)` guard keeps `req-mine` from matching `req-mine-done`.
     return page.getByRole('button', { name: new RegExp(`\\b${id}\\b(?!-)`) });
+}
+
+/**
+ * The rendered id of every visible queue row, in render order. Row
+ * structure: button > span(rowTop) > span(rowId) + ...
+ */
+export function visibleRowIds(page) {
+    return page.evaluate(() =>
+        [...document.querySelectorAll('button')]
+            .map((row) => {
+                const top = row.querySelector('span');
+                return top?.firstElementChild?.textContent ?? '';
+            })
+            .filter((text) => text.startsWith('req-')),
+    );
 }
 
 /** One well-formed request record (the module's sanitizer accepts it). */

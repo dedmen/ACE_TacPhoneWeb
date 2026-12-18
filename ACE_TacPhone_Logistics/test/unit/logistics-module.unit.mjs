@@ -12,6 +12,7 @@
  */
 
 import { deepEqual, equal } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { makeRequestPayload } from '../lib/logistics-request.mjs';
 import { LogisticsModule } from '../../src/LogisticsModule.ts';
 
 export const name = 'logistics-module';
@@ -20,22 +21,6 @@ export const description = 'stop() clears the mission-scoped state and the next 
 const LOCAL_UID = 'uid-1';
 const APP = 'ACE_TacPhone_Logistics';
 const INTEREST = 'ACE_TacPhone_Logistics.requests';
-
-/** One complete request payload, in the shape the server pushes. */
-function makeRequestPayload(overrides = {}) {
-    return {
-        id: 'L-1',
-        description: 'Sandwiches and water',
-        location: { kind: 'marker', marker: 'h_q', position: [120.5, -34.25] },
-        requesterUid: LOCAL_UID,
-        requesterName: 'Alpha 1-1',
-        created: '1762404000',
-        state: 'queued',
-        history: [{ state: 'queued', byUid: LOCAL_UID, byName: 'Alpha 1-1', at: '1762404000' }],
-        roomId: '',
-        ...overrides,
-    };
-}
 
 /** The sync `start()` sends on its first connection callback. */
 const SYNC_REQUESTS = [

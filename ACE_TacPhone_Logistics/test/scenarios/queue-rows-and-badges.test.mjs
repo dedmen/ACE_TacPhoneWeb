@@ -10,6 +10,7 @@ import {
     openStubPage,
     pushState,
     rowFor,
+    visibleRowIds,
 } from './helpers.mjs';
 
 const queueRowsAndBadges = {
@@ -48,15 +49,7 @@ const queueRowsAndBadges = {
             }
 
             // Newest first: the snapshot above arrived in b, a, c order.
-            // Row structure: button > span(rowTop) > span(rowId) + ...
-            const visibleIds = await page.evaluate(() =>
-                [...document.querySelectorAll('button')]
-                    .map((row) => {
-                        const top = row.querySelector('span');
-                        return top?.firstElementChild?.textContent ?? '';
-                    })
-                    .filter((text) => text.startsWith('req-')),
-            );
+            const visibleIds = await visibleRowIds(page);
             deepEqual(
                 visibleIds,
                 ['req-c', 'req-b', 'req-a'],

@@ -2,6 +2,8 @@
 // never pushes the matching upsert, so after the dialog's 10 s timeout the
 // "No response yet" alert appears (M-9: a late upsert can still arrive, so
 // the dialog stays open and the token is kept; the user can retry or close).
+// The fake clock replaces the 10 s real wait with `page.clock.fastForward`,
+// like late-upsert-after-timeout.
 
 import { equal } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 
@@ -18,7 +20,7 @@ const sendTimeout = {
         const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
 
         try {
-            const { page, consoleErrors } = await openStubPage(context, pageUrl, log);
+            const { page, consoleErrors } = await openStubPage(context, pageUrl, log, undefined, { fakeClock: true });
 
             await page.getByRole('button', { name: 'New request', exact: true }).click();
             await page.getByRole('dialog', { name: 'New request' }).waitFor({ state: 'visible', timeout: 10000 });
@@ -44,11 +46,13 @@ const sendTimeout = {
                 true,
                 'send disables while the upsert is awaited',
             );
-            log?.('Sent; waiting for the 10 s send timeout (no upsert arrives)');
+            // The dialog's send timeout (10 s in NewRequestDialog.tsx),
+            // advanced by the fake clock instead of a real wait.
+            log?.('Sent; advancing the fake clock past the 10 s send timeout (no upsert arrives)');
+            await page.clock.fastForward(10_500);
 
-            // The dialog's send timeout (10 s in NewRequestDialog.tsx).
             const alert = page.getByRole('alert');
-            await alert.waitFor({ state: 'visible', timeout: 15000 });
+            await alert.waitFor({ state: 'visible', timeout: 10000 });
             equal(
                 (await alert.textContent()).trim(),
                 'No response yet',

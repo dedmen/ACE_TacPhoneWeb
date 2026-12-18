@@ -27,9 +27,15 @@ export function useLocalPlayerUid(): string {
 
         let active = true;
 
-        void window.TacPhone.gameInfo.whenReady().then(info => {
-            if (active && info.playerUid !== '') setPlayerUid(info.playerUid);
-        });
+        void window.TacPhone.gameInfo.whenReady()
+            .then(info => {
+                if (active && info.playerUid !== '') setPlayerUid(info.playerUid);
+            })
+            .catch(error => {
+                // M-13: the UID stays '' until a later success; the reconnect
+                // effect below retries, so the rejection only needs a log.
+                console.warn('Logistics: could not load the game info:', error);
+            });
 
         return () => {
             active = false;
@@ -44,9 +50,15 @@ export function useLocalPlayerUid(): string {
             if (!active || !connected) return;
             if (window.TacPhone.gameInfo.get()?.playerUid) return;
 
-            void window.TacPhone.gameInfo.refresh().then(info => {
-                if (active && info.playerUid !== '') setPlayerUid(info.playerUid);
-            });
+            void window.TacPhone.gameInfo.refresh()
+                .then(info => {
+                    if (active && info.playerUid !== '') setPlayerUid(info.playerUid);
+                })
+                .catch(error => {
+                    // M-13: same as the whenReady rejection above — the next
+                    // reconnect retries the refresh.
+                    console.warn('Logistics: could not refresh the game info:', error);
+                });
         });
 
         return () => {

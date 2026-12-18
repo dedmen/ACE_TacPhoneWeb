@@ -18,6 +18,8 @@
  * one on purpose).
  */
 
+import { createExternalStore, errorMessage } from '@ace-tacphone/api';
+
 import type {
     ChatMessage,
     ChatObject,
@@ -282,10 +284,6 @@ const INITIAL_STATE: ChatStoreState = {
     serverTimeReceivedAt: 0,
 };
 
-function errorMessage(error: unknown): string {
-    return error instanceof Error ? error.message : String(error);
-}
-
 function createClientMessageId(): string {
     const cryptoApi = typeof globalThis.crypto === 'undefined' ? undefined : globalThis.crypto;
     if (cryptoApi && typeof cryptoApi.randomUUID === 'function') return cryptoApi.randomUUID();
@@ -299,10 +297,18 @@ function documentVisible(): boolean {
     return document.visibilityState === 'visible';
 }
 
+/** True when the user can see `roomId` now; the unread rule mirrors `notifications.ts`. */
+function roomVisibleToUser(state: ChatStoreState, roomId: string): boolean {
+    return state.activeRoomId === roomId
+        && state.panel.visible
+        && state.panel.active
+        && documentVisible();
+}
+
 /** The one messenger store of this page. */
 class ChatStoreImpl implements ChatStoreApi {
     private state: ChatStoreState = INITIAL_STATE;
-    private readonly listeners = new Set<ChatStoreListener>();
+    private readonly store = createExternalStore<ChatStoreState>(() => this.state);
     private readonly eventListeners = new Set<ChatStoreEventListener>();
     private readonly renderers = new Map<string, MessengerObjectRenderer>();
 
@@ -337,15 +343,17 @@ class ChatStoreImpl implements ChatStoreApi {
     // -- subscriptions ------------------------------------------------------
 
     getSnapshot(): ChatStoreState {
-        return this.state;
+        return this.store.getSnapshot();
     }
 
     subscribe(listener: ChatStoreListener): () => void {
-        this.listeners.add(listener);
-
-        return () => {
-            this.listeners.delete(listener);
-        };
+        return this.store.subscribeToSnapshot(() => {
+            try {
+                listener(this.state);
+            } catch (error) {
+                console.error('Messaging: store listener failed:', error);
+            }
+        });
     }
 
     onEvent(listener: ChatStoreEventListener): () => void {
@@ -489,8 +497,15 @@ class ChatStoreImpl implements ChatStoreApi {
         this.touchServerTime(hello.serverTime);
         this.setState({ connected: true, allowEnemyChat: hello.allowEnemyChat === true });
 
-        this.presenceAnnounced = true;
-        await this.request({ c: CMD_SET_CLIENT_PRESENCE, visible: this.clientVisible });
+        // The visibility only counts as announced once the game confirmed it:
+        // `request` swallows transport failures and returns undefined, and a
+        // failed announce must stay retryable, or the `setClientPresence`
+        // dedupe would suppress it until the visibility actually changes.
+        const announced = await this.request<CommandResult>({
+            c: CMD_SET_CLIENT_PRESENCE,
+            visible: this.clientVisible,
+        });
+        this.presenceAnnounced = announced?.ok === true;
         await this.request({ c: CMD_REQUEST_CHAT_STATE });
 
         // Fire and forget: the public list arrives as a `PublicRooms.State` push.
@@ -511,6 +526,10 @@ class ChatStoreImpl implements ChatStoreApi {
         if (next.visible === this.state.panel.visible && next.active === this.state.panel.active) return;
 
         this.setState({ panel: next });
+
+        // Badges earned while the panel was hidden retire once the room is visible again.
+        const roomId = this.state.activeRoomId;
+        if (roomId !== undefined && roomVisibleToUser(this.state, roomId)) this.markRoomRead(roomId);
     }
 
     setActiveRoom(roomId: string | undefined): void {
@@ -563,7 +582,11 @@ class ChatStoreImpl implements ChatStoreApi {
         }
 
         this.presenceAnnounced = true;
-        void this.request({ c: CMD_SET_CLIENT_PRESENCE, visible });
+        // A failed announce resets the flag, so the next visibility event
+        // re-announces instead of trusting the dedupe above.
+        void this.request<CommandResult>({ c: CMD_SET_CLIENT_PRESENCE, visible }).then(result => {
+            if (result?.ok !== true) this.presenceAnnounced = false;
+        });
     }
 
     private installLifecycleListeners(): void {
@@ -874,7 +897,8 @@ class ChatStoreImpl implements ChatStoreApi {
                     // The invite carries the room name; the real Room.Upsert
                     // replaces the placeholder when the invitee joins.
                     placeholder.name = invite.roomName;
-                    placeholder.unreadCount = applied.isNew && !applied.own ? 1 : 0;
+                    const unread = applied.isNew && !applied.own && !roomVisibleToUser(this.state, roomId);
+                    placeholder.unreadCount = unread ? 1 : 0;
 
                     this.setState({
                         messages: { ...this.state.messages, [roomId]: applied.messages },
@@ -920,7 +944,7 @@ class ChatStoreImpl implements ChatStoreApi {
         const { messages: nextMessages, echoIndex, isNew, own } = applied;
 
         const previousUnread = existingRoom.unreadCount;
-        const unreadCount = isNew && !own && roomId !== this.state.activeRoomId
+        const unreadCount = isNew && !own && !roomVisibleToUser(this.state, roomId)
             ? previousUnread + 1
             : previousUnread;
 
@@ -970,6 +994,18 @@ class ChatStoreImpl implements ChatStoreApi {
         const players: PlayerListEntry[] = push.players.map(entry =>
             isKnownPresence(entry.presence) ? entry : { ...entry, presence: 'offline' },
         );
+        // The group pickers assume a well-formed entry (the name sort and the
+        // `filterGroups` member lookup both throw otherwise), so malformed
+        // entries are dropped, mirroring the players sanitization above.
+        const groups: GroupListEntry[] = Array.isArray(push.groups)
+            ? push.groups.filter(group =>
+                group !== null
+                && typeof group === 'object'
+                && typeof group.id === 'string'
+                && typeof group.name === 'string'
+                && Array.isArray(group.memberUids),
+            )
+            : [];
         const presenceByUid = new Map<string, ChatPresence>(
             players.map(player => [player.uid, player.presence]),
         );
@@ -982,7 +1018,7 @@ class ChatStoreImpl implements ChatStoreApi {
 
         this.setState({
             players,
-            groups: push.groups,
+            groups,
             allowEnemyChat: push.allowEnemyChat === true,
             rooms,
             // The roster now includes the local player: the entry refreshes
@@ -1468,7 +1504,7 @@ class ChatStoreImpl implements ChatStoreApi {
         this.pushQueue = Promise.resolve();
         resetObjectDecodeCache();
         this.state = INITIAL_STATE;
-        this.notifyState();
+        this.store.commit(() => this.state);
     }
 
     private cancelPendingRoomCreates(): void {
@@ -1564,17 +1600,7 @@ class ChatStoreImpl implements ChatStoreApi {
 
     private setState(patch: Partial<ChatStoreState>): void {
         this.state = { ...this.state, ...patch };
-        this.notifyState();
-    }
-
-    private notifyState(): void {
-        for (const listener of this.listeners) {
-            try {
-                listener(this.state);
-            } catch (error) {
-                console.error('Messaging: store listener failed:', error);
-            }
-        }
+        this.store.commit(() => this.state);
     }
 
     private emit(event: ChatStoreEvent): void {

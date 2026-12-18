@@ -67,6 +67,23 @@ interface DecodedPayload {
 /** Bounded cache keyed by the base64 payload, so sync chunks decode once. */
 const decodeCache = new Map<string, DecodedPayload>();
 
+/**
+ * Recursively freezes a decoded payload. Every message decoded from the same
+ * envelope shares one master payload, so it must not be mutable: a renderer
+ * mutating its copy would otherwise corrupt every sibling message. Both
+ * renderer call sites catch the resulting TypeError and degrade to the
+ * stored preview (describe) or an error notification (activate).
+ */
+function deepFreeze(value: unknown): void {
+    if (value === null || typeof value !== 'object') return;
+
+    Object.freeze(value);
+
+    for (const child of Object.values(value)) {
+        deepFreeze(child);
+    }
+}
+
 function getUtils(): Window['TacPhone']['utils'] | undefined {
     if (typeof window === 'undefined') {
         return undefined;
@@ -268,6 +285,8 @@ async function decodeObject(value: unknown): Promise<ChatObject> {
     try {
         const json = await utils.decompressFromBase64(envelope.d);
         const parsed = JSON.parse(json) as DecodedPayload;
+
+        deepFreeze(parsed);
 
         cacheDecoded(envelope.d, parsed);
 

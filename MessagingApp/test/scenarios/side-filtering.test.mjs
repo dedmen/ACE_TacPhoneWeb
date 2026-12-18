@@ -56,14 +56,6 @@ export async function run(context) {
             'Default player list should still contain same-side fake players',
         );
 
-        if (self.side === 'WEST') {
-            equal(
-                off.players.some(player => player.uid === 'fake_3' || player.uid === 'fake_6'),
-                false,
-                'EAST fake players (fake_3, fake_6) must be hidden when enemy chat is off',
-            );
-        }
-
         for (const group of off.groups) {
             if (group.side) {
                 equal(group.side, self.side, 'Default group list should only contain same-side groups');

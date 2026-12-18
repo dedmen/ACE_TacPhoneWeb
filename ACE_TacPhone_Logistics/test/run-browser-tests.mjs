@@ -73,14 +73,19 @@
  *                                   opener re-gains focus on close
  *   - worker-own-request-no-toast   a worker is not toasted about their own
  *                                   new request
+ *   - dialog-server-error-claim     the dialog keeps its claimed error text
+ *                                   when a later module error or the blank
+ *                                   clear arrives
  *
- * A missing Playwright install or browser channel is a SKIP, not a failure.
+ * A missing Playwright install, browser channel or vite install is a SKIP,
+ * not a failure.
  */
 
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { launchBrowser } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import { SkipError } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 
 import roleControlSendsSetrole from './scenarios/role-control-sends-setrole.test.mjs';
@@ -110,6 +115,7 @@ import commandFailedBanner from './scenarios/command-failed-banner.test.mjs';
 import inputsDisabledWhileSending from './scenarios/inputs-disabled-while-sending.test.mjs';
 import dialogFocusTrap from './scenarios/dialog-focus-trap.test.mjs';
 import workerOwnRequestNoToast from './scenarios/worker-own-request-no-toast.test.mjs';
+import dialogServerErrorClaim from './scenarios/dialog-server-error-claim.test.mjs';
 
 const ALL_SCENARIOS = [
     roleControlSendsSetrole,
@@ -139,6 +145,7 @@ const ALL_SCENARIOS = [
     inputsDisabledWhileSending,
     dialogFocusTrap,
     workerOwnRequestNoToast,
+    dialogServerErrorClaim,
 ];
 
 const APP_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -152,7 +159,7 @@ Usage:
   node ACE_TacPhone_Logistics/test/run-browser-tests.mjs [options]
 
 Options:
-  --scenario <name>    Run one scenario (default: all); see --list
+  --scenario <name>    Run one or more scenarios (repeat or comma-separate); see --list
   --list               List scenarios and exit
   --headed             Run the browser with a visible window
   --slow               Slow every Playwright action and show the browser (700 ms default)
@@ -341,6 +348,8 @@ async function main() {
 
     console.log(`TacPhone Logistics Playwright tests (Node ${process.version}, stubbed game)`);
 
+    await requireDevServer();
+
     if (options.slow > 0) {
         console.log(`Slow mode: ${options.slow} ms per Playwright action, browser visible`);
     }
@@ -396,6 +405,14 @@ async function main() {
 
         console.log(`\n${passed} passed, ${failed} failed, ${skipped} skipped, ${scenarios.length} total`);
         process.exitCode = failed > 0 ? 1 : 0;
+    } catch (error) {
+        // startTestServer() throws SkipError when vite is missing; report it
+        // as a suite-level SKIP like the browser probe, not an uncaught crash.
+        if (error instanceof SkipError) {
+            console.log(`SKIP TacPhone Logistics Playwright tests: ${error.message}`);
+            return;
+        }
+        throw error;
     } finally {
         await browser.close().catch(() => {});
         if (serverHandle) {

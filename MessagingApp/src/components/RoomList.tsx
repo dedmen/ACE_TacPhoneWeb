@@ -1,7 +1,7 @@
 import type { JSX } from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import type { ChatPresence, ChatRoomSummary, PublicRoomInfo } from '../api';
+import type { ChatPresence, ChatRoomSummary, JoinResult, PublicRoomInfo } from '../api';
 import { formatRelativeTime, matchesSearch, ownPreviewPrefix, presenceText, safeColor } from '../format';
 import { JOIN_DENIED_MESSAGE } from '../state/joinDenied';
 import { publicRoomMatchesSearch } from '../state/publicRoomUtils';
@@ -21,15 +21,16 @@ interface RoomListProps {
     connected: boolean;
     syncing: boolean;
     /**
-     * Last `JoinRoom` error, if any; a failed public join shows it (or the
-     * generic denial). Unrelated command failures must not surface here.
+     * Last `JoinRoom` error, if any; fallback for the join banner when the
+     * attempt carries no error of its own. Unrelated command failures must
+     * not surface here.
      */
     joinError: string | undefined;
     /** Extrapolated server time. */
     now: number;
     onSelect(roomId: string): void;
-    /** Joins a public room; resolves true when the room opened in the panel. */
-    onJoinPublic(roomId: string): Promise<boolean>;
+    /** Joins a public room; the banner shows the settled result's own error. */
+    onJoinPublic(roomId: string): Promise<JoinResult>;
     onCreate(): void;
 }
 
@@ -76,6 +77,8 @@ export function RoomList({
     const [joinedRoomId, setJoinedRoomId] = useState<string | undefined>(undefined);
     /** A join failed; the section shows the denial until the next list push. */
     const [joinDenied, setJoinDenied] = useState(false);
+    /** Error the last join attempt settled with; wins over the `joinError` prop. */
+    const [joinAttemptError, setJoinAttemptError] = useState<string | undefined>(undefined);
     // The state guard above only becomes visible after a re-render; the ref
     // keeps a double tap from starting two joins within the same frame.
     const joinInFlightRef = useRef(false);
@@ -96,6 +99,7 @@ export function RoomList({
     useEffect(() => {
         setJoinDenied(false);
         setJoinedRoomId(undefined);
+        setJoinAttemptError(undefined);
     }, [publicRooms]);
 
     const joinPublic = async (roomId: string): Promise<void> => {
@@ -106,10 +110,11 @@ export function RoomList({
         setJoinDenied(false);
 
         try {
-            const joined = await onJoinPublic(roomId);
+            const result = await onJoinPublic(roomId);
 
-            setJoinedRoomId(joined ? roomId : undefined);
-            setJoinDenied(!joined);
+            setJoinedRoomId(result.ok ? roomId : undefined);
+            setJoinDenied(!result.ok);
+            setJoinAttemptError(result.ok ? undefined : result.error);
         } finally {
             joinInFlightRef.current = false;
             setJoiningRoomId(undefined);
@@ -118,8 +123,10 @@ export function RoomList({
 
     // `JOIN_DENIED_MESSAGE` is the server's generic side-rule denial (see
     // `state/joinDenied.ts`); the banner shows the localized text for it.
-    const deniedMessage = joinError !== undefined && joinError !== JOIN_DENIED_MESSAGE
-        ? joinError
+    // The attempt's own error wins; `joinError` is only the fallback.
+    const joinFailure = joinAttemptError ?? joinError;
+    const deniedMessage = joinFailure !== undefined && joinFailure !== JOIN_DENIED_MESSAGE
+        ? joinFailure
         : t('STR_ACE_Tacphone_Messenger_PublicRooms_JoinDenied');
 
     // The empty state only once the list is known; while the handshake runs the

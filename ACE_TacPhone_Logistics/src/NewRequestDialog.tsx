@@ -14,7 +14,7 @@ import {
     validateCreateRequest,
 } from './requestModel';
 import { pickLocation } from './MapLink';
-import type { LogisticsLocation } from './types';
+import { REQUEST_COMMANDS, type LogisticsLocation } from './types';
 import styles from './components/LogisticsStyles.module.css';
 
 /** After this long without a matching upsert the dialog says "no answer
@@ -42,10 +42,10 @@ interface NewRequestDialogProps {
  * returns it to the opener on close.
  */
 export function NewRequestDialog({ onClose }: NewRequestDialogProps): ReactElement {
-    // Render-facing snapshot (see useLogistics): `canSend` and the server-error
-    // text render from it; the keep-open-until-upsert effect below keeps
-    // reading the live fields, where the token and the error's request live.
-    const { connected, sendError: moduleSendError } = useLogistics();
+    // Render-facing snapshot (see useLogistics): `canSend` renders from it; the
+    // keep-open-until-upsert effect below keeps reading the live fields, where
+    // the token and the error's request live.
+    const { connected } = useLogistics();
 
     const [description, setDescription] = useState('');
     const [location, setLocation] = useState<LogisticsLocation | null>(null);
@@ -55,6 +55,8 @@ export function NewRequestDialog({ onClose }: NewRequestDialogProps): ReactEleme
     // 'timeout' renders the generic no-answer text; 'server' renders the
     // rejected CreateRequest's server message (M-10).
     const [sendError, setSendError] = useState<'timeout' | 'server' | null>(null);
+    // The claimed error text: a later module error or clear must not change what 'server' renders (M-10).
+    const [serverErrorText, setServerErrorText] = useState<string | null>(null);
 
     // Tokens of the sends waiting for their create upsert (H-4). Kept after
     // the 10 s timeout on purpose: a late upsert still closes the dialog
@@ -86,7 +88,7 @@ export function NewRequestDialog({ onClose }: NewRequestDialogProps): ReactEleme
     useEffect(() => {
         return logisticsModule.subscribe(() => {
             if (sendingRef.current
-                && logisticsModule.sendErrorRequest === 'CreateRequest') {
+                && logisticsModule.sendErrorRequest === REQUEST_COMMANDS.CreateRequest) {
                 const message = logisticsModule.sendError;
                 if (message !== null && message !== staleErrorRef.current) {
                     staleErrorRef.current = message;
@@ -94,6 +96,7 @@ export function NewRequestDialog({ onClose }: NewRequestDialogProps): ReactEleme
                     sendingRef.current = false;
                     setSending(false);
                     setSendError('server');
+                    setServerErrorText(message);
                     return;
                 }
             }
@@ -192,7 +195,12 @@ export function NewRequestDialog({ onClose }: NewRequestDialogProps): ReactEleme
         if (timerRef.current !== undefined) clearTimeout(timerRef.current);
         pendingTokens.current.clear();
         logisticsModule.clearCreatedToken();
-        logisticsModule.clearSendError();
+        // M-10: claim only the dialog's own CreateRequest error; a banner
+        // from another command (e.g. a SetRole rejection that landed while
+        // the dialog was open) stays for the panel's close button.
+        if (logisticsModule.sendErrorRequest === REQUEST_COMMANDS.CreateRequest) {
+            logisticsModule.clearSendError();
+        }
     }, []);
 
     const validationError = validateCreateRequest(description, location);
@@ -237,6 +245,7 @@ export function NewRequestDialog({ onClose }: NewRequestDialogProps): ReactEleme
         setSending(true);
         sendingRef.current = true;
         setSendError(null);
+        setServerErrorText(null);
 
         logisticsModule.createRequest(trimmed, location, token);
 
@@ -311,13 +320,13 @@ export function NewRequestDialog({ onClose }: NewRequestDialogProps): ReactEleme
 
                 {sendError !== null && (
                     <div className={styles.dialogError} role="alert">
-                        {/* M-10: a rejected create shows the server's message
-                            localized through the L-19 mapping (the raw wire
-                            string stays on the module); only the timeout case
-                            keeps the generic text. */}
+                        {/* M-10: a rejected create shows the server message it
+                            claimed, localized through the L-19 mapping (the raw
+                            wire string stays on the module); only the timeout
+                            case keeps the generic text. */}
                         {sendError === 'timeout'
                             ? t('STR_ACE_Tacphone_Logistics_SendFailed')
-                            : t(errorKey(moduleSendError ?? ''))}
+                            : t(errorKey(serverErrorText ?? ''))}
                     </div>
                 )}
 

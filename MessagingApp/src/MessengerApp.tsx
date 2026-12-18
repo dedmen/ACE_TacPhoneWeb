@@ -2,6 +2,7 @@ import type { JSX, RefObject } from 'react';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AppProps, PanelInfo } from '@ace-tacphone/api';
 
+import type { JoinResult } from './api';
 import { isDebugEnabled } from './debug';
 import { cancelShareRequest, getPendingShare, settleShare, subscribeShareRequests } from './dialogBus';
 import { useServerNow } from './format';
@@ -197,15 +198,15 @@ export function MessengerApp(props: AppProps): JSX.Element {
     };
 
     // Joins a public room from the list and opens it once the join sync arrived.
-    const handleJoinPublic = async (roomId: string): Promise<boolean> => {
+    const handleJoinPublic = async (roomId: string): Promise<JoinResult> => {
         const result = await chatStore.joinRoom(roomId);
         if (result.ok) openRoom(roomId);
 
-        return result.ok;
+        return result;
     };
 
-    // The room list banner only shows the last `JoinRoom` error; an unrelated
-    // command failure must not read as a join denial.
+    // Fallback for the join banner; the attempt's own error wins, and an
+    // unrelated command failure must not read as a join denial.
     const joinError = state.lastError !== undefined && state.lastErrorRequest === CMD_JOIN_ROOM
         ? state.lastError
         : undefined;

@@ -8,7 +8,7 @@ markers. The web half lives here; the game half is the server-authoritative
 ## Features
 
 - Direct and group rooms with a searchable room list, last-message preview and
-  unread counts.
+  unread counts that follow the notification visibility rule.
 - Create rooms, add/remove participants (players or whole groups), leave rooms.
 - Public rooms: a "Public rooms" section lists same-side group rooms whose
   invite key is empty, with one-tap join; the create dialog offers a "Public

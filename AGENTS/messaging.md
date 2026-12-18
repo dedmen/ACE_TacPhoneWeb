@@ -31,7 +31,8 @@ the add-on stringtable; see [`localization.md`](localization.md).
   `window.TacPhone.utils.CommandRegistry`.
 - `ChatStore` is module-scope and keeps chunked `ChatState.*` sync,
   `Room.Upsert` / `Presence.Changed` / `PlayerList.State` merging, optimistic
-  sends reconciled through `clientMessageId`, failed sends, unread counts, active
+  sends reconciled through `clientMessageId`, failed sends, visibility-aware
+  unread counts, active
   room, panel/page visibility and reconnect `Hello` + re-sync.
 - Commands the page sends: `Hello`, `RequestChatState`, `GetPlayerList`,
   `SetClientPresence`, `CreateRoom`, `AddParticipants`, `RemoveParticipants`,
@@ -66,8 +67,9 @@ the add-on stringtable; see [`localization.md`](localization.md).
   invalid value is ignored or coerced to `offline` instead of reaching the
   label lookup, which would throw at render.
 - `lastError` is scoped to its command by `lastErrorRequest` (the `Error`
-  push's `request` field). The room list's join-denial banner only shows a
-  `JoinRoom` error; the server's generic side-rule denial literal is shared
+  push's `request` field). The room list's join-denial banner shows the
+  settled join's own error and only falls back to a `JoinRoom`-scoped
+  `lastError`; the server's generic side-rule denial literal is shared
   with `state/joinDenied.ts` (`JOIN_DENIED_MESSAGE`, in sync with
   `fnc_serverJoinRoom.sqf`). The server echoes the request's `roomId` into the
   `Error` push, so a `JoinRoom` denial settles only the pending join whose
@@ -137,7 +139,10 @@ the add-on stringtable; see [`localization.md`](localization.md).
   messages).
 - Notifications: `Message.New` and invites raise `sound: "message"` banners and
   route to the room through `interApp.resolveAsync({ service: 'messenger',
-  panelId: 'Messaging' })`.
+  panelId: 'Messaging' })`. The unread badge mirrors that rule: a message
+  counts as unread when its room is not the active one or the panel/page is
+  hidden or unfocused, and the active room's badge clears when it becomes
+  visible again (`setPanelState`).
 - `Messaging.Debug.*` helpers exist only when `gameInfo.isDebug()` is true (an
   `__A3_DEBUG__` game build and the mission/server `allowDebug` setting). The
   debug toolbar requires those helpers.
@@ -162,6 +167,14 @@ commands. The web app sends requests with `a: "Messaging"`; the server pushes
 room/message/presence updates to interested clients. The game half of the
 protocol, state model, persistence status and debug commands are documented in
 [`../../apps/messaging/README.md`](../../apps/messaging/README.md).
+
+Server trust (2026-12-18): relayed uids carry no sender identity, so
+`fnc_serverHandleRequest` resolves the claim to a connected player and
+enforces a first-wins client-id -> uid binding (`GVAR(serverClientUid)`,
+bound at `SetClientPresence`, released on disconnect; `"local"` is the
+per-machine in-game page and stays unbound). Group tracking and engine-event
+group joins validate the group's side against the creator's through the
+`messagingAllowEnemyChat` gate; an unresolvable creator denies.
 
 External room producers: the Logistics server creates one public room per
 request (`Logistics <id>`) and makes it public through
@@ -215,6 +228,10 @@ interface MessengerObjectRenderer {
 }
 ```
 
+- The decoded `data`/`action` is deep-frozen once at decode time (and cached
+  in `objectCodec.ts`); the same frozen objects reach every card and
+  activation of a message. Treat them as read-only — a renderer that mutates
+  them corrupts the shared cache entry for every other view of the message.
 - `describe()` renders the card while the provider is mounted; the stored
   `preview` is the fallback after a reconnect or when the provider is closed.
 - `activate()` owns the entire click behavior of that kind, including stale or

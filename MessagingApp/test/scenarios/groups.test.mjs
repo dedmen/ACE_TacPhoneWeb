@@ -1,9 +1,10 @@
 /**
  * In-game group rooms.
  *
- * The server stores only PlayerUIDs, but the leader carries the groupInvited
- * flag and the room follows UnitJoined / UnitLeft / Deleted. This scenario
- * verifies the flag and that AI members are not added.
+ * The server stores only PlayerUIDs; the whole-group flag is exposed as
+ * groupInvited on every current member of an invited group, and the room
+ * follows UnitJoined / UnitLeft / Deleted. This scenario verifies the flag
+ * on the local member and that AI members are not added.
  */
 
 import { assert, equal, ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
@@ -34,7 +35,7 @@ export async function run(context) {
     equal(
         selfParticipant.groupInvited,
         true,
-        'The group leader should carry the groupInvited flag.',
+        'A group-invited member should carry the groupInvited flag.',
     );
 
     equal(

@@ -26,12 +26,13 @@
 // The game-to-page wiring (`OnMessageFromGame` ->
 // `logisticsModule.handleGameMessage`) lives in `main.tsx`.
 
-import type { NotificationOptions } from '@ace-tacphone/api';
+import { createExternalStore, type NotificationOptions } from '@ace-tacphone/api';
 
 import type { LogisticsApi } from './api';
 import { LOGISTICS_PANEL_ID, LOGISTICS_SERVICE } from './api';
 import { t } from './i18n';
 import { openChat } from './MapLink';
+import { LOGISTICS_OPTION_KEYS } from './options';
 import { STATE_LABEL_KEYS, sortNewestFirst } from './requestModel';
 import type {
     LogisticsLocation,
@@ -59,9 +60,6 @@ export interface LogisticsSnapshot {
 
 /** Game-side interest of the shared queue; must match the game add-on. */
 export const LOGISTICS_INTEREST = 'ACE_TacPhone_Logistics.requests';
-
-/** App option key of the stored role (see `main.tsx`). */
-const ROLE_OPTION_KEY = 'role';
 
 const LOGISTICS_STATES: readonly LogisticsState[] = [
     'queued',
@@ -177,7 +175,7 @@ function sanitizeRoles(value: unknown): Record<string, LogisticsRole> {
 /** The role stored in the app options, default `player`. */
 function readStoredRole(): LogisticsRole {
     try {
-        return readRole(window.TacPhone.options.get<unknown>(APP_NAME, ROLE_OPTION_KEY)) ?? 'player';
+        return readRole(window.TacPhone.options.get<unknown>(APP_NAME, LOGISTICS_OPTION_KEYS.role)) ?? 'player';
     } catch {
         return 'player';
     }
@@ -250,14 +248,14 @@ export class LogisticsModule {
     lastCreatedToken: string | null = null;
 
     /**
-     * The render-facing snapshot (see `LogisticsSnapshot`). Replaced with a
-     * new identity in `notify()`; the fields are replaced, never patched, so
-     * a stable reference between notifies is guaranteed.
+     * The render-facing external store (see `LogisticsSnapshot`).
+     * `notify()` commits a snapshot with a new identity; the state fields are
+     * replaced, never patched, so the snapshot reference is stable between
+     * commits.
      */
-    private snapshot: LogisticsSnapshot = this.makeSnapshot();
+    private readonly store = createExternalStore<LogisticsSnapshot>(() => this.makeSnapshot());
 
     private started = false;
-    private readonly listeners = new Set<() => void>();
     private releaseInterest: (() => void) | undefined;
     private unsubscribeConnection: (() => void) | undefined;
     /** Locally known player UID (`gameInfo.playerUid`), cached once known. */
@@ -265,20 +263,17 @@ export class LogisticsModule {
 
     // -- subscriptions --------------------------------------------------------
 
+    /** Subscribes to the module's `notify()` signal (the panel, the dialog). */
     subscribe(listener: () => void): () => void {
-        this.listeners.add(listener);
-
-        return () => {
-            this.listeners.delete(listener);
-        };
+        return this.store.subscribeToSnapshot(listener);
     }
 
     /** `useSyncExternalStore` subscription: the module's `notify()` signal. */
     subscribeToSnapshot = (listener: () => void): (() => void) =>
-        this.subscribe(listener);
+        this.store.subscribeToSnapshot(listener);
 
     /** `useSyncExternalStore` snapshot (new identity on every `notify()`). */
-    getSnapshot = (): LogisticsSnapshot => this.snapshot;
+    getSnapshot = (): LogisticsSnapshot => this.store.getSnapshot();
 
     // -- lifecycle --------------------------------------------------------------
 
@@ -309,7 +304,7 @@ export class LogisticsModule {
      * Idempotent stop (panel unmount): reverses `start()` and clears the
      * mission-scoped state (L-8), so a re-mount after a mission change starts
      * from an empty queue instead of flashing the previous mission's requests
-     * and roles until the new snapshot arrives. `started`, the listener set
+     * and roles until the new snapshot arrives. `started`, the subscriptions
      * and the interest release are kept intact; the first connection callback
      * after the next `start()` re-syncs (the transport fires the current
      * state on subscribe).
@@ -556,15 +551,26 @@ export class LogisticsModule {
 
     /**
      * Sends `SetRole` and flips the local role optimistically; the
-     * `Role.Changed` push for the local UID reconciles it.
+     * `Role.Changed` push for the local UID reconciles it. A failed send
+     * never gets that push, so the flip rolls back to the previous role
+     * (while it is still current): the control keeps showing the role the
+     * server actually has.
      */
     setRole(role: LogisticsRole): void {
-        if (this.localRole !== role) {
+        const previous = this.localRole;
+
+        if (previous !== role) {
             this.localRole = role;
             this.notify();
         }
 
-        void this.send({ a: APP_NAME, c: REQUEST_COMMANDS.SetRole, role });
+        void (async () => {
+            const sent = await this.send({ a: APP_NAME, c: REQUEST_COMMANDS.SetRole, role });
+            if (!sent && previous !== role && this.localRole === role) {
+                this.localRole = previous;
+                this.notify();
+            }
+        })();
     }
 
     /**
@@ -651,14 +657,20 @@ export class LogisticsModule {
     /**
      * Sends one request; the server answers through pushes. A rejected
      * command (transport down, relay error) produces no server `Error` push,
-     * so the generic banner is its only user-facing surface (L-13).
+     * so the generic banner is its only user-facing surface (L-13). Resolves
+     * `false` on a transport failure, so a caller can roll back an
+     * optimistic state flip (`setRole`).
      */
-    private async send(payload: object): Promise<void> {
+    private async send(payload: object): Promise<boolean> {
         try {
             await window.TacPhone.networking.Request(payload);
+
+            return true;
         } catch (error) {
             console.warn('Logistics: request failed:', error);
             this.reportSendFailure(isRecord(payload) ? readString(payload.c) : '');
+
+            return false;
         }
     }
 
@@ -701,16 +713,9 @@ export class LogisticsModule {
     }
 
     private notify(): void {
-        // Publish a fresh snapshot before the listeners run, so a render
-        // triggered by any of them reads the post-change values.
-        this.snapshot = this.makeSnapshot();
-        for (const listener of this.listeners) {
-            try {
-                listener();
-            } catch (error) {
-                console.error('Logistics: module listener failed:', error);
-            }
-        }
+        // `commit` publishes the fresh snapshot before the listeners run, so
+        // a render triggered by any of them reads the post-change values.
+        this.store.commit(() => this.makeSnapshot());
     }
 
     private makeSnapshot(): LogisticsSnapshot {

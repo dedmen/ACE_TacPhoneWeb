@@ -7,7 +7,9 @@ import {
     assertNoPageErrors,
     clickRole,
     getRequests,
+    LOCAL_UID,
     openStubPage,
+    pushRole,
 } from './helpers.mjs';
 
 const roleControlSendsSetrole = {
@@ -56,10 +58,9 @@ const roleControlSendsSetrole = {
             );
 
             // The server confirms through a Role.Changed push for the local
-            // uid; the control must stay on worker.
-            await page.evaluate(() =>
-                window.__LOGISTICS_TEST__.push({ c: 'Logistics.Role.Changed', uid: 'local-1', role: 'worker' }),
-            );
+            // uid (the stub's playerUid, not the session-local player id);
+            // the control must stay on worker.
+            await pushRole(page, LOCAL_UID, 'worker');
             equal(
                 await page.getByRole('button', { name: 'Logistics worker', exact: true }).getAttribute('data-active'),
                 'true',

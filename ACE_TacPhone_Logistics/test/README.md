@@ -22,6 +22,11 @@ npm run test:logistics -- --list
   helpers (`MessagingApp/test/lib/fake-players.mjs`).
 - The runner exports and trusts the local HTTPS certificate automatically and
   prints its PEM path; set `NODE_EXTRA_CA_CERTS` only for manual Node runs.
+- The live game is shared, and the suite assumes **exclusive access to the
+  mission's Logistics state**: the setup `Debug.Reset` wipes the queue, role
+  map, id counter and request rooms, and scenarios like `initial-state`,
+  `debug-reset` and `closed-history-prune` assert that pristine state. Do not
+  run it while another session or suite drives the same game.
 
 ## Scenarios
 
@@ -37,6 +42,12 @@ npm run test:logistics -- --list
 | `cancel-request`     | 8 — requester and worker cancels; `"already closed"` on done/cancelled with no pushes |
 | `worker-rejoin`      | H-3 — worker re-join is idempotent: no second room, no duplicate participant, `ok`, no `Error` push |
 | `setrole-unchanged-noop` | M-8 — an unchanged `Debug.SetRole worker` returns `ok` with no `Role.Changed` push |
+| `state-snapshot-targeting` | M-2 — the `GetLogisticsState` snapshot is scoped to the requesting player (SKIPS in a single-player topology) |
+| `closed-history-prune` | M-14 — the 26th closed request prunes the oldest: `Remove` push, absent from a fresh snapshot |
+| `set-state-unchanged-noop` | L-18 — re-sending the current `SetRequestState` answers `ok` with no upsert and no duplicate history entry |
+| `malformed-create-request` | H-5 — a malformed `CreateRequest` payload is rejected with its specific error and a valid create still works |
+| `created-sanitize` | M-1 — a bogus client-supplied `created` stores `""`, a valid one round-trips, and the queue order follows the id, not `created` |
+| `malformed-request-id` | G1 — a non-string `requestId` (`SetRequestState` and `CancelRequest`) is rejected with `"request gone"` instead of aborting the dispatch |
 
 ## Protocol notes
 

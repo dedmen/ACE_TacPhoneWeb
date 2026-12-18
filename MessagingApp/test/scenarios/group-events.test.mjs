@@ -31,11 +31,14 @@ export async function run(context) {
     client.clearPushes(['Message.New', 'Error']);
     await client.request('Messaging.Debug.GroupUnit', { action: 'spawn' });
 
+    // The join notice is identified by its flags (a sender-less system
+    // message in the room); the wording is game-side, not a contract.
     const joinedMessage = await client.waitForPush(
         'Message.New',
         data =>
             data.message?.system === true &&
-            /joined the group chat \(in-game group change\)/i.test(data.message.content || ''),
+            data.message?.roomId === room.id &&
+            (data.message?.senderUid || '') === '',
     );
 
     ok(joinedMessage, 'Spawning the AI into the group should post a Join system message.');
@@ -57,11 +60,13 @@ export async function run(context) {
     client.clearPushes(['Message.New', 'Error']);
     await client.request('Messaging.Debug.GroupUnit', { action: 'remove', uid: ai.uid });
 
+    // Same identifier for the leave notice.
     const leftMessage = await client.waitForPush(
         'Message.New',
         data =>
             data.message?.system === true &&
-            /left the group chat \(in-game group change\)/i.test(data.message.content || ''),
+            data.message?.roomId === room.id &&
+            (data.message?.senderUid || '') === '',
     );
 
     ok(leftMessage, 'Deleting the AI should post a Leave system message.');

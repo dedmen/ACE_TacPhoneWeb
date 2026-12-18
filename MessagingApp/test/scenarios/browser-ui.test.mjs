@@ -28,6 +28,7 @@ import {
     waitForMarkerGone,
     waitForMarkerInLayer,
 } from '../../../ACE_TacPhone_Map/test/lib/map-page.mjs';
+import { requireEnglishUi } from '../lib/english-ui.mjs';
 
 export const name = 'messenger-ui';
 export const kind = 'browser';
@@ -63,6 +64,49 @@ function near(actual, expected, tolerance, message) {
     );
 }
 
+/**
+ * Waits until the marker sits at the expected viewport pixels and the Map can
+ * actually hit-test it there — the context menu's own hit test, through the
+ * debug hook. The pixel mapping alone is not enough: until the marker's icon
+ * has loaded and the layer has drawn it, a right-click at the pixel opens
+ * nothing. Replaces a fixed sleep, which could land before the feature is
+ * drawn and the right-click would open on an empty map.
+ */
+async function waitForMarkerHitTestable(page, name, expectedPixels, description, timeout = 15000) {
+    const startedAt = Date.now();
+    let lastProbe = null;
+
+    while (Date.now() - startedAt < timeout) {
+        const probe = await page.evaluate(
+            ({ markerName, pixels }) => {
+                const hook = window.__TACPHONE_MAP_TEST__;
+                return {
+                    markerPixels: hook?.getMarkerPixels?.(markerName) ?? null,
+                    hits: pixels.map((pixel) => hook?.hitTestMarker?.(markerName, pixel) ?? false),
+                };
+            },
+            { markerName: name, pixels: expectedPixels },
+        );
+        lastProbe = probe;
+
+        const atExpectedPixels = Array.isArray(probe.markerPixels)
+            && expectedPixels.every((expected) => (
+                probe.markerPixels.some((pixel) => Math.hypot(pixel[0] - expected[0], pixel[1] - expected[1]) <= 2)
+            ));
+
+        if (atExpectedPixels && probe.hits.every(Boolean)) {
+            return;
+        }
+
+        await page.waitForTimeout(50);
+    }
+
+    throw new Error(
+        `Timed out after ${timeout} ms waiting for ${description} to be hit-testable; ` +
+        `last probe: ${JSON.stringify(lastProbe)}`,
+    );
+}
+
 export async function run({ pageUrl, options, log }) {
     // openMapPage also gives us a fully drawn Map for the marker share.
     const { browser, page, consoleErrors } = await openMapPage({
@@ -74,6 +118,10 @@ export async function run({ pageUrl, options, log }) {
     const created = [];
 
     try {
+        // The scenario drives the UI by its English labels; on a non-English
+        // page it skips with a clear message instead of selector timeouts.
+        await requireEnglishUi(page);
+
         // ---- open Messenger in the second tabset ------------------------
         await openAppThroughChooser(page, 'Messaging', {
             tileTitle: 'Messenger',
@@ -148,12 +196,19 @@ export async function run({ pageUrl, options, log }) {
         });
         created.push(markerName);
         await waitForMarkerInLayer(page, markerName);
-        // Let the marker layer render the new feature before hit-testing it.
-        await page.waitForTimeout(600);
 
         const mapViewport = page.locator('.ol-viewport').first();
         const mapBox = await mapViewport.boundingBox();
         assert(mapBox, 'The Map viewport has no layout box');
+
+        // The marker sits at the view centre; wait until the layer maps it
+        // there before hit-testing it.
+        await waitForMarkerHitTestable(
+            page,
+            markerName,
+            [[mapBox.width / 2, mapBox.height / 2]],
+            'the shared marker at the view centre',
+        );
 
         // The marker is at the view center, so the context menu opens there.
         await page.mouse.click(
@@ -195,9 +250,24 @@ export async function run({ pageUrl, options, log }) {
         await card.waitFor({ state: 'visible', timeout: 15000 });
         await card.click();
 
-        // `policy: 'ask'` can show the host panel chooser even with one Map.
+        // `policy: 'ask'` can show the host panel chooser even with one Map;
+        // otherwise the click focuses the marker directly. Race the two
+        // outcomes so a late chooser is still picked instead of being missed
+        // by a fixed sleep.
         const chooserHeading = page.getByRole('heading', { name: /Choose a panel for/ });
-        await page.waitForTimeout(800);
+        const chooserDeadline = Date.now() + 10000;
+
+        while ((await chooserHeading.count()) === 0) {
+            const view = await getMapView(page);
+            if (view && Math.hypot(view.x - mapView.x, view.y - mapView.y) < 1) {
+                break;
+            }
+            if (Date.now() >= chooserDeadline) {
+                break;
+            }
+            await page.waitForTimeout(50);
+        }
+
         if (await chooserHeading.count() > 0) {
             await page.locator('button[title*="ACE_TacPhone_Map ("]').first().click();
             log?.('Picked the Map panel in the target chooser');
@@ -291,10 +361,34 @@ export async function run({ pageUrl, options, log }) {
         const polylineName = polylineReply.name;
         created.push(polylineName);
         await waitForMarkerInLayer(page, polylineName);
-        await page.waitForTimeout(600);
 
         const mapBox2 = await page.locator('.ol-viewport').first().boundingBox();
         assert(mapBox2, 'The Map viewport has no layout box for the polyline share');
+
+        // The line runs through the view centre with its endpoints 180/80
+        // pixels off it. Wait until the layer hit-tests the line at the
+        // centre (the right-click point) and both endpoints sit at those
+        // offsets; the offset check is sign-agnostic, because the projection
+        // maps world +Y to the top of the viewport.
+        await page.waitForFunction(
+            ({ name, cx, cy, dx, dy }) => {
+                const hook = window.__TACPHONE_MAP_TEST__;
+                if (!hook?.hitTestMarker?.(name, [cx, cy])) {
+                    return false;
+                }
+
+                const pixels = hook.getMarkerPixels?.(name);
+                return Array.isArray(pixels) && pixels.length === 2
+                    && pixels.every(([px, py]) => (
+                        Math.abs(Math.abs(px - cx) - dx) <= 2
+                        && Math.abs(Math.abs(py - cy) - dy) <= 2
+                    ));
+            },
+            { name: polylineName, cx: mapBox2.width / 2, cy: mapBox2.height / 2, dx: 180, dy: 80 },
+            { timeout: 15000 },
+        ).catch(async (error) => {
+            throw new Error('Timed out waiting for the shared polyline at the view centre', { cause: error });
+        });
         // The line runs through the view center; right-click it there.
         await page.mouse.click(
             mapBox2.x + mapBox2.width / 2,
@@ -358,9 +452,11 @@ export async function run({ pageUrl, options, log }) {
 
         // ---- public rooms: section, join, denial, toggle, create --------
         // The store is the app's debug hook; injecting a push here exercises
-        // the same code path as a real game push. The stub syncs run last,
-        // because ChatState.Done is authoritative and would wipe the rooms
-        // created earlier.
+        // the same code path as a real game push. The stub join sync (c)+(d)
+        // runs mid-scenario: ChatState.Done is authoritative and wipes every
+        // room the sync did not carry, so it drops the UI room created above
+        // at that point. The scenario never re-asserts on that room; the
+        // rooms created in steps (e)-(h) are the ones it checks.
         const injectPush = (payload) => page.evaluate((push) => window.__messengerStore.handleGameMessage(push), payload);
         const selfInfo = await page.evaluate(() => {
             const self = window.__messengerStore?.getSnapshot().self;
@@ -511,6 +607,14 @@ export async function run({ pageUrl, options, log }) {
             await publicSection.getByRole('button', { name: 'Join' }).first()
                 .waitFor({ state: 'visible', timeout: 5000 });
             log?.('A denied public join shows the banner and reverts the button');
+
+            // A join the game never announces settles after 5 s with its own timeout reason.
+            await publicSection.getByRole('button', { name: 'Join' }).first().click();
+            await publicSection.getByRole('button', { name: 'Joining…' })
+                .waitFor({ state: 'visible', timeout: 5000 });
+            await deniedAlert.getByText('The room did not open. Check your connection.', { exact: true })
+                .waitFor({ state: 'visible', timeout: 15000 });
+            log?.('An unannounced join shows its timeout reason, not the stale denial');
         } finally {
             await page.evaluate(() => {
                 const networking = window.TacPhone.networking;
@@ -629,14 +733,16 @@ export async function run({ pageUrl, options, log }) {
             throw new Error(`The page raised uncaught errors: ${consoleErrors.join(' | ')}`);
         }
     } finally {
+        // Each step is independent: a failing cleanup (e.g. an unresponsive
+        // game) must not skip the debug reset or the browser close.
         for (const markerName of created) {
-            await deleteMarker(page, markerName);
-            await waitForMarkerGone(page, markerName).catch(() => {});
+            await deleteMarker(page, markerName).catch(() => undefined);
+            await waitForMarkerGone(page, markerName).catch(() => undefined);
         }
 
         await requestApp(page, 'Messaging', 'Messaging.Debug.Reset').catch(() => undefined);
 
-        await page.close();
-        await browser.close();
+        await page.close().catch(() => undefined);
+        await browser.close().catch(() => undefined);
     }
 }
