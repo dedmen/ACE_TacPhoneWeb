@@ -26,6 +26,9 @@
 
 import type { VehicleCapabilities, VehicleControlAction } from './types';
 
+// These constants mirror the SQF Do-gate literals in
+// apps/vehicle/functions/fnc_processBrowserRequest.sqf (5 commands per
+// second over a 1 s window, 200 ms repeat suppression); change both sides.
 export const COMMANDS_PER_SECOND = 5;
 export const REPEAT_SUPPRESS_MS = 200;
 

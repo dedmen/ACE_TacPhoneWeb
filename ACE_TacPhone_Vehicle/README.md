@@ -56,6 +56,7 @@ Everything goes through `window.TacPhone.networking` with `a: 'ACE_TacPhone_Vehi
 | `Debug.PrepareVehicle` | `seat?`, `class?` | `{ ok, class, vehicle, seat, copilot }` (debug builds) |
 | `Debug.ApplyFlight` | `pos?`, `dir?`+`up?`, `velocityModelSpace?`, `velocity?` | `{ ok, applied: string[] }` (debug builds) |
 | `Debug.AddCargo` | `class?` | `{ ok, class }` (debug builds) |
+| `Debug.HoverLock` | `on?` (default `true`), `posATL?` | `{ ok, locked, posATL? }` (debug builds; pins the player's vehicle in place for the test legs, locking is driver-gated, unlocking never is) |
 
 `Do` actions: `Engine`, `Gear`, `Light`, `CollisionLight`, `AutoHover`,
 `Hook`, `Airdrop`, `ActiveSensors`, `WheelsBrake`. `Airdrop` always sends
@@ -148,8 +149,8 @@ The HUD draws, top to bottom:
 
 - **Attitude field** — sky/ground split by pitch, rotated by roll; pitch
   ladder at 5° ticks and 10° labels (toggleable).
-- **Roll scale** — arc with 10/20/30/45/60° ticks, zero triangle, rolling
-  pointer.
+- **Roll scale** — arc with 10/20/30/45/60° ticks that turns with the
+  horizon; the zero triangle above it stays fixed and is the bank readout.
 - **Heading tape** — ±13° tape with 2° ticks and 10° labels, plus an `HDG nnn`
   box.
 - **Flight path** — center waterline symbol; the FPM sits at `(beta, alpha)`
@@ -187,6 +188,9 @@ Registered in the host Options panel (app name `ACE_TacPhone_Vehicle`):
 | `hudTheme` | select `night` / `day` / `highContrast` | `night` | HUD palette |
 | `hudSize` | select `compact` / `normal` / `large` | `normal` | line/font scale (0.75 / 1 / 1.25) |
 | `updateRate` | select `full` / `eco` | `full` | `full` holds the 20 Hz state stream; `eco` drops it and runs the HUD from the 5 Hz anim stream with interpolation off |
+| `attitudeStyle` | select `classic` / `rotorcraft` / `digitblock` | `classic` | attitude language (design survey 2026-12-18): `classic` = filled sky/ground + roll scale; `rotorcraft` = see-through horizon line + 5 deg cyan/brown ladder + boresight reticle; `digitblock` = line + ladder with a translucent sky/ground wash and big speed/altitude digit blocks instead of the box column |
+| `rollVector` | boolean | `false` | line-and-dot roll vector swinging with the bank; grafts onto any style |
+| `skyFade` | boolean | `true` | whole-screen gradient fading towards the horizon; any style |
 | `showPitchLadder` | boolean | `true` | draw the pitch ladder |
 | `reducedMotion` | boolean | `false` | skip interpolation (newest sample as-is) and snap the FPM to whole degrees |
 | `showRawValues` | boolean | `false` | show raw 0..1 phases (3 decimals) instead of rounded percentages |
@@ -267,11 +271,12 @@ Run from `websource` (live suites need the game and the web host running,
 
 | Command | What it does |
 | --- | --- |
-| `npm run test:vehicle` | Live protocol suite: `GetVehicle` on foot/in vehicle, `Do` driver gating and engine confirmation, the gear toggle round trip (`hasGear` presence + retract/lower confirmed by the 5 Hz phase), interest acquisition rate, `Debug.VehicleInfo`, the cargo inventory push (`Debug.AddCargo` fills the next `Vehicle.Cargo`), and the airdrop gate (ground rejection, the `inProgress`/concurrent-drop/`dropped` sequence after a debug teleport) |
+| `npm run test:vehicle` | Live protocol suite: `GetVehicle` on foot/in vehicle, `Do` driver gating and engine confirmation, the gear toggle round trip (`hasGear` presence + retract/lower confirmed by the 5 Hz phase), interest acquisition rate, `Debug.VehicleInfo`, the cargo inventory push (`Debug.AddCargo` fills the next `Vehicle.Cargo`), and the airdrop gate (ground rejection, the `inProgress`/concurrent-drop/`dropped` sequence after a hover-locked debug teleport, and the dismount cancel leg: `cancelled` with `vehicle changed`, never `dropped`) |
 | `npm run test:vehicle-ui` | Browser suite: HUD canvas presence and resize behavior, stale/no-data banner, capability-absent tiles not rendered, the Cargo section rendering from the pushed inventory (plus the held cargo interest through the debug view) and the Airdrop button's readiness states (disabled + hint on the ground, enabled at altitude) |
 | `npm run test:vehicle-interactive` | Opt-in interactive suite (needs a human in a helicopter as pilot; requires the environment variable **and** `--opt-in`, prints the steps, checks DOM-visible values only, never pixels) |
 
 Unit tests for the pure modules (attitude maths, geometry, stream buffer,
-control gating, HUD view model, airdrop state machine) live in
+control gating, HUD view model, airdrop state machine, anim payload mapping)
+live in
 `test/unit/*.unit.mjs` and run headless with `npm run test:unit` from
 `websource`.

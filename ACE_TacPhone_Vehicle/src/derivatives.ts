@@ -1,4 +1,6 @@
-// Browser-free flight-data derivatives over the 20 Hz state stream.
+// Browser-free flight-data derivatives over the 20 Hz state stream (the rate
+// mirrors STATE_UPDATE_INTERVAL in apps/vehicle/script_component.hpp; the
+// anchor note is in streamBuffer.ts).
 //
 // Two gauges the raw payload does not carry (no animation source on most
 // vehicles): vertical speed and load factor. Both are derived here from the

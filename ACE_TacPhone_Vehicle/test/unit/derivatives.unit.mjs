@@ -11,18 +11,11 @@
  */
 
 import { ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { closeTo } from '../lib/test-utils.mjs';
 import { StateDerivatives } from '../../src/derivatives.ts';
 
 export const name = 'derivatives';
 export const description = 'vertical speed and load factor from the state history';
-
-/** Asserts a float within an absolute epsilon. */
-function closeTo(actual, expected, epsilon, message = 'Value is not close to the expected value') {
-    ok(
-        typeof actual === 'number' && Number.isFinite(actual) && Math.abs(actual - expected) <= epsilon,
-        `${message}\n  expected: ~${expected}\n  actual:   ${actual}`,
-    );
-}
 
 /**
  * Feeds a steady-state sample at 20 Hz (0.05 s apart). With vectorUp fixed to
@@ -153,6 +146,4 @@ export async function run() {
         }
         closeTo(d.vs(), 0, 1e-9, 'a long history still reads the current trend');
     }
-
-    ok(true, 'derivatives module loaded');
 }

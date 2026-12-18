@@ -65,11 +65,15 @@ export interface SlingScopeTarget {
 export interface SlingScopeModel {
     /** Helicopter heading in degrees (the rotation applied). */
     heading: number;
-    /** View radius in metres (the outer ring; the game caps the scan at 50 m 3D). */
+    /**
+     * View radius in metres (the outer ring; the game caps the scan at
+     * 50 m 3D — mirrors `SLING_SCAN_RADIUS` in
+     * apps/vehicle/script_component.hpp).
+     */
     rangeM: 20 | 40 | 50;
     /** True-scale mapping, pixels per metre. */
     pxPerM: number;
-    /** Hook reach circle radius in px (true scale: `HOOK_REACH_M` metres). */
+    /** Hook reach circle radius in px (true scale: the sample's `hookReachM`, `HOOK_REACH_M` when omitted). */
     hookReachPx: number;
     rings: SlingScopeRing[];
     targets: SlingScopeTarget[];
@@ -91,9 +95,11 @@ export interface SlingScopeView {
 /** A 2 m footprint is invisible at 50 m view; keep tiny crates visible. */
 export const MIN_FOOTPRINT_PX = 3;
 /**
- * The pilot hook's horizontal reach in metres; mirrors the game-side
- * `SLING_ATTACH_2D`. The scope draws it as a true-scale circle at the centre
- * so the pilot sees which cargo is inside the hook's grab distance.
+ * The pilot hook's horizontal reach in metres, the default when a sample
+ * omits `hookReachM` (the game sends it in every `Vehicle.Sling` push,
+ * mirroring the game-side `SLING_ATTACH_2D`). The scope draws it as a
+ * true-scale circle at the centre so the pilot sees which cargo is inside
+ * the hook's grab distance.
  */
 export const HOOK_REACH_M = 5;
 /** Ring spacing per view radius (20 m view → 5 m rings, 40 m view → 10 m rings, 50 m view → 10 m rings). */
@@ -199,6 +205,12 @@ export function buildSlingScopeModel(
             ? payload.heading
             : 0);
     const pxPerM = Math.max(1, Math.min(view.widthPx, view.heightPx)) / 2 / view.rangeM;
+    // The grab circle must stay exactly equal to what the hook grabs, so it
+    // comes from the sample, not a web-side constant (tests pass samples
+    // without the field and fall back to the mirrored default).
+    const hookReachM = typeof payload?.hookReachM === 'number' && Number.isFinite(payload.hookReachM)
+        ? payload.hookReachM
+        : HOOK_REACH_M;
 
     const rings: SlingScopeRing[] = [];
     for (let metres = RING_SPACING[view.rangeM]; metres <= view.rangeM; metres += RING_SPACING[view.rangeM]) {
@@ -240,7 +252,7 @@ export function buildSlingScopeModel(
         heading,
         rangeM: view.rangeM,
         pxPerM,
-        hookReachPx: HOOK_REACH_M * pxPerM,
+        hookReachPx: hookReachM * pxPerM,
         rings,
         targets,
         primaryNetId: primary?.netId ?? null,

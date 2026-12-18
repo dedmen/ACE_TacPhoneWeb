@@ -31,6 +31,8 @@ import { createInterface } from 'node:readline/promises';
 import { DEFAULT_PAGE_URL, browserChannel } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
 import { assert, equal } from '../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { SkipError, skip } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
+import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import { launchHostPage, openAppThroughChooser } from '../../ACE_TacPhone_Main/test/lib/host-page.mjs';
 import {
     armScriptErrorGuard,
@@ -39,10 +41,10 @@ import {
     reportScriptErrors,
 } from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
 import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
+import { indent, sleep } from './lib/test-utils.mjs';
+import { openHudPanel, vehicleTileTitle } from './lib/vehicle-page.mjs';
 
 const VEHICLE_APP = 'ACE_TacPhone_Vehicle';
-const VEHICLE_HUD_PANEL_ID = 'ACE_TacPhone_Vehicle_Hud';
-const TILE_TITLE = 'Vehicle';
 
 const ALL_SCENARIOS = [{
     name: 'vehicle-interactive',
@@ -163,12 +165,6 @@ function printOptInHelp() {
     console.log('SKIP vehicle-interactive: opt-in required');
 }
 
-function indent(text, prefix = '  ') {
-    return String(text).split('\n').map((line) => `${prefix}${line}`).join('\n');
-}
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
 /** Wrap-aware distance between two headings in degrees. */
 function headingDelta(left, right) {
     return Math.abs(((right - left + 540) % 360) - 180);
@@ -214,21 +210,6 @@ async function readHudValues(page) {
     });
 }
 
-/** Opens the Air HUD panel: the panel's "Open HUD" button, else the API. */
-async function openHudPanel(page) {
-    const button = page.getByRole('button', { name: 'Open HUD' });
-
-    if (await button.count() > 0) {
-        await button.first().click();
-        return;
-    }
-
-    await page.evaluate(
-        (id) => window.TacPhone.panels.open(id, { placement: 'float' }),
-        VEHICLE_HUD_PANEL_ID,
-    );
-}
-
 async function runInteractive({ pageUrl, slow, log }) {
     const input = createInterface({ input: process.stdin });
     const output = process.stdout;
@@ -253,7 +234,8 @@ async function runInteractive({ pageUrl, slow, log }) {
         const { browser, page, consoleErrors } = launched;
 
         try {
-            await openAppThroughChooser(page, VEHICLE_APP, { tileTitle: TILE_TITLE });
+            const tileTitle = await vehicleTileTitle(page);
+            await openAppThroughChooser(page, VEHICLE_APP, { tileTitle });
             await openHudPanel(page);
             log?.('The Vehicle panel and the Air HUD are open');
 
@@ -425,4 +407,9 @@ async function main() {
     }
 }
 
+// The guard client speaks to the self-signed LAN host over wss://localhost:
+// trust the local certificate first, so a standalone run arms both guards
+// instead of silently falling back to an unguarded suite.
+await requireDevServer();
+await ensureLocalCertificate();
 await main();

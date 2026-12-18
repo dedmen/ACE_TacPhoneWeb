@@ -38,12 +38,12 @@
  *                               button is disabled with the "Too low to
  *                               airdrop" hint on the ground and enabled after
  *                               a debug teleport to altitude
+ *   - vehicle-airplane-aoa      the Air HUD AOA follows a
+ *                               setVelocityModelSpace on a teleported airplane
  *   - vehicle-air-hud-attitude  the Air HUD follows a teleported, rotated
  *                               helicopter: 10 km baro altitude, then pitch
  *                               and roll from setVectorDirAndUp (20 Hz
  *                               vectors through the frame probe)
- *   - vehicle-airplane-aoa      the Air HUD AOA follows a
- *                               setVelocityModelSpace on a teleported airplane
  *   - vehicle-air-hud-fpm       the flight-path marker points at the impact
  *                               point: a levelled airplane setPosASL to a
  *                               known altitude with a forward+down velocity
@@ -62,6 +62,7 @@
 import { DEFAULT_PAGE_URL } from '../../ACE_TacPhone_Main/test/lib/browser.mjs';
 import { SkipError, skip } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import { assert } from '../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { launchHostPage, openAppThroughChooser, requestApp } from '../../ACE_TacPhone_Main/test/lib/host-page.mjs';
 import {
@@ -71,10 +72,10 @@ import {
     reportScriptErrors,
 } from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
 import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
+import { indent, sleep } from './lib/test-utils.mjs';
+import { openHudPanel, vehicleT, vehicleTileTitle } from './lib/vehicle-page.mjs';
 
 const VEHICLE_APP = 'ACE_TacPhone_Vehicle';
-const VEHICLE_HUD_PANEL_ID = 'ACE_TacPhone_Vehicle_Hud';
-const TILE_TITLE = 'Vehicle';
 const CARGO_INTEREST = 'ACE_TacPhone_Vehicle.cargo';
 /** Size-1 debug crate: the fast 2.5 s paradrop, shown as a "3s" cargo row. */
 const CARGO_TEST_CLASS = 'RoadCone_F';
@@ -83,9 +84,8 @@ const CARGO_TEST_CLASS = 'RoadCone_F';
  *  carries 8 slots (`Heli_Transport_01_base_F`). */
 const CARGO_HELI_CLASS = 'B_Heli_Transport_01_F';
 
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
+/** Escapes a localized label for use in a RegExp (tile locators). */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * The holders of the cargo interest from the game's debug interest view
@@ -128,7 +128,7 @@ async function openVehiclePanel({ pageUrl, headed, slowMo, log }) {
     const { browser, page, consoleErrors } = await launchHostPage({ pageUrl, headed, slowMo });
 
     try {
-        await openAppThroughChooser(page, VEHICLE_APP, { tileTitle: TILE_TITLE });
+        await openAppThroughChooser(page, VEHICLE_APP, { tileTitle: await vehicleTileTitle(page) });
         log?.('The Vehicle panel is open');
     } catch (error) {
         await browser.close().catch(() => {});
@@ -156,21 +156,6 @@ async function getSnapshotFromPage(page) {
     return requestApp(page, VEHICLE_APP, 'GetVehicle').catch(() => undefined);
 }
 
-/** Toggles the HUD panel open: the panel's "Open HUD" button, else the API. */
-async function openHudPanel(page) {
-    const button = page.getByRole('button', { name: 'Open HUD' });
-
-    if (await button.count() > 0) {
-        await button.first().click();
-        return;
-    }
-
-    await page.evaluate(
-        (id) => window.TacPhone.panels.open(id, { placement: 'float' }),
-        VEHICLE_HUD_PANEL_ID,
-    );
-}
-
 const vehiclePanelTitle = {
     name: 'vehicle-panel-title',
     kind: 'browser',
@@ -184,9 +169,10 @@ const vehiclePanelTitle = {
         });
 
         try {
-            await page.getByText('Vehicle', { exact: true }).first()
+            const title = await vehicleT(page, 'str_dn_vehicle');
+            await page.getByText(title, { exact: true }).first()
                 .waitFor({ state: 'visible', timeout: 15000 });
-            log?.('The panel title "Vehicle" is visible');
+            log?.(`The panel title "${title}" is visible`);
 
             assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
         } finally {
@@ -245,6 +231,9 @@ const vehicleHudResize = {
         const TARGET = { width: 512, height: 384 };
 
         try {
+            // The host page may hold other canvases (other app tabs); the HUD
+            // is the canvas added by opening the panel, i.e. the first one
+            // past the pre-open count.
             const before = await page.evaluate(() => document.querySelectorAll('canvas').length);
             await openHudPanel(page);
             await page.waitForFunction(
@@ -253,8 +242,8 @@ const vehicleHudResize = {
                 { timeout: 15000 },
             );
 
-            const initial = await page.evaluate(() => {
-                const canvas = document.querySelector('canvas');
+            const initial = await page.evaluate((index) => {
+                const canvas = document.querySelectorAll('canvas')[index];
 
                 if (!canvas) {
                     return null;
@@ -269,7 +258,7 @@ const vehicleHudResize = {
                     cssHeight: rect.height,
                     dpr: window.devicePixelRatio,
                 };
-            });
+            }, before);
 
             assert(initial, 'the HUD canvas must exist');
             assert(initial.cssWidth > 0 && initial.cssHeight > 0, 'the HUD canvas must have a rendered size');
@@ -290,8 +279,8 @@ const vehicleHudResize = {
             // (`flex: 1 1 auto`) in the panel column, so zero grow/shrink first
             // or the explicit height is stretched back to the panel height.
             await page.evaluate(
-                ({ width, height }) => {
-                    const canvas = document.querySelector('canvas');
+                ({ width, height, index }) => {
+                    const canvas = document.querySelectorAll('canvas')[index];
                     const element = canvas?.parentElement;
 
                     if (element) {
@@ -302,22 +291,22 @@ const vehicleHudResize = {
                         element.style.height = `${height}px`;
                     }
                 },
-                TARGET,
+                { ...TARGET, index: before },
             );
 
             await page.waitForFunction(
-                ({ width, height }) => {
-                    const canvas = document.querySelector('canvas');
+                ({ width, height, index }) => {
+                    const canvas = document.querySelectorAll('canvas')[index];
                     return Boolean(canvas && Math.abs(canvas.width - width) <= 8 && Math.abs(canvas.height - height) <= 8);
                 },
-                TARGET,
+                { ...TARGET, index: before },
                 { timeout: 10000 },
             );
 
-            const resized = await page.evaluate(() => {
-                const canvas = document.querySelector('canvas');
+            const resized = await page.evaluate((index) => {
+                const canvas = document.querySelectorAll('canvas')[index];
                 return canvas ? { width: canvas.width, height: canvas.height, dpr: window.devicePixelRatio } : null;
-            });
+            }, before);
 
             assert(
                 resized && Math.abs(resized.width - TARGET.width * resized.dpr) <= 2,
@@ -348,14 +337,25 @@ const vehicleOnFootOrStale = {
         });
 
         try {
+            // Prepare its own on-foot scene so the branch it asserts is the
+            // one it set up (a concurrent session's prepare can flip the
+            // shared player between a read and the DOM wait). Unavailable
+            // (release build): fall back to the observed state.
+            const prep = await requestApp(page, VEHICLE_APP, 'Debug.PrepareVehicle', { seat: 'onfoot' }).catch(() => null);
+            const prepared = prep && prep.ok === true;
+            if (!prepared) {
+                log?.('Debug.PrepareVehicle unavailable; asserting the observed scene state');
+            }
+
             const snapshot = await getSnapshotFromPage(page);
 
             if (!snapshot) {
                 skip('the game is not reachable from the host page (GetVehicle had no reply)');
             }
 
-            if (snapshot.inVehicle !== true) {
-                await page.getByText('You are not in a vehicle', { exact: true }).first()
+            if (prepared || snapshot.inVehicle !== true) {
+                const onFootText = await vehicleT(page, 'STR_ACE_Tacphone_Vehicle_OnFoot');
+                await page.getByText(onFootText, { exact: true }).first()
                     .waitFor({ state: 'visible', timeout: 10000 });
                 log?.('On foot: the panel shows the on-foot notice');
                 return;
@@ -379,7 +379,8 @@ const vehicleOnFootOrStale = {
                 skip('the stream is live; the stale overlay needs an interrupted vehicle stream');
             }
 
-            await page.getByText('No live data', { exact: true }).first()
+            const staleText = await vehicleT(page, 'STR_ACE_Tacphone_Vehicle_Stale');
+            await page.getByText(staleText, { exact: true }).first()
                 .waitFor({ state: 'visible', timeout: 10000 });
             log?.('In a vehicle with no stream: the panel shows the stale overlay');
         } finally {
@@ -430,10 +431,12 @@ const vehicleCapabilityAbsent = {
             // The panel re-renders from the Vehicle.Changed push; wait for
             // the switch grid in the DOM instead of racing the commit. The
             // panel renders its labels upper-cased, so compare lowercase.
+            const engineLabel = await vehicleT(page, 'str_credit_fp2engine');
+
             try {
                 await page.waitForFunction(
-                    () => document.body.innerText.toLowerCase().includes('engine'),
-                    null,
+                    (label) => document.body.innerText.toLowerCase().includes(label.toLowerCase()),
+                    engineLabel,
                     { timeout: 15000 },
                 );
             } catch {
@@ -454,16 +457,34 @@ const vehicleCapabilityAbsent = {
 
             assert(capabilities, 'the driver snapshot must carry capabilities');
 
+            // The seat total rides along with the capabilities map and the
+            // crew header renders "filled / total" from it: the sanitizer
+            // must pass `seats` through (dropping it left the header without
+            // a count - the regression this asserts).
+            assert(
+                typeof capabilities.seats === 'number',
+                'the driver capabilities must carry the seat total (sanitizer passthrough)',
+            );
+            if (Array.isArray(snapshot.crew) && snapshot.crew.length > 0) {
+                const crewCount = `${snapshot.crew.length} / ${capabilities.seats}`;
+                await page.waitForFunction(
+                    (text) => document.body.innerText.includes(text),
+                    crewCount,
+                    { timeout: 5000 },
+                );
+                log?.(`The crew header carries the seat total (${crewCount})`);
+            }
+
             // Action, capability flag (as exposed by the `vehicle` service
-            // snapshot), localized tile label. The Hook flag is spelled
+            // snapshot), localized tile label key. The Hook flag is spelled
             // `canSlingLoad` everywhere (types, sanitizer, gate, plan).
             const candidates = [
-                ['AutoHover', 'canAutoHover', 'Auto-hover'],
-                ['CollisionLight', 'canCollisionLight', 'Collision light'],
-                ['ActiveSensors', 'canActiveSensors', 'Active sensors'],
-                ['Hook', 'canSlingLoad', 'Sling-load hook'],
-                ['WheelsBrake', 'canWheelsBrake', 'Wheel brakes'],
-                ['Gear', 'canGear', 'Gear'],
+                ['AutoHover', 'canAutoHover', 'STR_A3_AutoHover1'],
+                ['CollisionLight', 'canCollisionLight', 'STR_ACE_Tacphone_Vehicle_CollisionLight'],
+                ['ActiveSensors', 'canActiveSensors', 'STR_ACE_Tacphone_Vehicle_ActiveSensors'],
+                ['Hook', 'canSlingLoad', 'STR_ACE_Tacphone_Vehicle_Hook'],
+                ['WheelsBrake', 'canWheelsBrake', 'STR_ACE_Tacphone_Vehicle_WheelsBrake'],
+                ['Gear', 'canGear', 'STR_ACE_Tacphone_Vehicle_Gear'],
             ];
             const absent = candidates.find(([, flag]) => capabilities[flag] !== true);
 
@@ -471,7 +492,8 @@ const vehicleCapabilityAbsent = {
                 skip('every control tile is available on this vehicle; the check needs a missing capability');
             }
 
-            const [action, , label] = absent;
+            const [action, , labelKey] = absent;
+            const label = await vehicleT(page, labelKey);
             // The panel renders its labels upper-cased; compare lowercase.
             const bodyText = await page.evaluate(() => document.body.innerText.toLowerCase());
 
@@ -480,7 +502,7 @@ const vehicleCapabilityAbsent = {
                 `the absent "${action}" capability must not render its "${label}" tile (found in the panel text)`,
             );
             assert(
-                bodyText.includes('engine'),
+                bodyText.includes(engineLabel.toLowerCase()),
                 'the Engine tile must still be rendered (the switch grid loaded)',
             );
             log?.(`Vehicle ${capabilities.class}: the "${label}" tile is correctly absent`);
@@ -520,8 +542,13 @@ const vehicleControlToggles = {
             }
             log?.(`Prepared driver scene: ${prep.class}`);
 
-            const lightTile = page.getByRole('button', { name: /^Light/ }).first();
-            const engineTile = page.getByRole('button', { name: /^Engine/ }).first();
+            // The tile labels are localized; resolve them in the page so the
+            // locators work in any game language (the panel upper-cases via
+            // CSS, so match case-insensitively).
+            const lightLabel = await vehicleT(page, 'STR_ACE_Tacphone_Vehicle_Light');
+            const engineLabel = await vehicleT(page, 'str_credit_fp2engine');
+            const lightTile = page.getByRole('button', { name: new RegExp(`^${escapeRegExp(lightLabel)}`, 'i') }).first();
+            const engineTile = page.getByRole('button', { name: new RegExp(`^${escapeRegExp(engineLabel)}`, 'i') }).first();
 
             try {
                 await lightTile.waitFor({ state: 'visible', timeout: 15000 });
@@ -532,12 +559,12 @@ const vehicleControlToggles = {
 
             // The tiles render only for the driver and stay disabled until
             // the 5 Hz anim stream is live (not stale).
-            await page.waitForFunction(() => {
+            await page.waitForFunction(({ lightLabel, engineLabel }) => {
                 const enabled = (label) => [...document.querySelectorAll('button')].some(
                     (button) => !button.disabled && (button.textContent ?? '').trim().startsWith(label),
                 );
-                return enabled('Light') && enabled('Engine');
-            }, null, { timeout: 30000 });
+                return enabled(lightLabel) && enabled(engineLabel);
+            }, { lightLabel, engineLabel }, { timeout: 30000 });
             log?.('Driver controls are rendered and enabled');
 
             const readAnim = (key) => page.evaluate(
@@ -585,12 +612,12 @@ const vehicleControlToggles = {
             };
 
             // Light on, then back off.
-            await flip(lightTile, 'lightOn', 'Light', !baseline.lightOn);
-            await flip(lightTile, 'lightOn', 'Light', baseline.lightOn);
+            await flip(lightTile, 'lightOn', lightLabel, !baseline.lightOn);
+            await flip(lightTile, 'lightOn', lightLabel, baseline.lightOn);
 
             // Engine on, then back off (restores the scene for later suites).
-            await flip(engineTile, 'engineOn', 'Engine', !baseline.engineOn);
-            await flip(engineTile, 'engineOn', 'Engine', baseline.engineOn);
+            await flip(engineTile, 'engineOn', engineLabel, !baseline.engineOn);
+            await flip(engineTile, 'engineOn', engineLabel, baseline.engineOn);
 
             assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
         } finally {
@@ -756,13 +783,21 @@ const vehicleCompactLayout = {
     },
 };
 
-/** True when one rendered Airdrop button matches the given enabled state. */
-const AIRDROP_BUTTON_PREDICATE = `(enabled) => {
-    const button = [...document.querySelectorAll('button')].find(
-        (b) => (b.textContent ?? '').trim() === 'Airdrop',
+/** Waits until the rendered Airdrop button matches the given enabled state. */
+async function waitAirdropButton(page, enabled, timeoutMs) {
+    const label = await vehicleT(page, 'STR_ACE_Tacphone_Vehicle_Airdrop');
+
+    return page.waitForFunction(
+        ({ enabled, label }) => {
+            const button = [...document.querySelectorAll('button')].find(
+                (b) => (b.textContent ?? '').trim() === label,
+            );
+            return button !== undefined && button !== null ? !button.disabled === enabled : false;
+        },
+        { enabled, label },
+        { timeout: timeoutMs },
     );
-    return button !== undefined && button !== null ? !button.disabled === enabled : false;
-}`;
+}
 
 const vehicleCargoSection = {
     name: 'vehicle-cargo-section',
@@ -786,8 +821,9 @@ const vehicleCargoSection = {
             log?.(`Prepared driver scene: ${prep.class}`);
 
             // The Cargo section header renders once the page's panel holds a
-            // driver + hasCargo snapshot.
-            await page.getByText('Cargo', { exact: true }).first()
+            // driver + hasCargo snapshot (the base-game title, verbatim).
+            const cargoTitle = await vehicleT(page, 'STR_A3_CfgVehicles_ModuleSlingload_F_ModuleDescription_Cargo_0');
+            await page.getByText(cargoTitle, { exact: true }).first()
                 .waitFor({ state: 'visible', timeout: 20000 });
 
             // The expanded section holds the cargo interest; poll the game's
@@ -809,34 +845,40 @@ const vehicleCargoSection = {
             }
 
             // The event-driven push fills the section: one row with the item,
-            // its "3s" drop duration and the Airdrop button.
-            await page.waitForFunction(() => {
+            // its drop duration and the Airdrop button. The "3s" is game data
+            // (RoadCone_F's 2.5 s drop delay, ceiled), not UI text; the space
+            // readout is the CargoSpace template (%1 free · %2/%3) with the
+            // numbers, matched from the template in any language.
+            const airdropLabel = await vehicleT(page, 'STR_ACE_Tacphone_Vehicle_Airdrop');
+            const cargoSpaceTemplate = await vehicleT(page, 'STR_ACE_Tacphone_Vehicle_CargoSpace', '%1', '%2', '%3');
+            const cargoSpaceRe = new RegExp(cargoSpaceTemplate.replace(/%1/g, '\\d+').replace(/%2/g, '\\d+').replace(/%3/g, '\\d+'));
+            await page.waitForFunction(({ airdropLabel, cargoSpaceRe }) => {
                 const button = [...document.querySelectorAll('button')].find(
-                    (b) => (b.textContent ?? '').trim() === 'Airdrop',
+                    (b) => (b.textContent ?? '').trim() === airdropLabel,
                 );
                 const body = document.body.innerText;
                 return Boolean(button)
                     && body.includes('3s')
-                    && /free · \d+\/\d+/.test(body);
-            }, null, { timeout: 20000 });
+                    && cargoSpaceRe.test(body);
+            }, { airdropLabel, cargoSpaceRe }, { timeout: 20000 });
             log?.('The cargo push rendered a row with size and the Airdrop button');
 
             // Collapse: the header flips aria-expanded, the row hides and the
             // interest is released (the page was its holder).
-            const cargoHead = page.locator('[role="button"]').filter({ hasText: 'Cargo' }).first();
+            const cargoHead = page.locator('[role="button"]').filter({ hasText: cargoTitle }).first();
             await cargoHead.click();
-            await page.waitForFunction(() => {
+            await page.waitForFunction((title) => {
                 const head = [...document.querySelectorAll('[role="button"]')].find(
-                    (el) => (el.textContent ?? '').includes('Cargo'),
+                    (el) => (el.textContent ?? '').includes(title),
                 );
                 return head?.getAttribute('aria-expanded') === 'false';
-            }, null, { timeout: 5000 });
-            await page.waitForFunction(() => {
+            }, cargoTitle, { timeout: 5000 });
+            await page.waitForFunction((label) => {
                 const buttons = [...document.querySelectorAll('button')].filter(
-                    (b) => (b.textContent ?? '').trim() === 'Airdrop',
+                    (b) => (b.textContent ?? '').trim() === label,
                 );
                 return buttons.every((b) => b.offsetParent === null);
-            }, null, { timeout: 5000 });
+            }, airdropLabel, { timeout: 5000 });
             log?.('Collapsed: the row is hidden');
 
             if (holdersBefore !== null) {
@@ -857,12 +899,12 @@ const vehicleCargoSection = {
             // Expand again: the row comes back (the cached snapshot, and the
             // re-activation snapshot push, both carry the item).
             await cargoHead.click();
-            await page.waitForFunction(() => {
+            await page.waitForFunction((label) => {
                 const button = [...document.querySelectorAll('button')].find(
-                    (b) => (b.textContent ?? '').trim() === 'Airdrop',
+                    (b) => (b.textContent ?? '').trim() === label,
                 );
                 return button !== undefined && button !== null && button.offsetParent !== null;
-            }, null, { timeout: 10000 });
+            }, airdropLabel, { timeout: 10000 });
             log?.('Re-expanded: the cargo row is visible again');
 
             assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
@@ -895,7 +937,8 @@ const vehicleAirdropReadiness = {
             }
             log?.(`Prepared driver scene: ${prep.class}`);
 
-            await page.getByText('Cargo', { exact: true }).first()
+            const cargoTitle = await vehicleT(page, 'STR_A3_CfgVehicles_ModuleSlingload_F_ModuleDescription_Cargo_0');
+            await page.getByText(cargoTitle, { exact: true }).first()
                 .waitFor({ state: 'visible', timeout: 20000 });
 
             const added = await requestApp(page, VEHICLE_APP, 'Debug.AddCargo', { class: CARGO_TEST_CLASS }).catch(() => null);
@@ -903,13 +946,15 @@ const vehicleAirdropReadiness = {
                 skip(`Debug.AddCargo is unavailable: ${JSON.stringify(added)}`);
             }
 
+            const tooLowText = await vehicleT(page, 'STR_ACE_Tacphone_Vehicle_AirdropTooLow');
+
             // On the ground the readiness pair (canAirdrop false, reason
             // "low" from the 5 Hz anim) disables the button and shows the
             // hint line above the list.
-            await page.waitForFunction(AIRDROP_BUTTON_PREDICATE, false, { timeout: 20000 });
+            await waitAirdropButton(page, false, 20000);
             await page.waitForFunction(
-                () => document.body.innerText.includes('Too low to airdrop'),
-                null,
+                (text) => document.body.innerText.includes(text),
+                tooLowText,
                 { timeout: 20000 },
             );
             log?.('On the ground: the Airdrop button is disabled with the too-low hint');
@@ -934,10 +979,10 @@ const vehicleAirdropReadiness = {
                 skip(`Debug.ApplyFlight is unavailable: ${JSON.stringify(flight)}`);
             }
 
-            await page.waitForFunction(AIRDROP_BUTTON_PREDICATE, true, { timeout: 30000 });
+            await waitAirdropButton(page, true, 30000);
             await page.waitForFunction(
-                () => !document.body.innerText.includes('Too low to airdrop'),
-                null,
+                (text) => !document.body.innerText.includes(text),
+                tooLowText,
                 { timeout: 10000 },
             );
             log?.('At drop altitude: the Airdrop button is enabled and the hint is gone');
@@ -1009,6 +1054,8 @@ const vehicleAirHudAttitude = {
             log,
         });
 
+        let parkPos = null;
+
         try {
             await openHudPanel(page);
             await page.waitForFunction(
@@ -1037,6 +1084,7 @@ const vehicleAirHudAttitude = {
             );
             const home = await page.evaluate(HUD_PROBE);
             log?.(`State stream live at ATL ${home.posATL.map((n) => Math.round(n))}`);
+            parkPos = [home.posATL[0], home.posATL[1], 1];
 
             if (home.posATL[2] > 100) {
                 skip(`the scene is ${Math.round(home.posATL[2])} m up; a previous scenario left the vehicle in the air`);
@@ -1091,19 +1139,20 @@ const vehicleAirHudAttitude = {
             const banked = await page.evaluate(HUD_PROBE);
             log?.(`Roll follows the bank: ${banked.roll?.toFixed(1)} deg (right bank positive)`);
 
+            assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
+        } finally {
             // Park the helicopter back at ground level (best effort, no
             // assert) so a rerun or the next scenario starts from a clean
             // scene instead of the player being seated 10 km up. Zero the
             // velocity at the same time: the helicopter has been falling
             // since the 10 km teleport, and a 1 m park with free-fall
             // speed left over smashes the rotor into the ground.
-            await requestApp(page, VEHICLE_APP, 'Debug.ApplyFlight', {
-                pos: [home.posATL[0], home.posATL[1], 1],
-                velocity: [0, 0, 0],
-            }).catch(() => null);
-
-            assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
-        } finally {
+            if (parkPos) {
+                await requestApp(page, VEHICLE_APP, 'Debug.ApplyFlight', {
+                    pos: parkPos,
+                    velocity: [0, 0, 0],
+                }).catch(() => null);
+            }
             await page.close().catch(() => {});
             await browser.close().catch(() => {});
         }
@@ -1122,6 +1171,8 @@ const vehicleAirplaneAoa = {
             log,
         });
 
+        let parkPos = null;
+
         try {
             await openHudPanel(page);
             await page.waitForFunction(
@@ -1132,14 +1183,31 @@ const vehicleAirplaneAoa = {
             log?.('The Air HUD canvas is drawing');
 
             await requestApp(page, VEHICLE_APP, 'GetVehicle').catch(() => null);
+            // C_Plane_01 is not in every install (prepare would silently fall
+            // back to a helicopter); the parked stealth fighter is verified
+            // present in the test mission, the same class the FPM scenario uses.
+            // The class assert below catches a fallback.
+            const PLANE_CLASS = 'B_Plane_Fighter_01_Stealth_F';
             const prep = await requestApp(page, VEHICLE_APP, 'Debug.PrepareVehicle', {
                 seat: 'driver',
-                class: 'C_Plane_01',
+                class: PLANE_CLASS,
             }).catch(() => null);
             if (!prep || prep.ok !== true) {
                 skip(`Debug.PrepareVehicle refused the airplane scene (got ${JSON.stringify(prep)})`);
             }
+            // A missing class falls back silently (like the FPM scenario);
+            // the AOA check needs the airplane, so catch the fallback here.
+            assert(
+                prep.class === PLANE_CLASS,
+                `the prepared vehicle must be ${PLANE_CLASS}, not the class fallback (got ${prep.class})`,
+            );
             log?.(`Prepared airplane scene: ${prep.class}`);
+
+            // Boarding a fixed-wing takes longer than a helicopter; give the
+            // seat entry a few seconds to settle before the flight requests
+            // hit a stable cockpit (a mid-boarding teleport snaps the
+            // fighter back to the ground before a frame is drawn).
+            await page.waitForTimeout(4000);
 
             await page.waitForFunction(
                 hudProbeFunction('p.posATL && p.velocity && p.vectorDir'),
@@ -1148,6 +1216,7 @@ const vehicleAirplaneAoa = {
             );
             const home = await page.evaluate(HUD_PROBE);
             log?.('State stream live for the airplane');
+            parkPos = [home.posATL[0], home.posATL[1], 1];
 
             // The frame prefers the vehicle's own `aoa` animation source over
             // the derived value; a class that exposes one would read its (zero)
@@ -1185,6 +1254,8 @@ const vehicleAirplaneAoa = {
             const readout = await page.evaluate(HUD_PROBE);
             log?.(`AOA follows setVelocityModelSpace: ${readout.aoa?.toFixed(1)} deg (expected ~${expectedAoa.toFixed(1)} deg)`);
 
+            assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
+        } finally {
             // Park the airplane back at ground level (best effort, no
             // assert) so the next scenario's PrepareVehicle dismount
             // happens on the ground: a mid-air GetOut is a real fall that
@@ -1192,13 +1263,12 @@ const vehicleAirplaneAoa = {
             // time: the airplane still carries its ~50 m/s flight speed,
             // and a 1 m park with that left over is a runway-length
             // impact instead of a landing.
-            await requestApp(page, VEHICLE_APP, 'Debug.ApplyFlight', {
-                pos: [home.posATL[0], home.posATL[1], 1],
-                velocity: [0, 0, 0],
-            }).catch(() => null);
-
-            assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
-        } finally {
+            if (parkPos) {
+                await requestApp(page, VEHICLE_APP, 'Debug.ApplyFlight', {
+                    pos: parkPos,
+                    velocity: [0, 0, 0],
+                }).catch(() => null);
+            }
             await page.close().catch(() => {});
             await browser.close().catch(() => {});
         }
@@ -1216,6 +1286,8 @@ const vehicleAirHudFpm = {
             slowMo: options?.slow ?? 0,
             log,
         });
+
+        let parkPos = null;
 
         try {
             await openHudPanel(page);
@@ -1257,6 +1329,7 @@ const vehicleAirHudFpm = {
             );
             const home = await page.evaluate(HUD_PROBE);
             log?.(`State stream live at ATL ${home.posATL.map((n) => Math.round(n))}`);
+            parkPos = [home.posATL[0], home.posATL[1], 1];
 
             if (home.posATL[2] > 100) {
                 skip(`the scene is ${Math.round(home.posATL[2])} m up; a previous scenario left the vehicle in the air`);
@@ -1359,17 +1432,6 @@ const vehicleAirHudFpm = {
             }
             const readout = await page.evaluate(HUD_PROBE);
 
-            // Park the airplane back at ground level (best effort, no
-            // assert) before asserting, so a failed flight never leaves the
-            // scene airborne for the next run or the next scenario. Zero
-            // the velocity at the same time: the airplane is still in its
-            // forward+down dive, and a 1 m park with that speed left over
-            // is an impact, not a landing.
-            await requestApp(page, VEHICLE_APP, 'Debug.ApplyFlight', {
-                pos: [home.posATL[0], home.posATL[1], 1],
-                velocity: [0, 0, 0],
-            }).catch(() => null);
-
             assert(
                 readout.fpmVisible === true,
                 `the FPM must be visible at this speed (readout: ${JSON.stringify(readout)})`,
@@ -1402,6 +1464,18 @@ const vehicleAirHudFpm = {
 
             assert(consoleErrors.length === 0, `the page raised errors: ${consoleErrors.join(' | ')}`);
         } finally {
+            // Park the airplane back at ground level (best effort, no
+            // assert), so a failed flight never leaves the scene airborne
+            // for the next run or the next scenario. Zero the velocity at
+            // the same time: the airplane is still in its forward+down
+            // dive, and a 1 m park with that speed left over is an impact,
+            // not a landing.
+            if (parkPos) {
+                await requestApp(page, VEHICLE_APP, 'Debug.ApplyFlight', {
+                    pos: parkPos,
+                    velocity: [0, 0, 0],
+                }).catch(() => null);
+            }
             await page.close().catch(() => {});
             await browser.close().catch(() => {});
         }
@@ -1529,10 +1603,6 @@ function parseArgs(argv) {
     return options;
 }
 
-function indent(text, prefix = '  ') {
-    return String(text).split('\n').map((line) => `${prefix}${line}`).join('\n');
-}
-
 async function main() {
     let options;
 
@@ -1594,6 +1664,23 @@ async function main() {
 
     const log = options.verbose ? (message) => console.log(`  . ${message}`) : undefined;
 
+    // The guards cover the whole run, starting with the scene reset: the
+    // reset drives the same debug commands as the scenarios, and its page
+    // is part of the suite.
+    const guardClient = await openGuardClient();
+    const scriptErrorGuard = guardClient
+        ? await armScriptErrorGuard(guardClient)
+        : null;
+    if (scriptErrorGuard && !scriptErrorGuard.armed) {
+        console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
+    }
+    const playerGuard = guardClient
+        ? await armPlayerGuard(guardClient)
+        : null;
+    if (playerGuard && !playerGuard.armed) {
+        console.log(`Player guard: not armed (${playerGuard.reason})`);
+    }
+
     // Reset the scene before the suite: a previous run (or a crashed
     // scenario) may have left the player seated in a test vehicle, which
     // would flip on-foot scenarios into their skip branches. The
@@ -1616,20 +1703,6 @@ async function main() {
         await reset.browser.close().catch(() => {});
     } catch {
         // The reset is best effort; the scenarios prepare their own scenes.
-    }
-
-    const guardClient = await openGuardClient();
-    const scriptErrorGuard = guardClient
-        ? await armScriptErrorGuard(guardClient)
-        : null;
-    if (scriptErrorGuard && !scriptErrorGuard.armed) {
-        console.log(`Script error guard: not armed (${scriptErrorGuard.reason})`);
-    }
-    const playerGuard = guardClient
-        ? await armPlayerGuard(guardClient)
-        : null;
-    if (playerGuard && !playerGuard.armed) {
-        console.log(`Player guard: not armed (${playerGuard.reason})`);
     }
 
     let passed = 0;
@@ -1690,5 +1763,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

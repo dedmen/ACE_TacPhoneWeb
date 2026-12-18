@@ -1,8 +1,14 @@
 // Ring buffer of the 20 Hz `Vehicle.State` stream with interpolation.
 //
 // The HUD renders at the display rate (up to 60 fps) but only receives one
-// state sample per 50 ms. The buffer keeps the last MAX_SAMPLES samples and
-// `sampleAt` interpolates between the two surrounding ones: angles take the
+// state sample per 50 ms. The push rates this file and its consumers
+// describe (20 Hz state, 5 Hz anim/sling) mirror the SQF constants
+// STATE_UPDATE_INTERVAL, ANIM_UPDATE_INTERVAL and SLING_UPDATE_INTERVAL in
+// apps/vehicle/script_component.hpp — the single source of truth for the
+// rates; change both sides together.
+//
+// The buffer keeps the last MAX_SAMPLES samples, and `sampleAt` interpolates
+// between the two surrounding ones: angles take the
 // shortest path, plain numbers lerp linearly and arrays are passed through
 // from the nearest sample. Past the newest sample the playhead is clamped to
 // at most MAX_PLAYHEAD_AHEAD_MS and the newest sample is returned unchanged;

@@ -126,5 +126,8 @@ export function defaultHudOptions(): HudOptions {
         showPitchLadder: true,
         reducedMotion: false,
         showRawValues: false,
+        attitudeStyle: 'classic',
+        rollVector: false,
+        skyFade: true,
     };
 }

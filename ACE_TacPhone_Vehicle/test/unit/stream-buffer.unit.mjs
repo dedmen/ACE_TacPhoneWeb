@@ -10,6 +10,7 @@
  */
 
 import { assert, deepEqual, equal, ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { closeTo } from '../lib/test-utils.mjs';
 import {
     MAX_PLAYHEAD_AHEAD_MS,
     MAX_SAMPLES,
@@ -20,14 +21,6 @@ import {
 
 export const name = 'stream-buffer';
 export const description = 'sample interpolation, angle wrap, playhead clamp, eviction, stale/noData thresholds';
-
-/** Asserts a float within an absolute epsilon. */
-function closeTo(actual, expected, epsilon, message = 'Value is not close to the expected value') {
-    ok(
-        typeof actual === 'number' && Number.isFinite(actual) && Math.abs(actual - expected) <= epsilon,
-        `${message}\n  expected: ~${expected}\n  actual:   ${actual}`,
-    );
-}
 
 export async function run() {
     // 1. An empty buffer: null sample, infinite age, stale and no-data.

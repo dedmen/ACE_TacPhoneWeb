@@ -150,7 +150,7 @@ export async function run() {
         const undated = startAirdrop('x', undefined, T0);
         equal(isBackupDue(undated, T0 + AIRDROP_BACKUP_GRACE_MS - 1), false, 'without a duration the deadline is the plain grace minus one ms: not due');
         equal(isBackupDue(undated, T0 + AIRDROP_BACKUP_GRACE_MS), true, 'without a duration the deadline is the plain grace');
-        isNumber(remainingMs(state, T0 + 100), 'number', 'remainingMs returns a number');
+        isNumber(remainingMs(state, T0 + 100), 'remainingMs returns a number');
         isType(progressPercent(state, T0 + 100), 'number', 'progressPercent returns a number');
     }
 

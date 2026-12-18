@@ -13,6 +13,7 @@ import type { AppProps } from '@ace-tacphone/api';
 
 import { buildPanelModel } from './animModel';
 import {
+    AIRDROP_ERROR_NOT_CONFIRMED,
     isActive,
     progressPercent,
     remainingMs,
@@ -153,8 +154,8 @@ export function VehiclePanel(props: AppProps): React.JSX.Element {
     const [hookMode, setHookMode] = React.useState<boolean>(() =>
         (vehicleModule.getSnapshot(0).anim?.slingLoaded ?? '').length > 0);
     // Sling scope view radius. Transient React state, not a persisted option:
-    // the game always scans the same 50 m 3D, the toggle only scales the
-    // view, and there is no reason to remember it across sessions.
+    // the toggle only scales the view (the scan radius is the game's; see
+    // slingModel), and there is no reason to remember it across sessions.
     const [rangeM, setRangeM] = React.useState<20 | 40 | 50>(40);
     // Local clock of the in-flight airdrop: re-renders the countdown and
     // arms the fill bar (0 -> 100 % over the drop duration).
@@ -332,7 +333,7 @@ export function VehiclePanel(props: AppProps): React.JSX.Element {
             setDropRowReset(false);
             return;
         }
-        if (airdrop.state === 'cancelled' && airdrop.error === 'not confirmed') {
+        if (airdrop.state === 'cancelled' && airdrop.error === AIRDROP_ERROR_NOT_CONFIRMED) {
             showError(t('STR_ACE_Tacphone_Vehicle_DropNotConfirmed'));
         }
         const timer = window.setTimeout(() => {
@@ -474,8 +475,9 @@ export function VehiclePanel(props: AppProps): React.JSX.Element {
             isFailed ? styles.cargoRowFailed : '',
         ].filter(Boolean).join(' ');
         // Fill bar: in flight it animates 0 -> 100 % over the drop duration
-        // (the 100 ms tick arms it on its first frame after the drop starts);
-        // a cancelled row freezes at its render-time percentage.
+        // (the 100 ms tick arms it on its first frame after the drop
+        // starts); a terminal row freezes at the percentage its state was
+        // applied at (captured in the state by the state machine).
         let fillStyle: React.CSSProperties;
         if (isFailed && airdrop !== undefined) {
             fillStyle = {

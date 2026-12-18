@@ -13,9 +13,10 @@
  *
  * Each seat-dependent scenario first prepares its own scene with the
  * debug-only `Debug.PrepareVehicle` request: the game spawns a test helicopter
- * at an empty position near the player (findEmptyPosition) and seats the
- * player plus an AI copilot in the requested seat. Scenarios skip when that
- * request is unavailable (release build or debug disabled).
+ * on a landing strip (resolved from CfgWorlds, not from whatever ground is
+ * near the player - a hillside pad destroys it) and seats the player plus an
+ * AI copilot in the requested seat. Scenarios skip when that request is
+ * unavailable (release build or debug disabled).
  *
  *   - vehicle-on-foot       On foot: GetVehicle reports inVehicle:false; a
  *                           real dismount pushes Vehicle.Changed (on foot).
@@ -37,22 +38,26 @@
  *                           name, size).
  *   - vehicle-airdrop-gate  On the cargo-capable Exile: on the ground a Do
  *                           Airdrop is rejected "not high enough"; after a
- *                           debug teleport it starts (ok + inProgress push),
- *                           a concurrent drop is rejected "airdrop in
- *                           progress", and the drop confirms "dropped" and
- *                           leaves the cargo list.
- *   - vehicle-sling-scope   The heli is teleported to 60 m (an engine-off
- *                           teleport is in free fall, ~ground in 4.5 s);
+ *                           debug teleport pinned by the hover lock it
+ *                           starts (ok + inProgress push), a concurrent drop
+ *                           is rejected "airdrop in progress", the drop
+ *                           confirms "dropped" and leaves the cargo list,
+ *                           and a dismount mid-second-drop cancels it
+ *                           ("vehicle changed": no dropped push, the item
+ *                           stays in the cargo list).
+ *   - vehicle-sling-scope   The heli is teleported to 60 m and pinned there
+ *                           by the debug hover lock (Debug.HoverLock — no
+ *                           engine start, no free fall to race);
  *                           Debug.SlingScene spawns a quad 12 m behind /
  *                           20 m below, the sling interest streams
  *                           Vehicle.Sling at ~5 Hz, and the Hook refuses
  *                           the out-of-reach quad ("no cargo in range");
- *                           a re-lift + re-spawn 3 m behind / 15 m below
- *                           (in reach) attaches exactly it, then releases
- *                           it; release stops the stream. A final leg
- *                           proves the scope discipline: a crate 63 m 3D
- *                           away stays beyond the 50 m scan cap and a
- *                           snake (an engine "vehicle") never appears.
+ *                           a re-spawn 3 m behind / 6 m below (in reach)
+ *                           attaches exactly it, then releases it; release
+ *                           stops the stream. A final leg proves the scope
+ *                           discipline: a crate 63 m 3D away stays beyond
+ *                           the 50 m scan cap and a snake (an engine
+ *                           "vehicle") never appears.
  *   - vehicle-debug-info    Debug.VehicleInfo returns the config class
  *                           (debug builds only; skips without it).
  *
@@ -63,14 +68,17 @@
 
 import { SkipError, skip } from '../../ACE_TacPhone_Main/test/lib/skip.mjs';
 import { ensureLocalCertificate } from '../../ACE_TacPhone_Main/test/lib/certificate.mjs';
+import { requireDevServer } from '../../ACE_TacPhone_Main/test/lib/dev-server.mjs';
 import { assert, equal, isArray, isObject, matchString } from '../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import { DEFAULT_URL, WsClient } from '../../ACE_TacPhone_Main/test/lib/ws-client.mjs';
 import {
     armScriptErrorGuard,
+    evalInGame,
     finishScriptErrorGuard,
     reportScriptErrors,
 } from '../../ACE_TacPhone_Main/test/lib/script-error-guard.mjs';
 import { armPlayerGuard, finishPlayerGuard } from '../../ACE_TacPhone_Main/test/lib/player-guard.mjs';
+import { indent, sleep } from './lib/test-utils.mjs';
 
 const VEHICLE_APP = 'ACE_TacPhone_Vehicle';
 const ANIM_INTEREST = 'ACE_TacPhone_Vehicle.anim';
@@ -96,22 +104,25 @@ const SLING_HELI_CLASS = 'B_Heli_Transport_01_F';
  *  mission (live-verified), and a light cargo keeps the scenario
  *  independent of the heli's sling capacity. */
 const SLING_CARGO_CLASS = 'B_Quadbike_01_F';
-/** Scene altitude in metres ATL. The heli hovers here for the whole
- *  scenario (engine on, rotors at hover RPM — see the hover gate in the
- *  scenario); the per-leg re-lifts keep the altitude fresh against drift. */
+/** Scene altitude in metres ATL. The hover lock pins the heli here for the
+ *  whole scenario (Debug.HoverLock); the scene offsets need that exact
+ *  stability, and no engine start or re-lifts are required. */
 const SLING_SCENE_ALT = 60;
 /** Out-of-reach scene offset: 12 m 2D (beyond the 5 m hook reach) and
  *  20 m below the heli reference (~13 m of clearance — above the 10 m
  *  height gate too). The ~13 m clearance keeps the quad listed (below the
  *  belly) through the ~2 s stream window. */
 const SLING_FAR_OFFSET = [0, -12, -20];
-/** In-reach scene offset: 3 m 2D (within the 5 m hook reach) and 12 m
- *  below the heli reference (~5.4 m of clearance — within the 10 m height
- *  gate). The heli hovers while the quad falls away, so the canLoad window
- *  is the fall from ~5.4 m past the 10 m gate (~1 s); the smaller offset
- *  (vs 15 m / ~8.4 m) widens that window past the spawn + Hook round
- *  trips. The attach must land inside it. */
-const SLING_NEAR_OFFSET = [0, -3, -12];
+/** In-reach scene offset: 3 m 2D (within the 5 m hook reach) and 6 m below
+ *  the heli reference. The gate measures the cargo's TOP against the heli's
+ *  BELLY (fnc_scanSlingTargets), and a quad's origin sits at its wheels with
+ *  the body ~1.3 m above, so this lands ~4 m of clearance — inside the 10 m
+ *  gate with room to spare. The heli hovers while the quad falls away, so the
+ *  canLoad window is the fall from ~4 m past the 10 m gate (~1.1 s).
+ *  The old -12 put the quad's top exactly ON the 10 m line (12 - 1.3 - 0.7),
+ *  so the window was milliseconds: the scope streamed one canLoad true sample
+ *  and the Hook, a round trip later, always found "no cargo in range". */
+const SLING_NEAR_OFFSET = [0, -3, -6];
 /** Scope-discipline probe (leg 3): a static crate beyond the 50 m 3D scan
  *  cap (60 m 2D, 20 m below -> 63 m 3D). The old 100 m scan listed it; the
  *  capped scan must not. */
@@ -135,6 +146,24 @@ function setAnimInterest(client, active) {
 /** Acquire/release the event-driven cargo interest through the main app. */
 function setCargoInterest(client, active) {
     return client.request('Interest.Set', { interest: CARGO_INTEREST, active }, { app: 'main' });
+}
+
+/**
+ * Force a real cargo-interest activation for this client and return the
+ * acquire reply.
+ *
+ * The Vehicle panel holds the cargo interest by itself (the cargo section is
+ * expanded by default, and the driver of a cargo vehicle holds it), and
+ * `fnc_interestSet` treats a duplicate set as a no-op that fires *neither*
+ * the transition nor the per-client event - so acquiring on top of an
+ * existing hold produces no `Vehicle.Cargo` push at all, and the snapshot
+ * that did go out was emitted before the scenario could see it. Releasing
+ * first makes the next acquire a real activation on either branch (first
+ * holder, or a joining client), so the snapshot always has an event to ride.
+ */
+async function reacquireCargoInterest(client) {
+    await setCargoInterest(client, false).catch(() => {});
+    return setCargoInterest(client, true);
 }
 
 /** Acquire/release the 5 Hz sling interest through the main app. */
@@ -173,11 +202,6 @@ async function parkOnGround(client, posATL) {
         }
         await sleep(250);
     }
-}
-
-/** Small deterministic wait (the live game is a flaky target). */
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -276,6 +300,29 @@ async function prepareVehicle(client, seat, vehicleClass) {
 }
 
 /**
+ * Pins (on) or releases (off) the test helicopter in place through the
+ * debug-only hover lock: position, zero velocity and level attitude, so the
+ * air legs never race the free fall of an engine-off teleport. Returns the
+ * reply, or null when the game refuses (release build / not driver for a
+ * lock; an unlock never fails).
+ */
+async function setHoverLock(client, on, extra = {}) {
+    try {
+        const reply = await client.request(
+            'Debug.HoverLock',
+            { on, ...extra },
+            { app: VEHICLE_APP, timeout: 10000 },
+        );
+        if (reply && reply.ok === true) {
+            return reply;
+        }
+    } catch {
+        // No debug hover lock available or the game refused.
+    }
+    return null;
+}
+
+/**
  * Waits for the Vehicle.Changed push with the given in-vehicle state. This
  * push is the phone UI's source of truth for in-vehicle state, so asserting
  * it tests the UI contract, not just the GetVehicle request/response.
@@ -291,6 +338,38 @@ async function expectVehicleChanged(client, inVehicle, isDriver) {
     return push;
 }
 
+/**
+ * Seats the player back into an existing airframe's driver seat through the
+ * debug-only eval bridge and waits for the Vehicle.Changed push that confirms
+ * it. The airdrop's cancel leg dismounts mid-flight, and the cargo list is
+ * driver-only by design, so its last check (the item survived the cancelled
+ * drop) can only be read from a seat. Returns false when the airframe is gone
+ * or will not take the player back, so callers can log the check as skipped
+ * instead of waiting out a push that has nothing to ride.
+ */
+async function remountDriver(client, netId) {
+    if (typeof netId !== 'string' || netId === '') {
+        return false;
+    }
+
+    const reply = await evalInGame(
+        client,
+        `_heli = objectFromNetId "${netId}"; if (!isNull _heli) then { player moveInDriver _heli }; (vehicle player) isEqualTo _heli`,
+        5000,
+    ).catch(() => null);
+
+    if (reply?.ok !== true || (reply.result !== true && reply.text !== 'true')) {
+        return false;
+    }
+
+    try {
+        await expectVehicleChanged(client, true, true);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
 const vehicleOnFoot = {
     name: 'vehicle-on-foot',
     kind: 'node',
@@ -303,7 +382,7 @@ const vehicleOnFoot = {
 
         const prep = await prepareVehicle(client, 'onfoot');
         if (!prep) {
-            skip('the player is in a vehicle; the on-foot contract needs a player on foot (debug build required to prepare it)');
+            skip('Debug.PrepareVehicle is unavailable (release build) or the game refused; cannot prepare the on-foot scene');
         }
         log?.(`Prepared on-foot scene: ${prep.class} parked nearby`);
 
@@ -587,12 +666,15 @@ const vehicleAnimStream = {
         const WINDOW_MS = 2500;
         const SILENCE_MS = 1200;
 
-        const acquired = await setAnimInterest(client, true);
-        equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
-
         let count = 0;
 
         try {
+            // Acquire inside the try: a reply timeout after the game side
+            // already activated the interest must not leak the hold (the
+            // finally releases it best-effort).
+            const acquired = await setAnimInterest(client, true);
+            equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
+
             client.clearPushes(['Vehicle.Anim']);
             const deadline = Date.now() + WINDOW_MS;
 
@@ -684,12 +766,16 @@ const vehicleCargoList = {
 
         // The game pushes the current inventory when the interest activates.
         client.clearPushes(['Vehicle.Cargo']);
-        const acquired = await setCargoInterest(client, true);
-        equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
 
         let initial;
 
         try {
+            // Acquire inside the try: a reply timeout after the game side
+            // already activated the interest must not leak the hold (the
+            // finally releases it best-effort).
+            const acquired = await reacquireCargoInterest(client);
+            equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
+
             initial = await client.waitForPush(
                 'Vehicle.Cargo',
                 (payload) => payload && Array.isArray(payload.items),
@@ -708,19 +794,17 @@ const vehicleCargoList = {
             }
             log?.(`Loaded ${added.class} through the cargo addon's own load path`);
 
+            // A concurrent session may load other cargo into the same shared
+            // vehicle, so assert on the crate's id, not an exact count.
             const updated = await client.waitForPush(
                 'Vehicle.Cargo',
                 (payload) => Array.isArray(payload?.items)
-                    && payload.items.length >= initial.items.length + 1,
+                    && payload.items.some((entry) => entry?.id === added.class),
                 15000,
             );
             assertCargoPayload(updated, 'the post-load push');
 
-            const addedItem = updated.items[updated.items.length - 1];
-            assert(
-                updated.items.length === initial.items.length + 1,
-                `loading one crate must add exactly one item (${initial.items.length} -> ${updated.items.length})`,
-            );
+            const addedItem = updated.items.find((entry) => entry.id === added.class);
             log?.(`The cargo push carries the crate: ${addedItem.name} (id ${addedItem.id}, size ${addedItem.size})`);
         } finally {
             await setCargoInterest(client, false).catch(() => {});
@@ -756,7 +840,7 @@ const vehicleCargoList = {
 const vehicleAirdropGate = {
     name: 'vehicle-airdrop-gate',
     kind: 'node',
-    description: 'On the cargo-capable Exile: Do Airdrop is rejected on the ground, starts after a debug teleport, blocks a concurrent drop, confirms dropped',
+    description: 'On the cargo-capable Exile: Do Airdrop is rejected on the ground, starts after a hover-locked debug teleport, blocks a concurrent drop, confirms dropped, and a dismount mid-second-drop cancels it (vehicle changed, no dropped, item kept)',
     async run({ client, log }) {
         const prep = await prepareVehicle(client, 'driver', CARGO_HELI_CLASS);
         if (!prep) {
@@ -779,10 +863,14 @@ const vehicleAirdropGate = {
         }
 
         client.clearPushes(['Vehicle.Cargo', 'Vehicle.Airdrop']);
-        const acquired = await setCargoInterest(client, true);
-        equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
 
         try {
+            // Acquire inside the try: a reply timeout after the game side
+            // already activated the interest must not leak the hold (the
+            // finally releases it best-effort).
+            const acquired = await reacquireCargoInterest(client);
+            equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
+
             const initial = await client.waitForPush(
                 'Vehicle.Cargo',
                 (payload) => payload && Array.isArray(payload.items),
@@ -798,21 +886,23 @@ const vehicleAirdropGate = {
                 skip(`Debug.AddCargo is unavailable: ${JSON.stringify(added)}`);
             }
 
+            // The airdrop target is our crate by id (a concurrent session
+            // may load other cargo into the same shared vehicle).
             const withItem = await client.waitForPush(
                 'Vehicle.Cargo',
                 (payload) => Array.isArray(payload?.items)
-                    && payload.items.length >= initial.items.length + 1,
+                    && payload.items.some((entry) => entry?.id === added.class),
                 15000,
             );
-            const item = withItem.items[withItem.items.length - 1];
+            const item = withItem.items.find((entry) => entry.id === added.class);
             log?.(`Airdrop target: ${item.name} (id ${item.id})`);
 
             // 1. On the ground the altitude gate must reject. (Worlds whose
             //    spawn ground is already above 25 m ASL cannot verify it; the
             //    drop started by such a reply is used as-is below.)
-            const doAirdrop = () => client.request(
+            const doAirdrop = (cargoId = item.id) => client.request(
                 'Do',
-                { action: 'Airdrop', state: true, vehicle: reply.vehicle, cargo: item.id },
+                { action: 'Airdrop', state: true, vehicle: reply.vehicle, cargo: cargoId },
                 { app: VEHICLE_APP },
             );
 
@@ -829,28 +919,31 @@ const vehicleAirdropGate = {
             }
 
             // 2. In the air, level and above the gate, the drop starts. The
-            //    aircraft falls in free flight, so teleport high (120 m ATL)
-            //    with a slight up-vector to keep the bar's per-frame gate
-            //    (>= 25 m ASL) happy for the whole drop; retry higher when a
-            //    world with elevated ground still reads as too low. (There is
-            //    no speed/reverse gate: the fall's signed forward speed must
-            //    not block the drop.)
+            //    debug hover lock pins the aircraft at the teleport altitude
+            //    (position, zero velocity, level attitude) for the whole
+            //    leg, so the bar's per-frame gate (>= 25 m ASL) cannot fail
+            //    on a fall; retry higher when a world with elevated ground
+            //    still reads as too low. (There is no speed/reverse gate.)
             if (!startedOnGround) {
                 let altitude = 120;
 
                 for (let attempt = 1; attempt <= 3 && drop.ok !== true; attempt += 1) {
                     const flight = await client.request(
                         'Debug.ApplyFlight',
-                        { pos: [posATL[0], posATL[1], altitude], velocity: [0, 0, 5] },
+                        { pos: [posATL[0], posATL[1], altitude], velocity: [0, 0, 0] },
                         { app: VEHICLE_APP },
                     );
                     assert(
                         flight?.ok === true && flight.applied.includes('pos'),
                         `Debug.ApplyFlight must move the aircraft (got ${JSON.stringify(flight)})`,
                     );
+                    const lock = await setHoverLock(client, true, { posATL: [posATL[0], posATL[1], altitude] });
+                    if (!lock) {
+                        skip('Debug.HoverLock is unavailable; the air leg cannot hold the drop altitude');
+                    }
                     await sleep(400);
                     drop = await doAirdrop();
-                    log?.(`Airdrop at ${altitude} m ATL: ${drop.ok ? 'started' : drop.error}`);
+                    log?.(`Airdrop at ${altitude} m ATL (hover-locked): ${drop.ok ? 'started' : drop.error}`);
                     altitude += 50;
                 }
             }
@@ -887,7 +980,9 @@ const vehicleAirdropGate = {
             );
             log?.('dropped push received; the in-game bar finished the drop');
 
-            // 6. The cargo push follows: the item left the inventory.
+            // 6. The cargo push follows: the item left the inventory (the
+            //    wait's id-absence predicate is the assert; a concurrent
+            //    session's own cargo may change the list length).
             const after = await client.waitForPush(
                 'Vehicle.Cargo',
                 (payload) => Array.isArray(payload?.items)
@@ -895,13 +990,126 @@ const vehicleAirdropGate = {
                 15000,
             );
             assertCargoPayload(after, 'the post-drop push');
-            equal(
-                after.items.length,
-                withItem.items.length - 1,
-                'the dropped item must leave the cargo list',
-            );
             log?.('The cargo push no longer lists the dropped item');
+
+            // 7. The cancel leg: a drop in flight does not survive the
+            //    dismount. The GetOutMan handler cancels it ("vehicle
+            //    changed"), the in-game bar stops through its own condition
+            //    (no second cancel push, no dropped), and the item stays in
+            //    the cargo list. First bring the heli down to a modest
+            //    altitude: the player falls when they leave the aircraft
+            //    mid-drop, and the suite's player guard should not have to
+            //    absorb a 120 m fall.
+            await setHoverLock(client, false);
+            const down = await client.request(
+                'Debug.ApplyFlight',
+                { pos: [posATL[0], posATL[1], 40], velocity: [0, 0, 0] },
+                { app: VEHICLE_APP },
+            ).catch(() => null);
+            const lock2 = await setHoverLock(client, true, { posATL: [posATL[0], posATL[1], 40] });
+            if (down?.ok !== true || !lock2) {
+                log?.(`Cancel leg skipped: the aircraft could not be re-positioned (${JSON.stringify(down)}, ${JSON.stringify(lock2)})`);
+            } else {
+                const added2 = await client.request(
+                    'Debug.AddCargo',
+                    { class: CARGO_TEST_CLASS },
+                    { app: VEHICLE_APP, timeout: 10000 },
+                );
+                if (!added2 || added2.ok !== true) {
+                    log?.(`Cancel leg skipped: Debug.AddCargo refused (${JSON.stringify(added2)})`);
+                } else {
+                    await client.waitForPush(
+                        'Vehicle.Cargo',
+                        (payload) => Array.isArray(payload?.items)
+                            && payload.items.some((entry) => entry?.id === added2.class),
+                        15000,
+                    );
+                    const drop2 = await doAirdrop(added2.class);
+                    if (drop2?.ok !== true) {
+                        log?.(`Cancel leg skipped: the second drop did not start (elevated ground?): ${JSON.stringify(drop2)}`);
+                    } else {
+                        const inProgress2 = await client.waitForPush(
+                            'Vehicle.Airdrop',
+                            (payload) => payload?.state === 'inProgress' && payload?.item === added2.class,
+                            15000,
+                        );
+                        // Dismount mid-drop through the debug eval bridge:
+                        // GetOutMan is the "vehicle changed" cancel path.
+                        const evalReply = await evalInGame(client, 'player moveOut (vehicle player); true', 5000);
+                        if (evalReply?.ok !== true) {
+                            skip(`Debug.Eval dismount is unavailable: ${JSON.stringify(evalReply)}`);
+                        }
+                        await expectVehicleChanged(client, false, false);
+                        const cancelled = await client.waitForPush(
+                            'Vehicle.Airdrop',
+                            (payload) => payload?.state === 'cancelled' && payload?.item === added2.class,
+                            10000,
+                        );
+                        equal(cancelled.error, 'vehicle changed', 'the dismount must cancel the drop as "vehicle changed"');
+                        // The bar stops itself: no "dropped" push may follow,
+                        // not even after the drop duration has elapsed. The
+                        // watch runs under the re-seat below so the airframe
+                        // does not spend the whole window in free fall.
+                        // waitForPush matches the queued backlog first, and
+                        // both drops in this scenario carry the same item id,
+                        // so the first drop's "dropped" has to be cleared or
+                        // the watch answers from history instead.
+                        client.clearPushes(['Vehicle.Airdrop']);
+                        // The bar stops itself: no "dropped" push may follow,
+                        // not even after the drop duration has elapsed. The
+                        // watch starts before the re-seat below so a stray
+                        // push cannot slip in while the airframe is re-pinned.
+                        // waitForPush matches the queued backlog first, and
+                        // both drops in this scenario carry the same item id,
+                        // so the first drop's "dropped" has to be cleared or
+                        // the watch answers from history instead.
+                        const strayWatch = client.waitForPush(
+                            'Vehicle.Airdrop',
+                            (payload) => payload?.state === 'dropped' && payload?.item === added2.class,
+                            (inProgress2.duration + 5) * 1000,
+                        ).catch((error) => (error && error.name === 'WsTimeoutError' ? null : Promise.reject(error)));
+                        // The item is still in the cargo list, but the cargo
+                        // list is driver-only by design and the dismount left
+                        // the player on the ground - an activation while on
+                        // foot pushes nothing and the wait can only time out.
+                        // Seat the player again, and re-pin the airframe right
+                        // away: the hover lock ended with the dismount, so the
+                        // heli is falling and a wrecked one refuses the seat.
+                        const seated = await remountDriver(client, reply.vehicle);
+                        if (seated) {
+                            await setHoverLock(client, true, { posATL: [posATL[0], posATL[1], 40] });
+                        }
+                        const stray = await strayWatch;
+                        assert(
+                            stray === null,
+                            `the cancelled drop must never confirm "dropped" (got ${JSON.stringify(stray)})`,
+                        );
+
+                        if (!seated) {
+                            log?.('Item-kept check skipped: the airframe would not take the player back after the dismount');
+                        } else {
+                            // Force the snapshot push by re-acquiring the interest.
+                            await setCargoInterest(client, false);
+                            await setCargoInterest(client, true);
+                            const after2 = await client.waitForPush(
+                                'Vehicle.Cargo',
+                                (payload) => Array.isArray(payload?.items),
+                                15000,
+                            );
+                            assert(
+                                after2.items.some((entry) => entry?.id === added2.class),
+                                'the cancelled drop must leave the item in the cargo list',
+                            );
+                            log?.('Dismount mid-drop: cancelled "vehicle changed", no dropped push, item kept');
+                        }
+                    }
+                }
+            }
         } finally {
+            // Unlock before parking: a pinned heli ignores the park
+            // teleports. (After the cancel leg's dismount the lock already
+            // ended itself; the unlock is then a no-op.)
+            await setHoverLock(client, false);
             // Park the aircraft on the ground and verify it landed: the next
             // scenario's PrepareVehicle dismounts the player, and a mid-air
             // dismount (or a heli left in free fall) is a real fall with the
@@ -915,7 +1123,7 @@ const vehicleAirdropGate = {
 const vehicleSlingScope = {
     name: 'vehicle-sling-scope',
     kind: 'node',
-    description: 'Engine started and the heli lifted off under its own rotors (the hover gate), then lifted to 60 m where it hovers for the scenario; Debug.SlingScene spawns a quad below; the sling interest streams Vehicle.Sling at ~5 Hz; the Hook refuses the out-of-reach quad and attaches the in-reach one; release drops it; a 63 m crate and a snake prove the 50 m 3D scan cap and the animal exclusion',
+    description: 'Debug.ApplyFlight lifts the heli to 60 m and a debug hover lock pins it there (position, zero velocity, level attitude) for the whole scenario; Debug.SlingScene spawns a quad below; the sling interest streams Vehicle.Sling at ~5 Hz; the Hook refuses the out-of-reach quad and attaches the in-reach one; release drops it; a 63 m crate and a snake prove the 50 m 3D scan cap and the animal exclusion',
     async run({ client, log }) {
         const prep = await prepareVehicle(client, 'driver', SLING_HELI_CLASS);
         if (!prep) {
@@ -936,51 +1144,10 @@ const vehicleSlingScope = {
             skip('GetVehicle carries no state.posATL; the scenario cannot lift the heli to a scene altitude');
         }
 
-        // Hover gate: an engine-off heli teleported to the scene altitude is
-        // in free fall (~4.5 s to the ground), and the legs' waits outlast
-        // the fall - the heli crashed and destroyed itself before the
-        // attach could land. Start the engine and wait until the rotors
-        // spool hard enough to climb the heli well off the pad by itself
-        // (Vehicle.Anim onGround false AND altRadar >= 25): a self-sustained
-        // climb to 25 m proves the rotors hold at the 60 m scene altitude,
-        // so the lifts below keep it there for the whole scenario and no
-        // leg can outlast a fall. Leaving the pad alone is not enough: a
-        // rotor that just clears the ground still sinks faster than it
-        // spools up once teleported to 60 m, and the heli hits the ground
-        // mid-leg with the player aboard (crash, fire, death when the
-        // guard releases).
-        await setAnimInterest(client, true);
-        try {
-            if (reply.anim?.engineOn !== true) {
-                const engine = await client
-                    .request('Do', { action: 'Engine', state: true, vehicle: reply.vehicle }, { app: VEHICLE_APP, timeout: 10000 })
-                    .catch(() => null);
-                if (engine?.ok !== true) {
-                    skip(`the engine would not start; the sling scope needs a hovering heli: ${JSON.stringify(engine)}`);
-                }
-            }
-            try {
-                await client.waitForPush(
-                    'Vehicle.Anim',
-                    (payload) => payload?.onGround === false && (payload?.altRadar ?? 0) >= 25,
-                    90000, // a cold rotor spool can take well over a minute
-                );
-            } catch (error) {
-                skip(`the heli did not reach a sustained 25 m climb after the engine start (rotor spool): ${error?.message ?? error}`);
-            }
-        } finally {
-            // Released here, at the gate, so a skip before the legs'
-            // try/finally cannot leak the 5 Hz anim interest into the rest
-            // of the suite; the legs only need the sling interest.
-            await setAnimInterest(client, false).catch(() => {});
-        }
-        log?.('Hover gate passed: the heli climbed to 25 m under its own rotors');
-
-        // Teleport the heli to the scene altitude, from rest. The heli
-        // hovers (engine on, rotors at hover RPM from the gate above), so
-        // the lift just refreshes the altitude; the per-leg re-lifts keep
-        // it there against drift, and the scenario can never end on a
-        // crash.
+        // Teleport the heli to the scene altitude, from rest. The hover lock
+        // (taken right below) pins it there for the whole scenario: no free
+        // fall to race, no engine start, and the Debug.SlingScene offsets
+        // below stay exact - the scenario can never end on a crash.
         const lift = () => client.request(
             'Debug.ApplyFlight',
             { pos: [posATL[0], posATL[1], SLING_SCENE_ALT], velocity: [0, 0, 0] },
@@ -988,10 +1155,11 @@ const vehicleSlingScope = {
         );
 
         // The debug scene spawns the test cargo at an offset from the heli's
-        // CURRENT position, so it must run within ~2 s of a lift. Both debug
-        // requests are debug-build-only: a refused reply falls back to skip.
-        // `keep` appends the probe alongside the current scene cargo (leg 3
-        // needs the crate and the snake to coexist with the stream window).
+        // position; the lock keeps that position exact, so the offsets stay
+        // valid for the whole scenario. Both debug requests are
+        // debug-build-only: a refused reply falls back to skip. `keep`
+        // appends the probe alongside the current scene cargo (leg 3 needs
+        // the crate and the snake to coexist with the stream window).
         const spawnScene = (offset, cls = SLING_CARGO_CLASS, keep = false) => client.request(
             'Debug.SlingScene',
             { class: cls, offset, ...(keep ? { keep: true } : {}) },
@@ -1002,6 +1170,12 @@ const vehicleSlingScope = {
         if (flight?.ok !== true || !flight.applied?.includes('pos')) {
             skip(`Debug.ApplyFlight is unavailable: ${JSON.stringify(flight)}`);
         }
+
+        const lock = await setHoverLock(client, true, { posATL: [posATL[0], posATL[1], SLING_SCENE_ALT] });
+        if (!lock) {
+            skip('Debug.HoverLock is unavailable; the sling scope needs a pinned heli (debug build required)');
+        }
+        log?.(`Hover lock engaged at ${SLING_SCENE_ALT} m ATL`);
 
         let scene;
 
@@ -1020,18 +1194,21 @@ const vehicleSlingScope = {
         );
         log?.(`Sling scene ready: quad ${scene.cargo} out of hook reach (12 m 2D)`);
 
-        // A fixed window for the 5 Hz rate count; the hovering heli never
+        // A fixed window for the 5 Hz rate count; the pinned heli never
         // runs out of scene altitude, so no fall budget bounds it.
         const WINDOW_MS = 1500;
         const SILENCE_MS = 1200;
-
-        const acquired = await setSlingInterest(client, true);
-        equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
 
         let count = 0;
         let last = null;
 
         try {
+            // Acquire inside the try: a reply timeout after the game side
+            // already activated the interest must not leak the hold (the
+            // finally releases it best-effort).
+            const acquired = await setSlingInterest(client, true);
+            equal(acquired?.ok, true, `Interest.Set active=true failed: ${JSON.stringify(acquired)}`);
+
             client.clearPushes(['Vehicle.Sling']);
             const deadline = Date.now() + WINDOW_MS;
 
@@ -1095,37 +1272,54 @@ const vehicleSlingScope = {
             );
             log?.('Hook refused the out-of-reach quad (canLoad false, no cargo in range)');
 
-            // 2. In reach: re-lift (keeps the hover altitude fresh) and
-            //    re-spawn the same quad 3 m behind / 12 m below — within
-            //    the 5 m 2D reach and the 10 m height gate (clearance
-            //    ~5.4 m). The heli hovers while the quad falls away, so
-            //    the canLoad window is ~1 s (the fall past the 10 m
-            //    gate); the attach must land inside it.
-            const nearLift = await lift();
-            assert(
-                nearLift?.ok === true && nearLift.applied?.includes('pos'),
-                `the in-reach re-lift failed: ${JSON.stringify(nearLift)}`,
-            );
-            await sleep(300); // settle: the fall curve starts from rest again
+            // 2. In reach: re-spawn the same quad 3 m behind / 6 m below —
+            //    within the 5 m 2D reach and the 10 m height gate (~4 m of
+            //    clearance). The locked heli holds its exact position, but the
+            //    quad is spawned in mid-air and falls away, so the canLoad
+            //    window is the ~1.1 s fall from that clearance past the 10 m
+            //    gate, and the attach has to be issued inside it.
+            let near = null;
+            let nearPush = null;
+            let attach = null;
 
-            const near = await spawnScene(SLING_NEAR_OFFSET);
-            assert(
-                near?.ok === true && typeof near.cargo === 'string' && near.cargo !== '',
-                `the in-reach Debug.SlingScene failed: ${JSON.stringify(near)}`,
-            );
+            // The window is ~1 s and the Hook is a round trip through the hub,
+            // so a loaded machine can still miss it even when the two start
+            // together. Retry the spawn+Hook pair instead of failing on one
+            // lost race; every attempt re-spawns, so each gets a fresh window.
+            for (let attempt = 1; attempt <= 3 && attach?.ok !== true; attempt += 1) {
+                near = await spawnScene(SLING_NEAR_OFFSET);
+                assert(
+                    near?.ok === true && typeof near.cargo === 'string' && near.cargo !== '',
+                    `the in-reach Debug.SlingScene failed (attempt ${attempt}): ${JSON.stringify(near)}`,
+                );
 
-            client.clearPushes(['Vehicle.Sling']);
-            // Wait for the HOOKABLE sample, not merely the first one listing
-            // the quad: the heli holds position while the quad falls, and
-            // the clearance crosses the 10 m gate ~1 s after the spawn, so
-            // a late first sample can already read out of reach. canLoad
-            // true means the game measured the quad inside both gates in
-            // that very sample.
-            const nearPush = await client.waitForPush(
-                'Vehicle.Sling',
-                (payload) => Array.isArray(payload?.targets)
-                    && payload.targets.some((target) => target.netId === near.cargo && target.canLoad === true),
-                5000,
+                client.clearPushes(['Vehicle.Sling']);
+                // Start the scope watch and the Hook together: awaiting a
+                // hookable sample first would spend the window on the wait.
+                // The stream runs at 5 Hz, so a canLoad true sample still
+                // arrives inside it and cross-checks the pick.
+                const scopeWatch = client.waitForPush(
+                    'Vehicle.Sling',
+                    (payload) => Array.isArray(payload?.targets)
+                        && payload.targets.some((target) => target.netId === near.cargo && target.canLoad === true),
+                    5000,
+                ).catch(() => null);
+
+                attach = await client.request(
+                    'Do',
+                    { action: 'Hook', state: true, vehicle: reply.vehicle },
+                    { app: VEHICLE_APP, timeout: 5000 },
+                );
+                nearPush = await scopeWatch;
+
+                if (attach?.ok !== true) {
+                    log?.(`Hook missed the ~1 s window on attempt ${attempt} (${attach?.error}); re-spawning`);
+                }
+            }
+
+            assert(
+                nearPush !== null,
+                'the scope must stream a canLoad true sample for the in-reach quad inside its ~1 s hookable window',
             );
             const nearEntry = nearPush.targets.find((target) => target.netId === near.cargo);
             assert(
@@ -1138,15 +1332,10 @@ const vehicleSlingScope = {
             );
             log?.(`In-reach quad ${near.cargo}: ${nearEntry.clearance.toFixed(1)} m clearance, canLoad true`);
 
-            const attach = await client.request(
-                'Do',
-                { action: 'Hook', state: true, vehicle: reply.vehicle },
-                { app: VEHICLE_APP, timeout: 5000 },
-            );
             equal(
                 attach?.ok,
                 true,
-                `Do Hook must attach the in-reach quad: ${JSON.stringify(attach)}`,
+                `Do Hook must attach the in-reach quad inside its ~1 s window: ${JSON.stringify(attach)}`,
             );
             equal(
                 attach?.cargo,
@@ -1187,15 +1376,9 @@ const vehicleSlingScope = {
 
             // 3. Scope discipline: the scan is capped at 50 m 3D (the scope
             //    is an aiming aid, not a wide-area radar) and animals never
-            //    appear. Re-lift, spawn a crate 63 m 3D away and a snake
-            //    ~15 m below; the stream must run but list neither.
-            const capLift = await lift();
-            assert(
-                capLift?.ok === true && capLift.applied?.includes('pos'),
-                `the cap-leg re-lift failed: ${JSON.stringify(capLift)}`,
-            );
-            await sleep(300); // settle: the fall curve starts from rest again
-
+            //    appear. Spawn a crate 63 m 3D away and a snake ~15 m below
+            //    (the lock keeps the offsets exact); the stream must run but
+            //    list neither.
             const capCrate = await spawnScene(SLING_CAP_CRATE_OFFSET, SLING_CAP_CRATE_CLASS);
             assert(
                 capCrate?.ok === true && typeof capCrate.cargo === 'string' && capCrate.cargo !== '',
@@ -1240,11 +1423,9 @@ const vehicleSlingScope = {
             }
             log?.(`Cap leg: ${capPushes.length} pushes, nothing beyond 50 m 3D${snakeSpawned ? ', no animal' : ''}`);
         } finally {
-            // Engine off before parking: a hovering heli would hold its
-            // 1 m park altitude in the air instead of settling on it.
-            await client
-                .request('Do', { action: 'Engine', state: false, vehicle: reply.vehicle }, { app: VEHICLE_APP, timeout: 5000 })
-                .catch(() => {});
+            // Unlock before parking: a pinned heli ignores the park
+            // teleports and would hold its scene altitude in the air.
+            await setHoverLock(client, false);
             // Park the aircraft on the ground and verify it landed: the next
             // scenario's PrepareVehicle dismounts the player, and a mid-air
             // dismount (or a heli left in free fall at 60 m) is a real fall
@@ -1261,9 +1442,27 @@ const vehicleSlingScope = {
         }
 
         // The stream stops when the LAST holder releases. The in-game panel may
-        // hold the interest in parallel, so at most one in-flight push may land.
+        // hold the interest in parallel, so re-read the holders after the
+        // release and expect the matching behaviour.
         client.clearPushes(['Vehicle.Sling']);
 
+        const holders = await client
+            .request('Debug.GetInterests', {}, { app: 'main' })
+            .catch(() => null);
+        const stillHeld = Array.isArray(holders?.interests?.[SLING_INTEREST])
+            && holders.interests[SLING_INTEREST].length > 0;
+
+        if (stillHeld) {
+            const still = await client
+                .waitForPush('Vehicle.Sling', undefined, 1500)
+                .then(() => true)
+                .catch(() => false);
+            assert(still, 'Vehicle.Sling must keep streaming while another client holds the interest');
+            log?.(`Stream continues while ${holders.interests[SLING_INTEREST].join(', ')} still hold the interest`);
+            return;
+        }
+
+        // Nobody holds the interest; at most one in-flight push may land.
         let stragglers = 0;
         const silenceDeadline = Date.now() + SILENCE_MS;
 
@@ -1294,7 +1493,7 @@ const vehicleDebugInfo = {
     async run({ client, log }) {
         const prep = await prepareVehicle(client, 'driver');
         if (!prep) {
-            skip('the player is on foot; the debug info check needs a vehicle (debug build required to prepare it)');
+            skip('Debug.PrepareVehicle is unavailable (release build) or the game refused; cannot prepare the driver scene');
         }
 
         const reply = await getVehicle(client);
@@ -1462,10 +1661,6 @@ function selectScenarios(requested) {
     return selected;
 }
 
-function indent(text, prefix = '  ') {
-    return String(text).split('\n').map((line) => `${prefix}${line}`).join('\n');
-}
-
 function printConnectionHelp(url, error) {
     console.error(`\nCould not connect to ${url}:`);
     console.error(indent(error?.message || String(error)));
@@ -1608,5 +1803,6 @@ async function main() {
     }
 }
 
+await requireDevServer();
 await ensureLocalCertificate();
 await main();

@@ -33,6 +33,12 @@ export interface AirdropState {
     error?: string;
     /** `Date.now()` when the state was attached (module, runtime only). */
     startedAtMs: number;
+    /**
+     * Terminal states only: the fill-bar percentage (0..100) frozen when
+     * the state was applied (elapsed over duration at that moment); the
+     * panel's fill bar shows it instead of a live read.
+     */
+    terminalPercent?: number;
 }
 
 /** How long the web keeps believing an unconfirmed drop before forcing a
@@ -59,7 +65,24 @@ export function startAirdrop(
     return state;
 }
 
-/** inProgress -> dropped (a game confirmation push arrived). */
+/**
+ * The fill-bar percentage frozen at `nowMs` for a drop started at
+ * `prev.startedAtMs` over `prev.duration`: elapsed over duration, clamped
+ * 0..100; a missing or 0 duration is instant (100%).
+ */
+function terminalPercentAt(prev: AirdropState, nowMs: number): number {
+    const durationMs = (prev.duration ?? 0) * 1000;
+    if (durationMs <= 0) {
+        return 100;
+    }
+    const percent = ((nowMs - prev.startedAtMs) / durationMs) * 100;
+    return Math.min(100, Math.max(0, percent));
+}
+
+/**
+ * inProgress -> dropped (a game confirmation push arrived). The drop
+ * completed, so the fill bar reads full.
+ */
 export function finishAirdrop(prev: AirdropState, nowMs: number): AirdropState {
     void nowMs;
     return {
@@ -67,6 +90,7 @@ export function finishAirdrop(prev: AirdropState, nowMs: number): AirdropState {
         item: prev.item,
         duration: prev.duration,
         startedAtMs: prev.startedAtMs,
+        terminalPercent: 100,
     };
 }
 
@@ -81,11 +105,11 @@ export function cancelAirdrop(
         item: prev.item,
         duration: prev.duration,
         startedAtMs: prev.startedAtMs,
+        terminalPercent: terminalPercentAt(prev, nowMs),
     };
     if (error !== undefined && error.length > 0) {
         next.error = error;
     }
-    void nowMs;
     return next;
 }
 
@@ -125,6 +149,7 @@ export function forceUnconfirmed(
         duration: state.duration,
         error: AIRDROP_ERROR_NOT_CONFIRMED,
         startedAtMs: state.startedAtMs,
+        terminalPercent: terminalPercentAt(state, nowMs),
     };
 }
 
@@ -164,12 +189,14 @@ export function remainingMs(state: AirdropState, nowMs: number): number {
 
 /**
  * Progress percentage 0..100 of an in-progress drop. A missing or 0 duration
- * is instant (100%). Terminal states report 100 (the fill freezes at its
- * render-time value for `cancelled`; `dropped` rows leave with the push).
+ * is instant (100%). Terminal states report the percentage frozen when they
+ * were applied (`terminalPercent`; `dropped` and a cancel at or past the
+ * duration read full, a mid-drop cancel reads where the cancel landed), so
+ * the fill bar freezes instead of jumping to 100 %.
  */
 export function progressPercent(state: AirdropState, nowMs: number): number {
     if (state.state !== 'inProgress') {
-        return 100;
+        return state.terminalPercent ?? 100;
     }
     const durationMs = (state.duration ?? 0) * 1000;
     if (durationMs <= 0) {

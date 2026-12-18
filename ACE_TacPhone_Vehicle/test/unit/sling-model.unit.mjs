@@ -18,7 +18,8 @@
  * and the empty flag.
  */
 
-import { assert, deepEqual, equal, ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { assert, deepEqual, equal } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { closeTo } from '../lib/test-utils.mjs';
 import {
     HOOK_REACH_M,
     MIN_FOOTPRINT_PX,
@@ -30,14 +31,6 @@ import {
 
 export const name = 'sling-model';
 export const description = 'rotation convention, clearance tiers, hook-pick selection, view scaling, rings';
-
-/** Asserts a float within an absolute epsilon. */
-function closeTo(actual, expected, epsilon, message = 'Value is not close to the expected value') {
-    ok(
-        typeof actual === 'number' && Number.isFinite(actual) && Math.abs(actual - expected) <= epsilon,
-        `${message}\n  expected: ~${expected}\n  actual:   ${actual}`,
-    );
-}
 
 /** A 400x400 canvas is the default test view. */
 function view(overrides = {}) {
@@ -176,16 +169,20 @@ export async function run() {
         equal(at20.rangeM, 20, 'the model reports the 20 m view radius');
     }
 
-    // 7c. The hook-reach circle mirrors the game-side SLING_ATTACH_2D (5 m)
-    //     and scales with the view like every other circle on the scope.
+    // 7c. The hook-reach circle takes the sample's hookReachM (the game
+    //     sends it, mirroring SLING_ATTACH_2D), falls back to HOOK_REACH_M
+    //     (5 m) when the sample omits it, and scales with the view like
+    //     every other circle on the scope.
     {
-        equal(HOOK_REACH_M, 5, 'the hook reach is 5 m (the game-side SLING_ATTACH_2D)');
+        equal(HOOK_REACH_M, 5, 'the hook reach default is 5 m (the game-side SLING_ATTACH_2D)');
         const at20 = buildSlingScopeModel(null, view({ rangeM: 20 }));
         const at40 = buildSlingScopeModel(null, view({ rangeM: 40 }));
         const at50 = buildSlingScopeModel(null, view({ rangeM: 50 }));
         closeTo(at20.hookReachPx, 50, 1e-9, '20 m view: the 5 m reach circle is 50 px (10 px/m)');
         closeTo(at40.hookReachPx, 25, 1e-9, '40 m view: the 5 m reach circle is 25 px (5 px/m)');
         closeTo(at50.hookReachPx, 20, 1e-9, '50 m view: the 5 m reach circle is 20 px (4 px/m)');
+        const fromSample = buildSlingScopeModel({ heading: 0, targets: [], hookReachM: 8 }, view({ rangeM: 40 }));
+        closeTo(fromSample.hookReachPx, 40, 1e-9, 'a sample hookReachM of 8 m draws the 8 m circle (5 px/m)');
     }
 
     // 8. Ring sets: every 5 m at 20 m view, every 10 m at 40 m view, every

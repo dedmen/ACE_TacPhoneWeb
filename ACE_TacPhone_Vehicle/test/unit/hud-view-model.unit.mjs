@@ -11,19 +11,12 @@
  */
 
 import { assert, deepEqual, equal, isType, ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { closeTo } from '../lib/test-utils.mjs';
 import { SPEED_OF_SOUND_MS } from '../../src/attitudeMath.ts';
 import { buildHudFrame, defaultHudOptions } from '../../src/hudViewModel.ts';
 
 export const name = 'hud-view-model';
 export const description = 'frame building with missing fields, fallbacks, conversions, flags and damage chips';
-
-/** Asserts a float within an absolute epsilon. */
-function closeTo(actual, expected, epsilon, message = 'Value is not close to the expected value') {
-    ok(
-        typeof actual === 'number' && Number.isFinite(actual) && Math.abs(actual - expected) <= epsilon,
-        `${message}\n  expected: ~${expected}\n  actual:   ${actual}`,
-    );
-}
 
 /** Builds one frame; every argument falls back to a neutral default. */
 function buildFrame(overrides = {}) {
@@ -251,6 +244,9 @@ export async function run() {
             showPitchLadder: true,
             reducedMotion: false,
             showRawValues: false,
+            attitudeStyle: 'classic',
+            rollVector: false,
+            skyFade: true,
         },
         'defaultHudOptions returns the documented defaults',
     );

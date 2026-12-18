@@ -38,6 +38,9 @@ export const VEHICLE_OPTION_KEYS = {
     showPitchLadder: 'showPitchLadder',
     reducedMotion: 'reducedMotion',
     showRawValues: 'showRawValues',
+    attitudeStyle: 'attitudeStyle',
+    rollVector: 'rollVector',
+    skyFade: 'skyFade',
 } as const;
 
 const VEHICLE_OPTIONS = (): readonly AppOptionDefinition[] => [
@@ -72,6 +75,29 @@ const VEHICLE_OPTIONS = (): readonly AppOptionDefinition[] => [
             { label: t('STR_ACE_Tacphone_Vehicle_Options_UpdateRate_Full'), value: 'full' },
             { label: t('STR_ACE_Tacphone_Vehicle_Options_UpdateRate_Eco'), value: 'eco' },
         ],
+    },
+    {
+        key: VEHICLE_OPTION_KEYS.attitudeStyle,
+        label: t('STR_ACE_Tacphone_Vehicle_Options_HudStyle_Label'),
+        type: 'select',
+        default: 'classic',
+        choices: [
+            { label: t('STR_ACE_Tacphone_Vehicle_Options_HudStyle_Classic'), value: 'classic' },
+            { label: t('STR_ACE_Tacphone_Vehicle_Options_HudStyle_Rotorcraft'), value: 'rotorcraft' },
+            { label: t('STR_ACE_Tacphone_Vehicle_Options_HudStyle_Digits'), value: 'digitblock' },
+        ],
+    },
+    {
+        key: VEHICLE_OPTION_KEYS.rollVector,
+        label: t('STR_ACE_Tacphone_Vehicle_Options_RollVector_Label'),
+        type: 'boolean',
+        default: false,
+    },
+    {
+        key: VEHICLE_OPTION_KEYS.skyFade,
+        label: t('STR_ACE_Tacphone_Vehicle_Options_SkyFade_Label'),
+        type: 'boolean',
+        default: true,
     },
     {
         key: VEHICLE_OPTION_KEYS.showPitchLadder,

@@ -10,6 +10,7 @@
  */
 
 import { equal, ok } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
+import { closeTo } from '../lib/test-utils.mjs';
 import {
     AOA_MIN_SPEED_MS,
     BETA_FOV_DEG,
@@ -32,14 +33,6 @@ import {
 
 export const name = 'attitude-math';
 export const description = 'pitch/roll/heading wraps, alpha/beta guards, Mach clamp, FPM, lerpAngle';
-
-/** Asserts a float within an absolute epsilon. */
-function closeTo(actual, expected, epsilon, message = 'Value is not close to the expected value') {
-    ok(
-        typeof actual === 'number' && Number.isFinite(actual) && Math.abs(actual - expected) <= epsilon,
-        `${message}\n  expected: ~${expected}\n  actual:   ${actual}`,
-    );
-}
 
 /** Fails when the value is NaN (a HUD number must never be NaN). */
 function notNaN(value, message = 'Value must not be NaN') {
@@ -184,5 +177,4 @@ export async function run() {
     equal(PITCH_FOV_DEG, 36, 'the pitch field of view stays 36 deg');
     equal(BETA_FOV_DEG, 45, 'the beta field of view stays 45 deg');
     equal(FPM_MIN_SPEED_MS, 2, 'the FPM floor stays 2 m/s');
-    ok(true, 'attitude-math module loaded');
 }

@@ -1,14 +1,20 @@
 // Canvas renderer for the Air HUD.
 //
-// Draws the seven layers of plan section 7.2 in order:
+// Draws the layers of plan section 7.2 in order:
 //
-//   1. attitude field (sky/ground split by pitch, rotated by roll) + pitch ladder
-//   2. roll scale (arc, ticks, zero triangle, rolling pointer)
+//   1. attitude (style option: `classic` fills the sky/ground field opaque,
+//      `digitblock` a translucent sky/ground wash, `rotorcraft` fully
+//      see-through) + pitch ladder (10 deg classic, real 5 deg step for the
+//      line styles) + optional whole-screen sky fade towards the horizon
+//   2. roll cue (style option: `classic` draws the roll scale - arc, ticks,
+//      zero triangle, turning with the horizon; the line styles draw a fixed
+//      boresight reticle) + optional roll vector (line-and-dot, any style)
 //   3. heading tape at the top edge (+/-13 deg, 2 deg ticks, 10 deg labels, HDG box)
 //   4. flight path (centre waterline symbol, FPM ring with left/top/right dashes
 //      at the (alpha, beta) offset)
 //   5. slip ball from beta
-//   6. instrument boxes (baro/radar altitude, speed, vertical speed, AOA/G/Mach)
+//   6. instrument data (style option: box column, or `digitblock`'s big
+//      speed/altitude digit blocks; both keep the AOA/G/Mach row)
 //   7. flag badges (NO DATA > STALE > HOVER > GND) + rotor damage in red
 //
 // Every size and stroke is multiplied by `options.scale` (the HUD size mode).
@@ -19,7 +25,7 @@
 // The module is browser-free at import time: it only draws into the passed
 // canvas context.
 
-import type { HudBadges, HudFrame } from './types';
+import type { HudAttitudeStyle, HudBadges, HudFrame } from './types';
 import { PITCH_FOV_DEG, fpmOffsetPixels } from './attitudeMath';
 import type { HudTheme } from './hudTheme';
 
@@ -31,6 +37,9 @@ export interface HudRenderOptions {
     showPitchLadder: boolean;
     reducedMotion: boolean;
     showRawValues: boolean;
+    attitudeStyle: HudAttitudeStyle;
+    rollVector: boolean;
+    skyFade: boolean;
 }
 
 /**
@@ -63,13 +72,56 @@ export function pitchLadderTicks(
     return ticks;
 }
 
+/** Degrees to radians, clockwise positive in canvas coordinates (y down). */
+function degToRad(deg: number): number {
+    return (deg * Math.PI) / 180;
+}
+
 /**
- * Angle of the roll pointer from vertical, in radians, for an aircraft roll
- * in degrees. Clockwise positive in canvas coordinates (y down), matching the
- * rotation of the attitude field, so the pointer tracks the horizon.
+ * Rotation of the roll scale, in radians, for an aircraft roll in degrees. The
+ * scale turns with the horizon (counter-clockwise for a right bank, the same
+ * negated rotation the attitude field uses); the zero triangle stays fixed as
+ * the bank readout.
  */
-export function rollPointerAngle(rollDeg: number): number {
-    return (rollDeg * Math.PI) / 180;
+export function rollScaleRotation(rollDeg: number): number {
+    const rad = degToRad(rollDeg);
+    // Normalize -0: canvas treats it as 0, the unit tier pins exact values.
+    return rad === 0 ? 0 : -rad;
+}
+
+/**
+ * Screen-space y of every 5 deg ladder line (rotorcraft style): the AH-64 line
+ * of the design survey draws minors between the labelled 10 deg marks, so the
+ * tick set itself carries the 5 deg step instead of deriving midpoints.
+ */
+export function rotorLadderTicks(
+    pitchDeg: number,
+    widthPx: number,
+    heightPx: number,
+    scale: number,
+): Array<{ y: number; major: boolean; label: number }> {
+    const cy = heightPx / 2;
+    const pxPerDeg = (heightPx / PITCH_FOV_DEG) * scale;
+    const limit = Math.hypot(widthPx, heightPx) / 2;
+    const ticks: Array<{ y: number; major: boolean; label: number }> = [];
+
+    for (let p = -90; p <= 90; p += 5) {
+        const y = cy - (p - pitchDeg) * pxPerDeg;
+        if (Math.abs(y - cy) <= limit) {
+            ticks.push({ y, major: p % 10 === 0, label: p });
+        }
+    }
+    return ticks;
+}
+
+/**
+ * Rotation of the roll vector cue from the fixed top index, clockwise-positive
+ * for a right bank (the opposite sign of `rollScaleRotation`, which turns the
+ * scale with the horizon).
+ */
+export function rollVectorAngle(rollDeg: number): number {
+    const rad = degToRad(rollDeg);
+    return rad === 0 ? 0 : rad;
 }
 
 /**
@@ -117,9 +169,19 @@ export function drawHudFrame(
     ctx.fillRect(0, 0, widthPx, heightPx);
 
     drawAttitude(ctx, widthPx, heightPx, cx, cy, pxPerDeg, rollRad, frame, theme, options);
-    drawRollScale(ctx, cx, cy, frame.roll, theme, s);
+    if (options.attitudeStyle === 'classic') {
+        drawRollScale(ctx, cx, cy, frame.roll, theme, s);
+    } else {
+        // Both line styles carry the fixed boresight reticle instead of the
+        // roll scale; the bank then reads off the tilted horizon (and the
+        // optional roll vector).
+        drawNoseReticle(ctx, cx, cy, theme, s);
+    }
     drawHeadingTape(ctx, widthPx, cx, frame.heading, theme, s);
-    drawFlightPath(ctx, cx, cy, frame, theme, options, s);
+    drawFlightPath(ctx, cx, cy, widthPx, heightPx, frame, theme, options, s);
+    if (options.rollVector) {
+        drawRollVector(ctx, cx, cy, frame.roll, theme, s);
+    }
     drawSlipBall(ctx, cx, heightPx, frame.slip, theme, s);
     drawBoxes(ctx, widthPx, heightPx, frame, theme, options, s);
     drawBadges(ctx, frame, theme, badges, s);
@@ -153,38 +215,82 @@ function drawAttitude(
     // bank), so the canvas rotation is negated.
     ctx.rotate(-rollRad);
 
-    ctx.fillStyle = theme.sky;
-    ctx.fillRect(-reach, -reach, reach * 2, reach + horizonY);
-    ctx.fillStyle = theme.ground;
-    ctx.fillRect(-reach, horizonY, reach * 2, reach - horizonY);
+    // Only the classic style fills the field opaque; rotorcraft draws its
+    // line + ladder over the see-through world (design survey, 2026-12-18),
+    // and digitblock gets a translucent sky/ground wash so the horizon still
+    // reads by colour while the world stays visible (same-day follow-up: the
+    // pure see-through digitblock read as a black void).
+    const filled = options.attitudeStyle === 'classic';
+    if (filled) {
+        ctx.fillStyle = theme.sky;
+        ctx.fillRect(-reach, -reach, reach * 2, reach + horizonY);
+        ctx.fillStyle = theme.ground;
+        ctx.fillRect(-reach, horizonY, reach * 2, reach - horizonY);
+    } else if (options.attitudeStyle === 'digitblock') {
+        ctx.globalAlpha = 0.5;
+        ctx.fillStyle = theme.sky;
+        ctx.fillRect(-reach, -reach, reach * 2, reach + horizonY);
+        ctx.fillStyle = theme.ground;
+        ctx.fillRect(-reach, horizonY, reach * 2, reach - horizonY);
+        ctx.globalAlpha = 1;
+    }
+
+    // Whole-screen fade towards the horizon (option, every style): darkest at
+    // the screen edges, clear at the horizon line, in both halves at once. It
+    // rides the rotated frame, so it stays perpendicular to the horizon in a
+    // bank.
+    if (options.skyFade) {
+        const stop = Math.min(0.99, Math.max(0.01, (horizonY + reach) / (2 * reach)));
+        const fade = ctx.createLinearGradient(0, -reach, 0, reach);
+        fade.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+        fade.addColorStop(stop, 'rgba(0, 0, 0, 0)');
+        fade.addColorStop(1, 'rgba(0, 0, 0, 0.35)');
+        ctx.fillStyle = fade;
+        ctx.fillRect(-reach, -reach, reach * 2, reach * 2);
+    }
 
     ctx.strokeStyle = theme.line;
-    ctx.lineWidth = 2 * s;
+    ctx.lineWidth = (filled ? 2 : 2.5) * s;
     ctx.beginPath();
     ctx.moveTo(-reach, horizonY);
     ctx.lineTo(reach, horizonY);
     ctx.stroke();
 
     if (options.showPitchLadder) {
-        const visible = Math.hypot(widthPx, heightPx) / 2 + 10 * s;
-        for (let p = -85; p <= 85; p += 5) {
-            const y = (frame.pitch - p) * pxPerDeg;
-            if (Math.abs(y) > visible) {
-                continue;
-            }
-            const major = p % 10 === 0;
-            const half = (major ? 22 : 12) * s;
-            ctx.lineWidth = (major ? 1.5 : 1) * s;
+        // Classic draws the 10 deg lines from pitchLadderTicks (the unit tier
+        // pins it) with 5 deg minors derived between consecutive lines; the
+        // line styles draw rotorLadderTicks, whose tick set carries the 5 deg
+        // step itself. The helpers' canvas y maps to this local (pre-rotation)
+        // coordinate by subtracting the centre.
+        const drawTick = (y: number, half: number, width: number, label: number): void => {
+            ctx.lineWidth = width * s;
             ctx.beginPath();
             ctx.moveTo(-half, y);
             ctx.lineTo(half, y);
             ctx.stroke();
-            if (major && p !== 0) {
+            if (label !== 0) {
                 ctx.fillStyle = theme.label;
                 ctx.font = `${11 * s}px monospace`;
                 ctx.textAlign = 'left';
                 ctx.textBaseline = 'middle';
-                ctx.fillText(String(Math.abs(p)), half + 4 * s, y);
+                ctx.fillText(String(Math.abs(label)), half + 4 * s, y);
+            }
+        };
+        if (!filled) {
+            // Wider rungs and a real 5 deg step: the line styles trade the
+            // filled field for readability over a busy map.
+            for (const tick of rotorLadderTicks(frame.pitch, widthPx, heightPx, s)) {
+                ctx.strokeStyle = tick.label >= 0 ? theme.ladderSky : theme.ladderGround;
+                drawTick(tick.y - cy, (tick.major ? 30 : 16) * s, tick.major ? 1.5 : 1, tick.label);
+            }
+        } else {
+            const ticks = pitchLadderTicks(frame.pitch, widthPx, heightPx, s);
+            ctx.strokeStyle = theme.line;
+            for (let i = 0; i < ticks.length; i += 1) {
+                drawTick(ticks[i].y - cy, 22 * s, 1.5, ticks[i].label);
+                if (i + 1 < ticks.length) {
+                    drawTick((ticks[i].y + ticks[i + 1].y) / 2 - cy, 12 * s, 1, 0);
+                }
             }
         }
     }
@@ -205,16 +311,20 @@ function drawRollScale(
     s: number,
 ): void {
     const radius = Math.min(cx, cy) * 0.86;
-    const toRad = (deg: number): number => (deg * Math.PI) / 180;
     const point = (deg: number, r: number): [number, number] => [
-        cx + r * Math.sin(toRad(deg)),
-        cy - r * Math.cos(toRad(deg)),
+        r * Math.sin(degToRad(deg)),
+        -r * Math.cos(degToRad(deg)),
     ];
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    // The scale turns with the horizon; the fixed zero triangle is the readout.
+    ctx.rotate(rollScaleRotation(rollDeg));
 
     ctx.strokeStyle = theme.line;
     ctx.lineWidth = 1.5 * s;
     ctx.beginPath();
-    ctx.arc(cx, cy, radius, toRad(-90 - 75), toRad(-90 + 75));
+    ctx.arc(0, 0, radius, degToRad(-90 - 75), degToRad(-90 + 75));
     ctx.stroke();
 
     for (const deg of [-60, -45, -30, -20, -10, 10, 20, 30, 45, 60]) {
@@ -235,8 +345,11 @@ function drawRollScale(
         }
     }
 
-    // Zero triangle above the scale.
-    const [zx, zy] = point(0, radius);
+    ctx.restore();
+
+    // Zero triangle above the scale, never rotated.
+    const zx = cx;
+    const zy = cy - radius;
     ctx.fillStyle = theme.line;
     ctx.beginPath();
     ctx.moveTo(zx - 5 * s, zy - 8 * s);
@@ -244,19 +357,76 @@ function drawRollScale(
     ctx.lineTo(zx, zy);
     ctx.closePath();
     ctx.fill();
+}
 
-    // Rolling pointer (clamped to the scale range).
-    const pointerDeg = Math.max(-70, Math.min(70, rollDeg));
-    const [px, py] = point(pointerDeg, radius);
-    const [ax, ay] = point(pointerDeg, radius - 4 * s);
-    const [bx, by] = point(pointerDeg + 5, radius - 2 * s);
-    const [gx, gy] = point(pointerDeg - 5, radius - 2 * s);
+// ---------------------------------------------------------------------------
+// Layer 2b: nose reticle and roll vector (line styles)
+// ---------------------------------------------------------------------------
+
+/**
+ * Fixed boresight reticle for the line styles: a ring with four diagonal
+ * ticks at the screen centre. Diagonal ticks keep it clear of the waterline
+ * symbol's horizontal dashes; like the waterline it never rotates - the
+ * aircraft symbol is the aircraft.
+ */
+function drawNoseReticle(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    theme: HudTheme,
+    s: number,
+): void {
+    const r = 5.5 * s;
+    ctx.strokeStyle = theme.line;
+    ctx.lineWidth = 1.2 * s;
     ctx.beginPath();
-    ctx.moveTo(px, py);
-    ctx.lineTo(ax, ay);
-    ctx.lineTo(bx, by);
-    ctx.lineTo(gx, gy);
-    ctx.closePath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+
+    const k = Math.SQRT1_2;
+    ctx.beginPath();
+    for (const [dx, dy] of [
+        [k, -k],
+        [k, k],
+        [-k, k],
+        [-k, -k],
+    ] as const) {
+        ctx.moveTo(cx + dx * (r + 2 * s), cy + dy * (r + 2 * s));
+        ctx.lineTo(cx + dx * (r + 6 * s), cy + dy * (r + 6 * s));
+    }
+    ctx.stroke();
+}
+
+/**
+ * Roll vector cue (design survey round 1, the line-and-dot the maintainer
+ * picked): a line from the boresight that swings with the bank - clockwise
+ * for a right bank - with a dot at the tip. It reads as the bank angle
+ * against the fixed top index and grafts onto any attitude style.
+ */
+function drawRollVector(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    rollDeg: number,
+    theme: HudTheme,
+    s: number,
+): void {
+    const rad = rollVectorAngle(rollDeg);
+    const inner = 12 * s;
+    const outer = 52 * s;
+    const sin = Math.sin(rad);
+    const cos = Math.cos(rad);
+
+    ctx.strokeStyle = theme.line;
+    ctx.lineWidth = 1.5 * s;
+    ctx.beginPath();
+    ctx.moveTo(cx + sin * inner, cy - cos * inner);
+    ctx.lineTo(cx + sin * outer, cy - cos * outer);
+    ctx.stroke();
+
+    ctx.fillStyle = theme.line;
+    ctx.beginPath();
+    ctx.arc(cx + sin * outer, cy - cos * outer, 3 * s, 0, Math.PI * 2);
     ctx.fill();
 }
 
@@ -334,6 +504,8 @@ function drawFlightPath(
     ctx: CanvasRenderingContext2D,
     cx: number,
     cy: number,
+    widthPx: number,
+    heightPx: number,
     frame: HudFrame,
     theme: HudTheme,
     options: HudRenderOptions,
@@ -357,9 +529,10 @@ function drawFlightPath(
         return;
     }
 
-    // Reduced motion: snap the FPM to whole degrees instead of gliding.
+    // Reduced motion: snap the FPM to whole degrees instead of gliding, with
+    // the same canvas size the view model used for fpmX/fpmY.
     const fpm = options.reducedMotion
-        ? fpmOffsetPixels(Math.round(frame.alpha), Math.round(frame.beta), 1, 1)
+        ? fpmOffsetPixels(Math.round(frame.alpha), Math.round(frame.beta), widthPx, heightPx)
         : { x: frame.fpmX, y: frame.fpmY };
     const fx = cx + fpm.x * s;
     const fy = cy + fpm.y * s;
@@ -462,6 +635,10 @@ function drawBoxes(
         ctx.fillText(value, x, y);
     };
 
+    if (options.attitudeStyle === 'digitblock') {
+        drawDigitBlocks(ctx, widthPx, heightPx, frame, theme, options, s);
+    } else {
+
     // Altitude in metres (baro/radar animation phases are metres) - right
     // column, below the panel's close button (top-right corner).
     const colX = widthPx - 84 * s;
@@ -495,6 +672,7 @@ function drawBoxes(
     } else {
         text(colX + 72 * s, vsY + 9 * s, '--', 9, 'right');
     }
+    }
 
     // AOA / G / Mach row - bottom left.
     const rowY = heightPx - 24 * s;
@@ -511,6 +689,65 @@ function drawBoxes(
         text(x + 4 * s, rowY + 5 * s, cells[i][0], 7);
         text(x + 4 * s, rowY + 12 * s, cells[i][1], 9);
     }
+}
+
+/**
+ * Digit-block layout (F-35 lineage, design survey round 2): speed and altitude
+ * become the biggest numbers on the panel, flanking the attitude art at mid
+ * height. The classic right column and speed box step aside; the bottom
+ * AOA/G/Mach row (drawn by the caller) stays.
+ */
+function drawDigitBlocks(
+    ctx: CanvasRenderingContext2D,
+    widthPx: number,
+    heightPx: number,
+    frame: HudFrame,
+    theme: HudTheme,
+    options: HudRenderOptions,
+    s: number,
+): void {
+    const cy = heightPx / 2;
+    const big = (x: number, y: number, value: string, align: CanvasTextAlign): void => {
+        ctx.fillStyle = theme.label;
+        ctx.font = `${26 * s}px monospace`;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(value, x, y);
+    };
+    const small = (x: number, y: number, value: string, align: CanvasTextAlign): void => {
+        ctx.fillStyle = theme.box;
+        ctx.font = `${9 * s}px monospace`;
+        ctx.textAlign = align;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(value, x, y);
+    };
+
+    // Speed block at the left edge, big number over its units.
+    if (frame.speedMs !== null) {
+        const mps = options.showRawValues ? frame.speedMs.toFixed(1) : String(Math.round(frame.speedMs));
+        big(10 * s, cy - 6 * s, mps, 'left');
+        small(10 * s, cy + 14 * s, 'm/s', 'left');
+        small(10 * s, cy + 26 * s, `${Math.round(frame.speedMs * 3.6)} km/h`, 'left');
+    } else {
+        big(10 * s, cy - 6 * s, '--', 'left');
+        small(10 * s, cy + 14 * s, 'm/s', 'left');
+    }
+
+    // Altitude block at the right edge: baro as the big number, radar below.
+    const baro =
+        frame.altBaro === null
+            ? '--'
+            : options.showRawValues
+                ? frame.altBaro.toFixed(1)
+                : String(Math.round(frame.altBaro));
+    big(widthPx - 10 * s, cy - 6 * s, baro, 'right');
+    small(widthPx - 10 * s, cy + 14 * s, 'BARO m', 'right');
+    small(
+        widthPx - 10 * s,
+        cy + 26 * s,
+        frame.altRadar === null ? 'RADAR --' : `RADAR ${Math.round(frame.altRadar)}`,
+        'right',
+    );
 }
 
 // ---------------------------------------------------------------------------

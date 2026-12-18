@@ -8,6 +8,9 @@
  * Other apps can read the current vehicle state and drive the same controls
  * the driver sees; the SQF handler re-validates driver, capability and vehicle
  * netId for every command, so a stale or external caller is rejected there.
+ *
+ * The 5 Hz anim mentions in the method docs mirror ANIM_UPDATE_INTERVAL in
+ * apps/vehicle/script_component.hpp; the anchor note is in streamBuffer.ts.
  */
 
 import type {

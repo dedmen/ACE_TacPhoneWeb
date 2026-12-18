@@ -20,11 +20,13 @@
 // game-to-page wiring (`OnMessageFromGame` -> {@link VehicleModule.applyPush})
 // lives in `main.tsx`; everything else is driven through the methods here.
 
-import type { PanelInstance } from '@ace-tacphone/api';
+import { createExternalStore, type PanelInstance } from '@ace-tacphone/api';
 
 import { VEHICLE_SERVICE, VEHICLE_SERVICE_VERSION, type VehicleApi } from './api';
 import {
     AIRDROP_BACKUP_GRACE_MS,
+    cancelAirdrop,
+    finishAirdrop,
     forceUnconfirmed,
     isActive,
     selfHeal,
@@ -234,6 +236,10 @@ function sanitizeCapabilities(payload: unknown): VehicleCapabilities | null {
         canActiveSensors: payload.canActiveSensors === true,
         canWheelsBrake: payload.canWheelsBrake === true,
     };
+    const seats = readFiniteNumber(payload.seats);
+    if (seats !== undefined) {
+        capabilities.seats = seats;
+    }
     for (const key of CAPABILITY_HAS_KEYS) {
         if (payload[key] === true) {
             capabilities[key] = true;
@@ -485,9 +491,15 @@ export class VehicleModule {
     private pendingControls: Partial<Record<VehicleControlAction, boolean>> = {};
     /** Date.now() stamp per pending control; the confirmation loop needs it. */
     private pendingSince: Partial<Record<VehicleControlAction, number>> = {};
-    private listeners = new Set<() => void>();
-    /** Panel channel: never woken by 20 Hz `Vehicle.State` pushes. */
-    private panelListeners = new Set<() => void>();
+    /**
+     * The two notification channels as external stores: the full store
+     * (`subscribe`, the inter-app channel) is woken by every change,
+     * including the 20 Hz `Vehicle.State` stream; the panel store
+     * (`subscribePanel`) never is. Both commit the module snapshot as their
+     * value, so the identity stays stable between commits.
+     */
+    private readonly store = createExternalStore<VehicleSnapshot>(() => this.snapshot);
+    private readonly panelStore = createExternalStore<VehicleSnapshot>(() => this.snapshot);
 
     private animHolds = 0;
     private stateHolds = 0;
@@ -787,9 +799,10 @@ export class VehicleModule {
                     && this.snapshot.inVehicle
                     && nextVehicle !== ''
                     && nextVehicle === this.snapshot.vehicle;
-                // A real vehicle change (or dismount) resets cargo and the
-                // airdrop state; a seat switch inside the same vehicle keeps
-                // both, like the live telemetry above.
+                // A real vehicle change (or dismount) resets cargo, the
+                // airdrop state and the sling sample; a seat switch inside
+                // the same vehicle keeps all of them, like the live
+                // telemetry above.
                 this.snapshot = {
                     inVehicle,
                     isDriver: payload.isDriver === true,
@@ -800,6 +813,7 @@ export class VehicleModule {
                     state: sameVehicle ? this.snapshot.state : undefined,
                     cargo: sameVehicle ? this.snapshot.cargo : undefined,
                     airdrop: sameVehicle ? this.snapshot.airdrop : undefined,
+                    sling: sameVehicle ? this.snapshot.sling : undefined,
                 };
                 if (!sameVehicle) {
                     this.stream.reset();
@@ -818,6 +832,14 @@ export class VehicleModule {
                 if (!isRecord(payload)) {
                     return;
                 }
+                // A push in flight at dismount must not repopulate the
+                // cleared on-foot snapshot. No driver gate here, unlike the
+                // other telemetry: the game pushes the crew to every
+                // occupant (the 0.5 Hz poll in fnc_pushAnim), so a
+                // passenger's list must still update.
+                if (!this.snapshot.inVehicle) {
+                    return;
+                }
                 const crew = sanitizeCrew(payload.crew);
                 if (!crew) {
                     return;
@@ -829,6 +851,13 @@ export class VehicleModule {
             case 'Vehicle.Cargo': {
                 const cargo = sanitizeCargo(payload);
                 if (!cargo) {
+                    return;
+                }
+                // Same driver gate as the other telemetry: a push in flight
+                // at dismount (or when the interest is released) must not
+                // repopulate the cleared snapshot. The game pushes cargo to
+                // the driver only (fnc_pushCargo), like the anim payload.
+                if (!this.snapshot.inVehicle || !this.snapshot.isDriver) {
                     return;
                 }
                 // Self-heal: an in-progress drop whose item is no longer in
@@ -854,14 +883,29 @@ export class VehicleModule {
                     return;
                 }
                 const current = this.snapshot.airdrop;
-                // Keep the start stamp of an in-progress drop for the same
-                // item, so repeat pushes (and reply-then-push orderings)
-                // keep the web countdown/fill continuous.
-                const startedAtMs = current !== undefined && isActive(current)
-                    && current.item === fields.item
-                    ? current.startedAtMs
-                    : Date.now();
-                const airdrop: AirdropState = { ...fields, startedAtMs };
+                const sameItem = current !== undefined && current.item === fields.item;
+                let airdrop: AirdropState;
+                if (fields.state === 'inProgress') {
+                    // Keep the start stamp of an in-progress drop for the
+                    // same item, so repeat pushes (and reply-then-push
+                    // orderings) keep the web countdown/fill continuous.
+                    const startedAtMs = current !== undefined && isActive(current) && sameItem
+                        ? current.startedAtMs
+                        : Date.now();
+                    airdrop = { ...fields, startedAtMs };
+                } else if (current !== undefined && isActive(current) && sameItem) {
+                    // Route the terminal push through the state machine, so
+                    // the terminal state carries the active drop's duration
+                    // and start stamp (and the frozen fill percentage).
+                    airdrop = fields.state === 'dropped'
+                        ? finishAirdrop(current, Date.now())
+                        : cancelAirdrop(current, fields.error, Date.now());
+                } else {
+                    // A terminal push without a matching in-progress state
+                    // (the inProgress push was lost): apply it as-is with a
+                    // fresh stamp and no duration.
+                    airdrop = { ...fields, startedAtMs: Date.now() };
+                }
                 this.snapshot = { ...this.snapshot, airdrop };
                 if (fields.state === 'inProgress') {
                     this.scheduleAirdropBackup(airdrop);
@@ -912,8 +956,14 @@ export class VehicleModule {
             vehicle: replyVehicle,
             capabilities: capabilities ?? undefined,
             crew: sanitizeCrew(reply.crew) ?? [],
-            anim: inVehicle ? this.snapshot.anim : undefined,
-            state: inVehicle ? this.snapshot.state : undefined,
+            // Same rule as cargo/airdrop: the live sample survives only a
+            // reply for the same vehicle. A cross-vehicle reply read after
+            // the player changed vehicles must not fill the new snapshot
+            // with the previous vehicle's telemetry (stale instruments, and
+            // an open HUD interpolating the previous attitude, until the
+            // new vehicle's first pushes land).
+            anim: sameVehicle ? this.snapshot.anim : undefined,
+            state: sameVehicle ? this.snapshot.state : undefined,
             // Same rule as anim/state: a reply for the same vehicle must not
             // wipe the live cargo push (the interest is still held and the
             // game will not re-push it) or a running airdrop.
@@ -922,6 +972,10 @@ export class VehicleModule {
         };
         if (!sameVehicle) {
             this.clearAirdropBackup();
+            // A new identity (vehicle change or dismount): drop the previous
+            // vehicle's anim stamp, like the Vehicle.Changed handler; a
+            // reply that carries an anim re-stamps it below.
+            this.lastAnimAtMs = null;
         }
         if (inVehicle) {
             if (!snapshot.anim) {
@@ -937,18 +991,19 @@ export class VehicleModule {
                     snapshot.state = state;
                 }
             }
-        } else {
-            this.lastAnimAtMs = null;
         }
         // The reply never carries sling data (unlike anim/state above): a
         // reply for the same vehicle must not keep a sample the wiped
         // snapshot no longer holds. The next push (200 ms) re-stamps it.
         this.lastSlingAtMs = null;
-        const hadLiveState = inVehicle && this.snapshot.state !== undefined;
+        const hadLiveState = sameVehicle && this.snapshot.state !== undefined;
         this.snapshot = snapshot;
         if (!hadLiveState) {
-            // A live state stream already holds the preserved sample; resetting
-            // it here would throw the history away.
+            // A same-vehicle reply over a live stream keeps the history (the
+            // preserved sample is already in the buffer); every other reply
+            // resets it and seeds from the reply's own state sample, so a
+            // cross-vehicle reply never leaves the previous vehicle's 20 Hz
+            // history in the buffer.
             this.stream.reset();
             this.derivatives.reset();
             if (inVehicle && snapshot.state) {
@@ -1190,10 +1245,7 @@ export class VehicleModule {
      * are coalesced to at most one per 16 ms.
      */
     subscribe(listener: () => void): () => void {
-        this.listeners.add(listener);
-        return () => {
-            this.listeners.delete(listener);
-        };
+        return this.store.subscribeToSnapshot(listener);
     }
 
     /**
@@ -1204,10 +1256,7 @@ export class VehicleModule {
      * it.
      */
     subscribePanel(listener: () => void): () => void {
-        this.panelListeners.add(listener);
-        return () => {
-            this.panelListeners.delete(listener);
-        };
+        return this.panelStore.subscribeToSnapshot(listener);
     }
 
     /**
@@ -1323,8 +1372,8 @@ export class VehicleModule {
         }
         this.notifyScheduled = false;
         this.notifyPanelPending = true;
-        this.listeners.clear();
-        this.panelListeners.clear();
+        // The external stores own their listener sets; with `destroyed` set
+        // above no further commit ever reaches them.
         this.stream.reset();
         this.derivatives.reset();
         this.gate.reset();
@@ -1356,21 +1405,11 @@ export class VehicleModule {
             if (this.destroyed) {
                 return;
             }
-            for (const listener of this.listeners) {
-                try {
-                    listener();
-                } catch (error) {
-                    console.warn('Vehicle: snapshot listener threw', error);
-                }
-            }
+            // Committing the current snapshot wakes every subscriber of the
+            // channel; the coalescing above bounds the cadence.
+            this.store.commit(() => this.snapshot);
             if (wakePanel) {
-                for (const listener of this.panelListeners) {
-                    try {
-                        listener();
-                    } catch (error) {
-                        console.warn('Vehicle: panel listener threw', error);
-                    }
-                }
+                this.panelStore.commit(() => this.snapshot);
             }
         };
         // Deliberately a timeout, never requestAnimationFrame: rAF is not

@@ -165,6 +165,11 @@ export interface SlingTarget {
 export interface SlingPayload {
     /** Degrees 0..360, the heli's `getDir`; the canvas rotates so forward is up. */
     heading?: number;
+    /**
+     * Metres: the pilot hook's horizontal reach around the heli (the
+     * game-side `SLING_ATTACH_2D`); the scope draws its grab circle from it.
+     */
+    hookReachM?: number;
     /** Slingloadable targets, nearest first (max 10 from the game). */
     targets: SlingTarget[];
     /** CBA_missionTime sample timestamp in seconds. */
@@ -241,6 +246,14 @@ export type HudThemeName = 'night' | 'day' | 'highContrast';
 export type HudSizeMode = 'compact' | 'normal' | 'large';
 export type UpdateRate = 'full' | 'eco';
 
+/**
+ * Attitude language of the HUD (maintainer design survey, 2026-12-18):
+ * `classic` is the shipped roll-scale design, `rotorcraft` the AH-64-style
+ * horizon line with a 5 deg ladder, `digitblock` the F-35-lineage layout with
+ * big speed/altitude digits and no roll scale.
+ */
+export type HudAttitudeStyle = 'classic' | 'rotorcraft' | 'digitblock';
+
 /** The HUD's registered options (`window.TacPhone.options`). */
 export interface HudOptions {
     hudTheme: HudThemeName;
@@ -249,6 +262,11 @@ export interface HudOptions {
     showPitchLadder: boolean;
     reducedMotion: boolean;
     showRawValues: boolean;
+    attitudeStyle: HudAttitudeStyle;
+    /** Roll vector cue from the boresight; default off. */
+    rollVector: boolean;
+    /** Whole-screen sky/ground gradient fade towards the horizon; on by default. */
+    skyFade: boolean;
 }
 
 /** One rendered HUD frame; the output of `buildHudFrame`. */

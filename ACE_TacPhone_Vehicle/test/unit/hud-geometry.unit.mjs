@@ -1,25 +1,30 @@
 /**
  * Unit tests for the HUD geometry helpers (`pitchLadderTicks`,
- * `rollPointerAngle`, `headingTapeLabels` in `hudRenderer.ts`) and the
- * flight-path marker offset consistency between the view model and
- * `attitudeMath.ts`.
+ * `rotorLadderTicks`, `rollScaleRotation`, `rollVectorAngle`,
+ * `headingTapeLabels` in `hudRenderer.ts`) and the flight-path marker offset
+ * consistency between the view model and `attitudeMath.ts`.
  *
- * The renderer draws with these numbers, so the tick sets, the pointer angle
- * sign and the tape labels are the contract: which 10 deg lines are on
- * screen, their y ordering, and which headings show across the 0/360 wrap.
+ * The renderer draws with these numbers, so the tick sets, the roll scale
+ * rotation sign, the roll vector sign and the tape labels are the contract:
+ * which ladder lines are on screen (10 deg classic, 5 deg line styles), their
+ * y ordering, which way the scale and the vector turn with the bank, and
+ * which headings show across the 0/360 wrap.
  */
 
 import { assert, deepEqual, equal, isNumber, isArray } from '../../../ACE_TacPhone_Main/test/lib/assertions.mjs';
 import {
     headingTapeLabels,
     pitchLadderTicks,
-    rollPointerAngle,
+    rollScaleRotation,
+    rollVectorAngle,
+    rotorLadderTicks,
 } from '../../src/hudRenderer.ts';
 import { fpmOffsetPixels } from '../../src/attitudeMath.ts';
 import { buildHudFrame, defaultHudOptions } from '../../src/hudViewModel.ts';
 
 export const name = 'hud-geometry';
-export const description = 'pitch ladder ticks, roll pointer angle, heading tape labels, FPM offset consistency';
+export const description =
+    'pitch ladder ticks (10 deg and 5 deg), roll scale and roll vector rotation, heading tape labels, FPM offset consistency';
 
 /** The labels of a tick set, in the order the helper returns them. */
 function labelsOf(ticks) {
@@ -68,15 +73,56 @@ export async function run() {
         deepEqual(ticks.map((tick) => tick.y), [380, 180, -20], 'a 2x scale doubles the px per degree');
     }
 
-    // 6. rollPointerAngle: 0 at 0 roll, clockwise-positive for right bank.
-    equal(rollPointerAngle(0), 0, 'zero roll is a zero pointer angle');
+    // 6. rollScaleRotation: the scale turns with the horizon (counter-clockwise
+    //    for a right bank), the fixed zero triangle reads the bank.
+    equal(rollScaleRotation(0), 0, 'zero roll leaves the scale unrotated');
     deepEqual(
-        [rollPointerAngle(30), rollPointerAngle(-30)],
-        [Math.PI / 6, -Math.PI / 6],
-        'a right bank (positive roll) is clockwise-positive, a left bank negative',
+        [rollScaleRotation(30), rollScaleRotation(-30)],
+        [-Math.PI / 6, Math.PI / 6],
+        'a right bank (positive roll) turns the scale counter-clockwise, a left bank clockwise',
     );
-    equal(rollPointerAngle(60), Math.PI / 3, '60 deg maps to PI/3 radians');
-    equal(rollPointerAngle(90), Math.PI / 2, '90 deg maps to PI/2 radians');
+    equal(rollScaleRotation(60), -Math.PI / 3, 'a 60 deg bank maps to -PI/3 radians');
+    equal(rollScaleRotation(90), -Math.PI / 2, '90 deg maps to -PI/2 radians');
+
+    // 6b. rotorLadderTicks: the line styles carry a real 5 deg step (the
+    //    classic ladder derives its minors between the 10 deg lines instead),
+    //    every 10 deg mark is a major, and the culling rule matches
+    //    pitchLadderTicks (same half-diagonal limit, same px per degree).
+    {
+        const ticks = rotorLadderTicks(0, 360, 360, 1);
+        deepEqual(
+            labelsOf(ticks),
+            [-25, -20, -15, -10, -5, 0, 5, 10, 15, 20, 25],
+            'level flight shows the -25..25 ladder in 5 deg steps',
+        );
+        deepEqual(
+            ticks.filter((tick) => tick.major).map((tick) => tick.label),
+            [-20, -10, 0, 10, 20],
+            'every 10 deg mark is a major, the 5 deg lines are minors',
+        );
+        equal(ticks.find((tick) => tick.label === 0)?.y, 180, 'the 0 deg line sits at the canvas centre');
+        for (let index = 1; index < ticks.length; index += 1) {
+            assert(ticks[index].y < ticks[index - 1].y, 'rotor tick y must strictly decrease as the pitch label grows');
+        }
+
+        const dive = rotorLadderTicks(-45, 360, 360, 1);
+        deepEqual(
+            labelsOf(dive),
+            [-70, -65, -60, -55, -50, -45, -40, -35, -30, -25, -20],
+            'at -45 pitch the rotor ladder runs -70..-20 in 5 deg steps',
+        );
+    }
+
+    // 6c. rollVectorAngle: opposite sign to rollScaleRotation - the vector
+    //    swings clockwise (positive) for a right bank, reading the bank angle
+    //    against the fixed top index.
+    equal(rollVectorAngle(0), 0, 'zero roll leaves the vector pointing straight up');
+    deepEqual(
+        [rollVectorAngle(30), rollVectorAngle(-30)],
+        [Math.PI / 6, -Math.PI / 6],
+        'a right bank (positive roll) swings the vector clockwise, a left bank counter-clockwise',
+    );
+    equal(rollVectorAngle(60), Math.PI / 3, 'a 60 deg bank maps to +PI/3 radians');
 
     // 7. headingTapeLabels across the 0/360 wrap: always three marks at
     //    -10 / 0 / +10, 3-digit padded headings on both sides of north.

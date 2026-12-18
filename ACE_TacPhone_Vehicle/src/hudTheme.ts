@@ -26,6 +26,9 @@ export interface HudThemeColors {
     ground: string;
     /** Primary lines: horizon, ladder, tapes, markers. */
     line: string;
+    /** Rotorcraft-style ladder: sky-side and ground-side tick colour. */
+    ladderSky: string;
+    ladderGround: string;
     /** Text and tick labels. */
     label: string;
     /** Instrument box borders. */
@@ -46,21 +49,27 @@ export type HudTheme = HudThemeColors;
 /** Attitude art and backdrop: instrument geometry, app-owned and allowlisted.
  * The sky side is always lighter than the ground side, so the horizon reads
  * "up" by luminance, not only by the horizon line. */
-const ART: Record<HudThemeName, { bg: string; sky: string; ground: string }> = {
+const ART: Record<HudThemeName, { bg: string; sky: string; ground: string; ladderSky: string; ladderGround: string }> = {
     night: {
         bg: 'rgba(0, 0, 0, 0.45)',
         sky: '#16291c',
         ground: '#07130b',
+        ladderSky: '#7fd4e8',
+        ladderGround: '#b08968',
     },
     day: {
         bg: 'rgba(255, 255, 255, 0.78)',
         sky: '#cfe8ff',
         ground: '#93a884',
+        ladderSky: '#33628f',
+        ladderGround: '#6f5b40',
     },
     highContrast: {
         bg: 'rgba(0, 0, 0, 0.88)',
         sky: '#1c1c1c',
         ground: '#000000',
+        ladderSky: '#ffffff',
+        ladderGround: '#ffffff',
     },
 };
 
@@ -69,6 +78,8 @@ const HIGH_CONTRAST: HudThemeColors = {
     bg: ART.highContrast.bg,
     sky: ART.highContrast.sky,
     ground: ART.highContrast.ground,
+    ladderSky: ART.highContrast.ladderSky,
+    ladderGround: ART.highContrast.ladderGround,
     line: '#ffffff',
     label: '#ffffff',
     box: '#ffffff',
@@ -130,6 +141,8 @@ function buildHudTheme(name: HudThemeName): HudThemeColors {
         bg: art.bg,
         sky: art.sky,
         ground: art.ground,
+        ladderSky: art.ladderSky,
+        ladderGround: art.ladderGround,
         line: palette?.text ?? fallback.text,
         label: palette?.text ?? fallback.text,
         box: palette?.textMuted ?? fallback.muted,

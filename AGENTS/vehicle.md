@@ -147,9 +147,10 @@ the one-way door out.
   true-scale for the selected range (20 m, 40 m or 50 m view radius — the
   20 m close-up spreads crowded targets so their labels stay legible),
   with rings every 5 m / 10 m. The centre carries the accent-toned hook
-  reach circle at true scale (`HOOK_REACH_M` = 5 m, mirroring the
-  game-side `SLING_ATTACH_2D`) — the cargo inside it is what the hook can
-  grab, so it scales with the view like the rings — and the heli glyph in
+  reach circle at true scale (the sample's `hookReachM` — the game-side
+  `SLING_ATTACH_2D`; `HOOK_REACH_M` when the sample omits it) — the cargo
+  inside it is what the hook can grab, so it scales with the view like
+  the rings — and the heli glyph in
   a neutral tone, so the fixed-size glyph never reads as the reach
   indicator. Each
   cargo footprint is drawn rotated to the target's own heading (the box's
@@ -201,7 +202,15 @@ no in-repo consumer pinned v1.
 Registered in `init()`: `hudTheme` (select `night`/`day`/`highContrast`,
 default `night`), `hudSize` (select `compact`/`normal`/`large`, default
 `normal`), `updateRate` (select `full`/`eco`, default `full`; eco drops the
-20 Hz interest and runs the HUD from `anim` at 5 Hz), `showPitchLadder`
+20 Hz interest and runs the HUD from `anim` at 5 Hz), `attitudeStyle` (select
+`classic`/`rotorcraft`/`digitblock`, default `classic`; the two line styles
+draw the horizon + 5 deg ladder with a boresight reticle instead of the roll
+scale over a see-through field (`digitblock` adds a translucent sky/ground
+wash so the horizon reads by colour, `rotorcraft` stays fully see-through),
+`digitblock` additionally swaps the box column for big speed/altitude digit
+blocks), `rollVector` (boolean, default
+`false`; the line-and-dot bank cue, any style), `skyFade` (boolean, default
+`true`; whole-screen fade towards the horizon, any style), `showPitchLadder`
 (boolean, default `true`), `reducedMotion` (boolean, default `false`; snaps to
 the newest sample instead of interpolating), `showRawValues` (boolean, default
 `false`).
@@ -236,14 +245,16 @@ read as climb) and G from the vehicle-frame vertical velocity, both null until
 
 ## Tests
 
-- **Unit tier** (game-free, `npm run test:unit -- --only attitude-math,hud-geometry,stream-buffer,control-gating,hud-view-model,derivatives,airdrop-state,sling-model`):
+- **Unit tier** (game-free, `npm run test:unit -- --only attitude-math,hud-geometry,stream-buffer,control-gating,hud-view-model,derivatives,airdrop-state,sling-model,anim-model`):
   attitude maths (including vector pitch/roll/AOA), HUD geometry, stream
   buffering, control gating, HUD view model, VS/G derivatives, the airdrop
   state machine (start/terminal transitions, the `duration + 5 s` backup
-  deadline, terminal stability, self-heal, countdown/percent maths) and the
+  deadline, terminal stability, self-heal, countdown/percent maths), the
   sling scope model (the heading rotation convention with a worked example,
   the 20/40/50 m view scaling, the hook-reach circle, range rings,
-  clearance tier boundaries, the hook-pick rule and footprint clamping).
+  clearance tier boundaries, the hook-pick rule and footprint clamping) and
+  the anim payload mapping (instrument visibility, switch-state mapping
+  including the WheelsBrake regression, damage chips).
 - **Live suite** (`npm run test:vehicle`, included in `test:all`):
   `GetVehicle` on foot and as driver, the `Vehicle.Changed` push the real
   action boarding must deliver (driver / non-driver passenger / dismount),
@@ -253,16 +264,31 @@ read as climb) and G from the vehicle-frame vertical velocity, both null until
   (the interest activation snapshot, then `Debug.AddCargo` loading a crate
   that the next `Vehicle.Cargo` push must carry with `id`/`name`/`size`) and
   `vehicle-airdrop-gate` (`Do Airdrop` rejected `not high enough` on the
-  ground; after a `Debug.ApplyFlight` teleport it starts with the
-  `inProgress` push, a concurrent drop is rejected `airdrop in progress`,
-  and the drop confirms `dropped` and leaves the cargo list; parks the
-  aircraft on the ground on exit). `vehicle-sling-scope` (debug builds)
-  starts the engine and waits for the sling-capable Exile to lift off under
-  its own rotors (the hover gate: `Vehicle.Anim` `onGround` false — a cold
-  rotor spool can take a minute), then holds it at 60 m with the debug-only
-  `Debug.ApplyFlight`. A hovering heli never outfalls its scene, so each
-  leg re-lifts only to keep the altitude fresh against drift and the
-  scenario can never end on a crash. It spawns a QUAD 12 m behind / 20 m
+  ground; after a `Debug.ApplyFlight` teleport pinned by the `Debug.HoverLock`
+  hover lock it starts with the `inProgress` push, a concurrent drop is
+  rejected `airdrop in progress`, the drop confirms `dropped` and leaves the
+  cargo list, and a dismount mid-second-drop cancels it (`vehicle changed`,
+  never `dropped`, the item stays in the list; parks the aircraft on the
+  ground on exit). Both cargo scenarios release and then re-acquire the
+  interest before their first snapshot wait (`reacquireCargoInterest`): the
+  panel already holds it — the cargo section is expanded by default for the
+  driver of a cargo vehicle — and `fnc_interestSet` makes a duplicate set a
+  silent no-op that fires neither the transition nor the per-client event, so
+  a plain acquire produces no push at all. The cargo push is also
+  **driver-only** (`fnc_pushCargo` exits when the player is on foot or a
+  passenger, like the anim payload), so a scenario that dismounts must seat
+  the player again before re-acquiring: an activation while on foot pushes
+  nothing and the wait can only time out (2026-12-17: that is what the
+  airdrop's item-kept check hit after its `moveOut` cancel leg — it now
+  re-seats through `remountDriver` and re-pins the airframe, because the
+  hover lock ends with the dismount and a falling heli wrecks before it
+  lands). `vehicle-sling-scope` (debug
+  builds) holds the
+  sling-capable Exile at 60 m with `Debug.ApplyFlight`, pinned for the whole
+  scenario by the debug-only `Debug.HoverLock` (position, zero velocity,
+  level attitude): no engine start, no free-fall race, and the
+  `Debug.SlingScene` offsets stay exact, so no leg re-lifts. It spawns a
+  QUAD 12 m behind / 20 m
   below with the debug-only
   `Debug.SlingScene` (a quad, not the standard crate, because the crate
   fails the Exile's `canSlingLoad` in the test mission), checks the `sling`
@@ -270,18 +296,26 @@ read as climb) and G from the vehicle-frame vertical velocity, both null until
   `relX`/`relY`/`clearance`, positive `width`/`length` and the quad's
   `netId` listed, then pins the hook reach gate: the 12 m quad reports
   `canLoad: false` and `Do Hook` refuses it (`no cargo in range`); a
-  re-lift and re-spawn 3 m behind / 12 m below (within the 5 m 2D and 10 m
+  re-spawn 3 m behind / 6 m below (within the 5 m 2D and 10 m
   height gates) flips `canLoad: true` and `Do Hook` attaches exactly it
-  (stream confirms `attached`), and a release detaches it. The heli hovers
+  (stream confirms `attached`), and a release detaches it. The locked heli
+  holds its exact position
   while the quad falls away, so the in-reach `canLoad` window is the fall
-  from ~5.4 m clearance past the 10 m height gate (~1 s); the 12 m offset
-  (vs 15 m) widens it past the spawn + Hook round trips. A final leg
-  proves the scope discipline: a re-lift with a crate spawned 63 m 3D away
+  from ~4 m clearance past the 10 m height gate (~1.1 s). The gate compares
+  the cargo's **top** with the heli's **belly**, and a quad's origin sits at
+  its wheels, so the offset has to leave room for both: the old `-12` put the
+  quad's top exactly on the 10 m line and the window collapsed to
+  milliseconds — the scope streamed one `canLoad: true` sample while `Do
+  Hook`, a round trip later, always answered `no cargo in range`
+  (2026-12-17). The scope watch and the `Do Hook` are started together
+  instead of awaiting a hookable sample first, and the spawn+Hook pair is
+  retried up to three times, so the round trip no longer eats the window
+  (awaiting the sample first failed the scenario on a loaded machine). A final leg
+  proves the scope discipline: a crate spawned 63 m 3D away
   (beyond the 50 m scan cap) and a snake ~15 m below (an engine "vehicle",
   `keep`-appended next to the crate) must both stay out of the streamed
-  payload while the stream keeps running. Parks the aircraft on the ground
-  (engine off first, so a hovering heli settles on the pad instead of
-  holding its park altitude) and clears all scene cargo on exit. Stops
+  payload while the stream keeps running. Releases the hover lock, parks
+  the aircraft on the ground and clears all scene cargo on exit. Stops
   after release (at most one
   in-flight push).
 - **UI suite** (`npm run test:vehicle-ui`, included in `test:all`):

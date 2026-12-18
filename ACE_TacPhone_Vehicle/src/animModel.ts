@@ -1,7 +1,9 @@
-// Pure mapping of the 5 Hz `Vehicle.Anim` payload to control panel display
-// values. The panel shows an instrument only when its key is present (and
-// finite) in the payload; missing animation sources hide the instrument
-// instead of showing a fake zero.
+// Pure mapping of the 5 Hz `Vehicle.Anim` payload (the rate mirrors
+// ANIM_UPDATE_INTERVAL in apps/vehicle/script_component.hpp; the anchor note
+// is in streamBuffer.ts) to control panel display values. The panel shows an
+// instrument only when its key is present (and finite) in the payload;
+// missing animation sources hide the instrument instead of showing a fake
+// zero.
 
 import type {
     AnimPayload,
@@ -54,6 +56,7 @@ export function buildPanelModel(anim: AnimPayload | undefined): PanelModel {
         if (typeof anim.collisionLight === 'boolean') controlStates.CollisionLight = anim.collisionLight;
         if (typeof anim.autoHover === 'boolean') controlStates.AutoHover = anim.autoHover;
         if (typeof anim.activeSensors === 'boolean') controlStates.ActiveSensors = anim.activeSensors;
+        if (typeof anim.wheelsBrake === 'boolean') controlStates.WheelsBrake = anim.wheelsBrake;
         if (typeof anim.gear === 'number' && Number.isFinite(anim.gear)) {
             controlStates.Gear = anim.gear >= 0.5;
         }

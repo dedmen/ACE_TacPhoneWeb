@@ -26,7 +26,7 @@ import { vehicleModule } from './VehicleModule';
 import styles from './VehiclePanel.module.scss';
 
 interface SlingScopeProps {
-    /** View radius in metres (20, 40 or 100); the scan is always 100 m. */
+    /** View radius in metres (20, 40 or 50); the scan radius is the game's (see `slingModel`). */
     range: 20 | 40 | 50;
     /** True while the last `Vehicle.Sling` push is older than 1 s. */
     stale: boolean;
@@ -215,10 +215,11 @@ function drawSlingScope(
     ctx.stroke();
 
     // 3b. Hook reach: a true-scale circle at the pilot hook's horizontal
-    //     reach (5 m, HOOK_REACH_M) — the cargo inside this circle is what
-    //     the hook can grab. It scales with the view like the rings; the
-    //     accent tone marks it against the faint range rings (at the 20 m
-    //     view it sits on the first ring, which is the reach itself).
+    //     reach (the sample's `hookReachM`, `HOOK_REACH_M` when omitted) —
+    //     the cargo inside this circle is what the hook can grab. It
+    //     scales with the view like the rings; the accent tone marks it
+    //     against the faint range rings (at the 20 m view it sits on the
+    //     first ring, which is the reach itself).
     ctx.strokeStyle = withAlpha(palette.accent, 0.55);
     ctx.beginPath();
     ctx.arc(cx, cy, model.hookReachPx, 0, Math.PI * 2);

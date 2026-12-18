@@ -45,7 +45,8 @@ function newestState(): StatePayload | null {
 /**
  * Eco-mode source: with no 20 Hz stream the attitude and gauges come from the
  * 5 Hz anim payload, which carries the same visual vectors the state payload
- * does, so both modes run the same attitude maths.
+ * does, so both modes run the same attitude maths. (The 5/20 Hz rates mirror
+ * the SQF update intervals; the anchor note is in streamBuffer.ts.)
  */
 function stateFromAnim(anim: AnimPayload | undefined): StatePayload | null {
     if (!anim) {
@@ -232,6 +233,9 @@ export function HudCanvas({ options }: HudCanvasProps): React.JSX.Element {
                     showPitchLadder: opts.showPitchLadder,
                     reducedMotion: opts.reducedMotion,
                     showRawValues: opts.showRawValues,
+                    attitudeStyle: opts.attitudeStyle,
+                    rollVector: opts.rollVector,
+                    skyFade: opts.skyFade,
                 },
                 buildBadges(),
             );
