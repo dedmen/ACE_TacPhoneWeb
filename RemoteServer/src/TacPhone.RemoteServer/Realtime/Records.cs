@@ -92,6 +92,8 @@ internal sealed record FirstFrame(
 /// <summary>
 /// Result of resolving a browser attach: which host it belongs to, the device it
 /// bound to, a freshly issued token (code or share attach) and how it arrived.
+/// <see cref="PairCode"/> rides along so a failure after the consume can refund
+/// the code instead of burning it.
 /// </summary>
 internal sealed record AttachResult(
     AttachStatus Status,
@@ -99,10 +101,16 @@ internal sealed record AttachResult(
     DeviceRecord? Device = null,
     string? NewToken = null,
     string Via = "owner",
-    string? Reason = null)
+    string? Reason = null,
+    string? PairCode = null)
 {
-    public static AttachResult Attached(HostSession host, DeviceRecord device, string? newToken, string via) =>
-        new(AttachStatus.Attached, host, device, newToken, via);
+    public static AttachResult Attached(
+        HostSession host,
+        DeviceRecord device,
+        string? newToken,
+        string via,
+        string? pairCode = null) =>
+        new(AttachStatus.Attached, host, device, newToken, via, PairCode: pairCode);
 
     public static AttachResult Rejected(string reason) =>
         new(AttachStatus.Rejected, Reason: reason);

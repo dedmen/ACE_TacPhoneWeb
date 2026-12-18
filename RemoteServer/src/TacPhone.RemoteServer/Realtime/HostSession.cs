@@ -41,7 +41,20 @@ public sealed class HostSession
     /// <summary>Id of the single active share, or <c>null</c>.</summary>
     public string? ShareId { get; set; }
 
-    public DateTimeOffset? ShareExpiresAt { get; set; }
+    // Unix seconds (0 = no share). Written under Gate by the share handlers and
+    // read lock-free by the maintenance sweep, so it lives in one atomic long
+    // instead of a 16-byte nullable DateTimeOffset that could tear.
+    private long _shareExpiresAtUnix;
+
+    public DateTimeOffset? ShareExpiresAt
+    {
+        get
+        {
+            var unix = Volatile.Read(ref _shareExpiresAtUnix);
+            return unix == 0 ? null : DateTimeOffset.FromUnixTimeSeconds(unix);
+        }
+        set => Volatile.Write(ref _shareExpiresAtUnix, value?.ToUnixTimeSeconds() ?? 0);
+    }
 
     /// <summary>Start of the current code-mint window (unix seconds).</summary>
     public long CodeMintWindowStartUnix { get; set; }
@@ -59,7 +72,8 @@ public sealed class HostSession
             }
         }
 
-        // Astronomically unlikely; still unique because of the longer suffix.
+        // Astronomically unlikely; still unique because of the longer suffix,
+        // and still kickable: IsPeerId accepts this shape as well.
         return "p_" + CrockfordBase32.Random(CrockfordBase32.PeerIdLength * 2);
     }
 

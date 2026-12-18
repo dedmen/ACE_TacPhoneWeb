@@ -19,6 +19,10 @@ namespace ArmaServerSide
             {
                 Transport = transport;
             }
+
+            // True once this client's malformed frame has been reported, so a flooding
+            // client cannot turn per-frame logging into unbounded game-main-thread work.
+            public bool MalformedFrameLogged;
         }
 
         internal Task AddConnectionAsync(string connectionId, IClientTransport transport)
@@ -64,6 +68,11 @@ namespace ArmaServerSide
                 }
             }
 
+            // Release the transport's per-connection resources (send semaphore).
+            // On the LAN path the raw socket is closed by the caller; disposal
+            // only frees the managed wait handle, so it is safe either way.
+            connection.Transport.Dispose();
+
             ExtensionLog.Info($"Connection removed: {connectionId}. Total connections: {_connections.Count}");
         }
 
@@ -90,12 +99,19 @@ namespace ArmaServerSide
         /// Shared core of the request dispatchers: adds the sender id and hands the
         /// (optionally re-encoded) payload to the game through the Request callback.
         /// </summary>
-        private static void DispatchWebhostRequest(string connectionId, string messageJson, Func<string, string> encode)
+        private void DispatchWebhostRequest(string connectionId, string messageJson, Func<string, string> encode)
         {
             var framed = RequestFraming.InjectSender(messageJson, connectionId);
             if (framed is null)
             {
-                ExtensionLog.Warn($"Dropping malformed client frame from {connectionId}.");
+                // Report at most one malformed frame per connection: logging runs on the
+                // game main thread, so per-frame logging would be a flood amplification.
+                if (_connections.TryGetValue(connectionId, out var connection) && !connection.MalformedFrameLogged)
+                {
+                    connection.MalformedFrameLogged = true;
+                    ExtensionLog.Warn($"Dropping malformed client frame from {connectionId}.");
+                }
+
                 return;
             }
 
@@ -140,6 +156,11 @@ namespace ArmaServerSide
 
             await Task.WhenAll(tasks);
         }
+
+        /// <summary>
+        /// Total tracked connections (LAN and legacy relay peers); the /ws accept cap is based on this.
+        /// </summary>
+        internal int Count => _connections.Count;
 
         /// <summary>
         /// Returns the number of connections that are currently open.

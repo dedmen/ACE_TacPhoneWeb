@@ -11,7 +11,6 @@ public sealed class ClientSession
         RelaySocket socket,
         string via,
         string? shareId,
-        byte[]? deviceTokenHash,
         string? label,
         DateTimeOffset connectedAt,
         DateTimeOffset firstSeenAt)
@@ -24,7 +23,6 @@ public sealed class ClientSession
         Socket = socket;
         Via = via;
         ShareId = shareId;
-        DeviceTokenHash = deviceTokenHash;
         Label = label;
         ConnectedAt = connectedAt;
         FirstSeenAt = firstSeenAt;
@@ -39,9 +37,6 @@ public sealed class ClientSession
 
     /// <summary>Share id for share-scoped devices, otherwise <c>null</c>.</summary>
     public string? ShareId { get; }
-
-    /// <summary>SHA-256 of the device token, so the row can be touched without keeping the token.</summary>
-    public byte[]? DeviceTokenHash { get; }
 
     public string? Label { get; }
 

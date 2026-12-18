@@ -34,7 +34,7 @@ public sealed class RelaySocketTests
     public async Task GameTextFraming_PrefixesAndEncodesEveryTextFrame()
     {
         var webSocket = new CapturingWebSocket();
-        var socket = new RelaySocket(webSocket, null, TimeProvider.System, NullLogger.Instance);
+        using var socket = new RelaySocket(webSocket, null, TimeProvider.System, NullLogger.Instance);
         socket.UseGameTextFraming();
         socket.Start();
 
@@ -48,13 +48,15 @@ public sealed class RelaySocketTests
 
         var inner = Encoding.UTF8.GetString(Convert.FromBase64String(text["RELAY:".Length..]));
         Assert.Equal("p_abc\n{\"a\":1}", inner);
+
+        await socket.CloseAsync("test done");
     }
 
     [Fact]
     public async Task BrowserTextFraming_StaysRaw()
     {
         var webSocket = new CapturingWebSocket();
-        var socket = new RelaySocket(webSocket, null, TimeProvider.System, NullLogger.Instance);
+        using var socket = new RelaySocket(webSocket, null, TimeProvider.System, NullLogger.Instance);
         socket.Start();
 
         Assert.True(socket.TryEnqueueText("{\"t\":\"pong\"}"));
@@ -62,16 +64,48 @@ public sealed class RelaySocketTests
         var (type, payload) = await webSocket.Sent.Task.WaitAsync(Timeout);
         Assert.Equal(WebSocketMessageType.Text, type);
         Assert.Equal("{\"t\":\"pong\"}", Encoding.UTF8.GetString(payload));
+
+        await socket.CloseAsync("test done");
     }
 
     [Fact]
     public void GameTextFraming_RefusesBinaryFrames()
     {
-        var socket = new RelaySocket(new CapturingWebSocket(), null, TimeProvider.System, NullLogger.Instance);
+        using var socket = new RelaySocket(new CapturingWebSocket(), null, TimeProvider.System, NullLogger.Instance);
         socket.UseGameTextFraming();
 
         Assert.False(socket.TryEnqueueBinary(new byte[] { 0x01 }));
         Assert.False(socket.IsClosing);
+
+        socket.Abort();
+    }
+
+    [Fact]
+    public async Task CloseAsync_FlushesQueuedFramesBeforeClosingTheTransport()
+    {
+        var webSocket = new FakeWebSocket();
+        using var socket = new RelaySocket(webSocket, null, TimeProvider.System, NullLogger.Instance);
+        socket.Start();
+
+        Assert.True(socket.TryEnqueueText("first"));
+        Assert.True(socket.TryEnqueueText("second"));
+
+        await socket.CloseAsync("done");
+
+        var first = await webSocket.NextSendAsync(CancellationToken.None).WaitAsync(Timeout);
+        Assert.Equal(WebSocketMessageType.Text, first.Type);
+        Assert.Equal("first", Encoding.UTF8.GetString(first.Payload));
+
+        var second = await webSocket.NextSendAsync(CancellationToken.None).WaitAsync(Timeout);
+        Assert.Equal(WebSocketMessageType.Text, second.Type);
+        Assert.Equal("second", Encoding.UTF8.GetString(second.Payload));
+
+        // The writer finished, the transport was closed with the reason, and
+        // nothing can be queued behind a closing socket.
+        var close = await webSocket.CloseAsyncCalled.Task.WaitAsync(Timeout);
+        Assert.Equal("done", close.Reason);
+        Assert.True(socket.IsClosing);
+        Assert.False(socket.TryEnqueueText("third"));
     }
 
     private sealed class CapturingWebSocket : WebSocket

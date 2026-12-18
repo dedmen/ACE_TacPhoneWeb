@@ -40,6 +40,7 @@ public sealed partial class RelayEndpoint
                     if (_registry.Remove(host.HostId, host))
                     {
                         _terrainCache.Unpin(host.HostId);
+                        _fileCache.UnpinHost(host.HostId);
                         await CloseHostClientsAsync(host, RejectionReasons.Timeout).ConfigureAwait(false);
                     }
 
@@ -114,11 +115,32 @@ public sealed partial class RelayEndpoint
             _logger.LogWarning(ex, "Expired-row cleanup failed");
         }
 
+        try
+        {
+            var idleHosts = await _repository.DeleteIdleHostsAsync(
+                    hostId => _registry.Get(hostId) is not null,
+                    TimeSpan.FromSeconds(_options.Limits.IdleHostSweepSeconds),
+                    cancellationToken)
+                .ConfigureAwait(false);
+            if (idleHosts > 0)
+            {
+                _logger.LogInformation("Removed {Count} idle host(s)", idleHosts);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Idle-host cleanup failed");
+        }
+
         _limiters.Sweep();
     }
 
     /// <summary>Closes every host and client socket within a bounded budget.</summary>
-    public async Task ShutdownAsync(CancellationToken cancellationToken)
+    public async Task ShutdownAsync()
     {
         var hosts = _registry.Snapshot();
         _registry.Clear();
@@ -136,7 +158,8 @@ public sealed partial class RelayEndpoint
 
         try
         {
-            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
+            // The host token is already cancelled at this point; the drain gets its own 10 s budget.
+            await Task.WhenAll(tasks).WaitAsync(TimeSpan.FromSeconds(10), CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {

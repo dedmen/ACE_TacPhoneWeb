@@ -40,6 +40,9 @@ public sealed partial class RelayEndpoint
     /// <summary>
     /// A short, redacted preview for a bad frame log. Control frames can carry
     /// secrets (a malformed auth), so values of known credential fields are hidden.
+    /// Newlines become spaces and angle brackets are dropped — the rule
+    /// <c>fnc_notifyShow</c> applies to notification titles — so a frame cannot
+    /// forge log lines or smuggle markup into one.
     /// </summary>
     private static string PreviewFrame(string text, int max = 512)
     {
@@ -48,7 +51,8 @@ public sealed partial class RelayEndpoint
             return "(empty)";
         }
 
-        var redacted = SensitiveJsonValue.Replace(text, "\"$1\":\"<redacted>\"");
+        var sanitised = text.Replace("\n", " ").Replace("\r", " ").Replace("<", "").Replace(">", "");
+        var redacted = SensitiveJsonValue.Replace(sanitised, "\"$1\":\"<redacted>\"");
         return redacted.Length <= max
             ? redacted
             : redacted[..max] + $"… ({redacted.Length} chars)";

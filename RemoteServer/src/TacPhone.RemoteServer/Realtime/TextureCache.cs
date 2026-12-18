@@ -24,7 +24,7 @@ public sealed class TextureCache
     private readonly Dictionary<string, string> _entries = new(StringComparer.Ordinal);
     private readonly LinkedList<string> _lru = new();
     private readonly Dictionary<string, LinkedListNode<string>> _nodes = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, PendingTexture> _pending = new(StringComparer.Ordinal);
+    private readonly PendingCorrelations<PendingTexture> _pending = new();
 
     private readonly ILogger<TextureCache> _logger;
     private readonly long _maxTotalBytes;
@@ -52,29 +52,17 @@ public sealed class TextureCache
     public bool Enabled { get; }
 
     /// <summary>True while at least one forwarded texture request awaits its reply.</summary>
-    public bool HasPending
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _pending.Count > 0;
-            }
-        }
-    }
+    public bool HasPending => _pending.Count > 0;
 
     /// <summary>True when this peer already has a forwarded request under the key.</summary>
     public bool IsPending(string peerId, string requestKey)
     {
-        if (!Enabled || string.IsNullOrEmpty(peerId) || string.IsNullOrEmpty(requestKey))
+        if (!Enabled)
         {
             return false;
         }
 
-        lock (_gate)
-        {
-            return _pending.ContainsKey(PendingKey(peerId, requestKey));
-        }
+        return _pending.IsPending(peerId, requestKey);
     }
 
     /// <summary>
@@ -134,6 +122,16 @@ public sealed class TextureCache
 
         lock (_gate)
         {
+            // Decide the fit before erasing the previous entry: a reply that
+            // cannot be stored must not turn a storable hit into a miss.
+            if (payload.Length > _maxTotalBytes || _maxEntries <= 0)
+            {
+                _logger.LogDebug(
+                    "A texture reply ({Bytes} bytes) cannot fit TextureCache:MaxTotalBytes/MaxEntries and was not cached",
+                    payload.Length);
+                return;
+            }
+
             if (_entries.Remove(cacheKey, out var previous))
             {
                 _bytes -= previous.Length;
@@ -141,14 +139,6 @@ public sealed class TextureCache
                 {
                     _lru.Remove(previousNode);
                 }
-            }
-
-            if (payload.Length > _maxTotalBytes || _maxEntries <= 0)
-            {
-                _logger.LogDebug(
-                    "A texture reply ({Bytes} bytes) cannot fit TextureCache:MaxTotalBytes/MaxEntries and was not cached",
-                    payload.Length);
-                return;
             }
 
             _entries[cacheKey] = payload;
@@ -180,11 +170,8 @@ public sealed class TextureCache
             return;
         }
 
-        lock (_gate)
-        {
-            _pending[PendingKey(peerId, requestKey)] =
-                new PendingTexture(cacheKey, DateTimeOffset.UtcNow, peerId);
-        }
+        var now = DateTimeOffset.UtcNow;
+        _pending.Add(peerId, requestKey, new PendingTexture(cacheKey, now, peerId), now);
     }
 
     /// <summary>Removes and returns the cache key a reply belongs to.</summary>
@@ -192,21 +179,18 @@ public sealed class TextureCache
     {
         cacheKey = string.Empty;
 
-        if (!Enabled || string.IsNullOrEmpty(peerId) || string.IsNullOrEmpty(requestKey))
+        if (!Enabled)
         {
             return false;
         }
 
-        lock (_gate)
+        if (!_pending.TryTake(peerId, requestKey, out var pending))
         {
-            if (!_pending.Remove(PendingKey(peerId, requestKey), out var pending))
-            {
-                return false;
-            }
-
-            cacheKey = pending.CacheKey;
-            return true;
+            return false;
         }
+
+        cacheKey = pending.CacheKey;
+        return true;
     }
 
     /// <summary>Drops pending correlations for a disconnected browser; entries stay.</summary>
@@ -217,56 +201,11 @@ public sealed class TextureCache
             return;
         }
 
-        lock (_gate)
-        {
-            List<string>? doomed = null;
-            foreach (var (key, pending) in _pending)
-            {
-                if (string.Equals(pending.PeerId, peerId, StringComparison.Ordinal))
-                {
-                    (doomed ??= []).Add(key);
-                }
-            }
-
-            if (doomed is null)
-            {
-                return;
-            }
-
-            foreach (var key in doomed)
-            {
-                _pending.Remove(key);
-            }
-        }
+        _pending.DropPeer(peerId);
     }
 
     /// <summary>Forgets forwarded requests that never got a reply.</summary>
-    public void SweepPending(TimeSpan age)
-    {
-        var now = DateTimeOffset.UtcNow;
-
-        lock (_gate)
-        {
-            List<string>? doomed = null;
-            foreach (var (key, pending) in _pending)
-            {
-                if (now - pending.CreatedAt >= age)
-                {
-                    (doomed ??= []).Add(key);
-                }
-            }
-
-            if (doomed is null)
-            {
-                return;
-            }
-
-            foreach (var key in doomed)
-            {
-                _pending.Remove(key);
-            }
-        }
-    }
+    public void SweepPending(TimeSpan age) => _pending.Sweep(age);
 
     /// <summary>Counters for <c>/health</c>; taken atomically.</summary>
     public TextureCacheStats Snapshot()
@@ -276,8 +215,6 @@ public sealed class TextureCache
             return new TextureCacheStats(_entries.Count, _bytes, _hits, _misses, _evictions, _pending.Count);
         }
     }
-
-    private static string PendingKey(string peerId, string requestKey) => peerId + "\u0000" + requestKey;
 
     private readonly record struct PendingTexture(string CacheKey, DateTimeOffset CreatedAt, string PeerId);
 }

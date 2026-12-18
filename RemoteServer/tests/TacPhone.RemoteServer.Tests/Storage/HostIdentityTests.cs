@@ -112,11 +112,39 @@ public sealed class HostIdentityTests
         await using var db = await TempDatabase.CreateAsync();
         var (hostId, _) = await db.CreateHostAsync();
 
+        var before = (await db.Repository.GetHostAsync(hostId))!.LastSeenUtc;
+
         db.Clock.Advance(TimeSpan.FromMinutes(5));
         await db.Repository.TouchHostAsync(hostId);
 
-        // Touching is best effort: it must not throw and must keep the identity usable.
-        var again = await db.Repository.AuthenticateHostAsync(hostId, null, "test host");
-        Assert.True(CrockfordBase32.IsHostId(again.HostId));
+        var after = (await db.Repository.GetHostAsync(hostId))!.LastSeenUtc;
+        Assert.Equal(db.Clock.UnixSeconds, after);
+        Assert.Equal(before + 300, after);
+    }
+
+    [Fact]
+    public async Task ReAuthentication_WithANewLabelReplacesTheStoredOne()
+    {
+        await using var db = await TempDatabase.CreateAsync();
+        var (hostId, secret) = await db.CreateHostAsync("original host");
+
+        await db.Repository.AuthenticateHostAsync(hostId, secret, "renamed host");
+
+        var host = await db.Repository.GetHostAsync(hostId);
+        Assert.Equal("renamed host", host!.Label);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public async Task ReAuthentication_WithoutALabelKeepsTheStoredOne(string? label)
+    {
+        await using var db = await TempDatabase.CreateAsync();
+        var (hostId, secret) = await db.CreateHostAsync("original host");
+
+        await db.Repository.AuthenticateHostAsync(hostId, secret, label);
+
+        var host = await db.Repository.GetHostAsync(hostId);
+        Assert.Equal("original host", host!.Label);
     }
 }

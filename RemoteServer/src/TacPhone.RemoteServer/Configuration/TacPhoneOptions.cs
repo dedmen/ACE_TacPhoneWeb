@@ -152,6 +152,16 @@ public sealed class TacPhoneOptions
             problems.Add("TacPhone:Limits:MaxFrameBytes must be at least 1024.");
         }
 
+        if (Limits.MaxFirstFrameBytes < 256)
+        {
+            problems.Add("TacPhone:Limits:MaxFirstFrameBytes must be at least 256.");
+        }
+
+        if (Limits.MaxConcurrentConnections < 1)
+        {
+            problems.Add("TacPhone:Limits:MaxConcurrentConnections must be at least 1.");
+        }
+
         if (Limits.MaxClientsPerHost < 1)
         {
             problems.Add("TacPhone:Limits:MaxClientsPerHost must be at least 1.");
@@ -175,6 +185,11 @@ public sealed class TacPhoneOptions
         if (Limits.IdleTimeoutSeconds < 1)
         {
             problems.Add("TacPhone:Limits:IdleTimeoutSeconds must be at least 1.");
+        }
+
+        if (Limits.IdleHostSweepSeconds < 60)
+        {
+            problems.Add("TacPhone:Limits:IdleHostSweepSeconds must be at least 60.");
         }
 
         if (TerrainCache.MaxTotalBytes < 0)
@@ -247,7 +262,8 @@ public sealed class TacPhoneOptions
     public string Describe() =>
         $"bind={ListenUrl()} db={DatabasePath} log={(string.IsNullOrWhiteSpace(LogFile) ? "(disabled)" : LogFile)} " +
         $"publicBaseUrl={(string.IsNullOrWhiteSpace(PublicBaseUrl) ? "(derived)" : PublicBaseUrl)} " +
-        $"maxFrameBytes={Limits.MaxFrameBytes} maxClientsPerHost={Limits.MaxClientsPerHost} maxHosts={Limits.MaxHosts} " +
+        $"maxFrameBytes={Limits.MaxFrameBytes} maxFirstFrameBytes={Limits.MaxFirstFrameBytes} maxConcurrentConnections={Limits.MaxConcurrentConnections} " +
+        $"maxClientsPerHost={Limits.MaxClientsPerHost} maxHosts={Limits.MaxHosts} " +
         $"pairCodeTtl={Limits.PairCodeTtlSeconds}s maxShareTtl={Limits.MaxShareTtlSeconds}s idleTimeout={Limits.IdleTimeoutSeconds}s " +
         $"terrainCache={(TerrainCache.Enabled ? "on" : "off")} " +
         $"terrainCacheMaxBytes={TerrainCache.MaxTotalBytes} terrainCachePendingTimeout={TerrainCache.PendingTimeoutSeconds}s " +
@@ -276,6 +292,20 @@ public sealed class LimitsOptions
 {
     public long MaxFrameBytes { get; set; } = 32L * 1024 * 1024;
 
+    /// <summary>
+    /// Largest accepted first (handshake) control frame, before any
+    /// authentication. Handshake frames are tiny control JSON; the cap keeps an
+    /// unauthenticated peer from making the server buffer megabytes.
+    /// </summary>
+    public int MaxFirstFrameBytes { get; set; } = 4096;
+
+    /// <summary>
+    /// Cap on simultaneously accepted relay sockets (game hosts and browsers).
+    /// A connection beyond it is refused with a plain 503 before the WebSocket
+    /// accept, without any per-rejection work.
+    /// </summary>
+    public int MaxConcurrentConnections { get; set; } = 8192;
+
     public int MaxClientsPerHost { get; set; } = 64;
 
     public int MaxHosts { get; set; } = 5000;
@@ -289,6 +319,13 @@ public sealed class LimitsOptions
     public int AttachAttemptsPerMinutePerShare { get; set; } = 60;
 
     public int IdleTimeoutSeconds { get; set; } = 120;
+
+    /// <summary>
+    /// Hosts that have not authenticated for this long and are not online are
+    /// deleted by the maintenance sweep; the FK cascade removes their devices,
+    /// shares and pair codes.
+    /// </summary>
+    public int IdleHostSweepSeconds { get; set; } = 30 * 24 * 60 * 60;
 
     /// <summary><see cref="MaxFrameBytes"/> clamped to what a single buffer can hold.</summary>
     public int EffectiveMaxFrameBytes => (int)Math.Min(MaxFrameBytes, int.MaxValue);

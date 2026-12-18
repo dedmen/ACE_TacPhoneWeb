@@ -5,7 +5,7 @@ namespace ArmaServerSide.Transports
     /// produce these, so <see cref="WebSocketConnectionManager"/> and `SendTo`
     /// do not care which transport a client uses.
     /// </summary>
-    internal interface IClientTransport
+    internal interface IClientTransport : IDisposable
     {
         bool IsOpen { get; }
 

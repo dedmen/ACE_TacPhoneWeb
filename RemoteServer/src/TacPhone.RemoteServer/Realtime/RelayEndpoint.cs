@@ -38,6 +38,8 @@ public sealed partial class RelayEndpoint
     private readonly ILogger<RelayEndpoint> _logger;
 
     private long _lastCleanupUnix;
+    private int _terrainDisabledNoticeLogged;
+    private int _liveConnections;
 
     public RelayEndpoint(
         TacPhoneOptions options,
@@ -67,82 +69,105 @@ public sealed partial class RelayEndpoint
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var userAgent = context.Request.Headers.UserAgent.ToString();
-        var remoteIp = context.Connection.RemoteIpAddress;
-        var shareBaseUrl = _options.ResolveShareBaseUrl(context.Request);
-        var deviceLabel = LabelHelper.FromUserAgent(userAgent);
-
-        var webSocket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
-        var socket = new RelaySocket(webSocket, userAgent, _time, _logger);
-        socket.Start();
+        // Flood guard: refused before the WebSocket accept, so an over-cap peer
+        // costs no socket, no reader buffer and no log line.
+        if (Interlocked.Increment(ref _liveConnections) > _options.Limits.MaxConcurrentConnections)
+        {
+            Interlocked.Decrement(ref _liveConnections);
+            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+            return;
+        }
 
         try
         {
-            var reader = new RelayFrameReader(webSocket, _options.Limits.EffectiveMaxFrameBytes);
-            var first = await ReadFirstFrameAsync(reader, cancellationToken).ConfigureAwait(false);
+            var userAgent = context.Request.Headers.UserAgent.ToString();
+            var remoteIp = context.Connection.RemoteIpAddress;
+            var shareBaseUrl = _options.ResolveShareBaseUrl(context.Request);
+            var deviceLabel = LabelHelper.FromUserAgent(userAgent);
 
-            if (first is null)
+            var webSocket = await context.WebSockets.AcceptWebSocketAsync().ConfigureAwait(false);
+            var socket = new RelaySocket(webSocket, userAgent, _time, _logger);
+            socket.Start();
+
+            try
             {
-                return;
-            }
+                // The handshake frame is a tiny control JSON; only once it parsed
+                // does the peer earn the full application-frame cap.
+                var reader = new RelayFrameReader(
+                    webSocket,
+                    Math.Min(_options.Limits.MaxFirstFrameBytes, _options.Limits.EffectiveMaxFrameBytes));
+                var first = await ReadFirstFrameAsync(reader, cancellationToken).ConfigureAwait(false);
 
-            if (first.Value.TooLarge)
+                if (first is null)
+                {
+                    return;
+                }
+
+                if (first.Value.TooLarge)
+                {
+                    await SendErrorAndCloseAsync(socket, ErrorCodes.TooLarge, "first frame exceeds MaxFirstFrameBytes").ConfigureAwait(false);
+                    return;
+                }
+
+                if (first.Value.Closed)
+                {
+                    return;
+                }
+
+                if (first.Value.Type != WebSocketMessageType.Text)
+                {
+                    await SendErrorAndCloseAsync(socket, ErrorCodes.Proto, "expected a text control frame").ConfigureAwait(false);
+                    return;
+                }
+
+                var frame = ParseFirstFrame(Encoding.UTF8.GetString(first.Value.Payload));
+                if (frame is null)
+                {
+                    await SendErrorAndCloseAsync(socket, ErrorCodes.Proto, "expected a JSON control frame with a 't' field").ConfigureAwait(false);
+                    return;
+                }
+
+                reader.RaiseMaxBytes(_options.Limits.EffectiveMaxFrameBytes);
+
+                if (frame.Type == ControlTypes.Auth && string.Equals(frame.Role, "game", StringComparison.Ordinal))
+                {
+                    // Every text frame to the game is "RELAY:" + base64, including the
+                    // auth-ok and any error that follows.
+                    socket.UseGameTextFraming();
+                    await RunGameAsync(socket, reader, frame, shareBaseUrl, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                if (frame.Type == ControlTypes.Attach && string.Equals(frame.Role, "client", StringComparison.Ordinal))
+                {
+                    await RunClientAsync(socket, reader, frame, deviceLabel, remoteIp, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                await SendErrorAndCloseAsync(socket, ErrorCodes.Proto, "unknown first control frame").ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
             {
-                await SendErrorAndCloseAsync(socket, ErrorCodes.TooLarge, "first frame exceeds MaxFrameBytes").ConfigureAwait(false);
-                return;
+                // Server shutdown or a client that disappeared mid-handshake.
             }
-
-            if (first.Value.Closed)
+            catch (WebSocketException ex)
             {
-                return;
+                _logger.LogDebug(ex, "WebSocket session ended");
             }
-
-            if (first.Value.Type != WebSocketMessageType.Text)
+            catch (Exception ex)
             {
-                await SendErrorAndCloseAsync(socket, ErrorCodes.Proto, "expected a text control frame").ConfigureAwait(false);
-                return;
+                _logger.LogError(ex, "Relay session failed");
             }
-
-            var frame = ParseFirstFrame(Encoding.UTF8.GetString(first.Value.Payload));
-            if (frame is null)
+            finally
             {
-                await SendErrorAndCloseAsync(socket, ErrorCodes.Proto, "expected a JSON control frame with a 't' field").ConfigureAwait(false);
-                return;
+                await socket.CloseAsync("closed").ConfigureAwait(false);
+                socket.Dispose();
+                webSocket.Dispose();
             }
-
-            if (frame.Type == ControlTypes.Auth && string.Equals(frame.Role, "game", StringComparison.Ordinal))
-            {
-                // Every text frame to the game is "RELAY:" + base64, including the
-                // auth-ok and any error that follows.
-                socket.UseGameTextFraming();
-                await RunGameAsync(socket, reader, frame, shareBaseUrl, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-
-            if (frame.Type == ControlTypes.Attach && string.Equals(frame.Role, "client", StringComparison.Ordinal))
-            {
-                await RunClientAsync(socket, reader, frame, deviceLabel, remoteIp, cancellationToken).ConfigureAwait(false);
-                return;
-            }
-
-            await SendErrorAndCloseAsync(socket, ErrorCodes.Proto, "unknown first control frame").ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            // Server shutdown or a client that disappeared mid-handshake.
-        }
-        catch (WebSocketException ex)
-        {
-            _logger.LogDebug(ex, "WebSocket session ended");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Relay session failed");
         }
         finally
         {
-            await socket.CloseAsync("closed").ConfigureAwait(false);
-            webSocket.Dispose();
+            Interlocked.Decrement(ref _liveConnections);
         }
     }
 

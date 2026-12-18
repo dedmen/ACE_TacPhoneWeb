@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using TacPhone.RemoteServer.Realtime;
 
@@ -13,7 +12,7 @@ public sealed class TerrainRequestTests
     [Fact]
     public void TryParse_AcceptsTheTerrainRequestFrame()
     {
-        Assert.True(TerrainRequest.TryParse(Utf8(TerrainRequestJson), out var requestKey, out var configHash));
+        Assert.True(TerrainRequest.TryParse(TestText.Utf8(TerrainRequestJson), out var requestKey, out var configHash));
 
         Assert.Equal("nr7", requestKey);
         Assert.Equal(64, configHash.Length);
@@ -26,8 +25,8 @@ public sealed class TerrainRequestTests
             {"k":"nr7","d":{"config":{"flags":["a","b"],"size":2048,"world":"altis"},"c":"RequestTerrainSVG","a":"main"}}
             """;
 
-        Assert.True(TerrainRequest.TryParse(Utf8(TerrainRequestJson), out _, out var first));
-        Assert.True(TerrainRequest.TryParse(Utf8(reordered), out _, out var second));
+        Assert.True(TerrainRequest.TryParse(TestText.Utf8(TerrainRequestJson), out _, out var first));
+        Assert.True(TerrainRequest.TryParse(TestText.Utf8(reordered), out _, out var second));
 
         using var config = JsonDocument.Parse("""{"world":"altis","size":2048,"flags":["a","b"]}""");
         Assert.Equal(TerrainCache.ComputeConfigHash(config.RootElement), first);
@@ -41,7 +40,7 @@ public sealed class TerrainRequestTests
             {"k":"nr8","d":{"a":"main","c":"RequestTexture","path":"x.paa"}}
             """;
 
-        Assert.False(TerrainRequest.TryParse(Utf8(texture), out _, out _));
+        Assert.False(TerrainRequest.TryParse(TestText.Utf8(texture), out _, out _));
     }
 
     [Fact]
@@ -51,46 +50,46 @@ public sealed class TerrainRequestTests
             {"k":"nr7","d":{"a":"map","c":"RequestTerrainSVG","config":{"world":"altis"}}}
             """;
 
-        Assert.False(TerrainRequest.TryParse(Utf8(other), out _, out _));
+        Assert.False(TerrainRequest.TryParse(TestText.Utf8(other), out _, out _));
     }
 
     [Fact]
     public void TryParse_RejectsMissingOrNonStringKey()
     {
         Assert.False(TerrainRequest.TryParse(
-            Utf8("""{"d":{"a":"main","c":"RequestTerrainSVG","config":{"world":"altis"}}}"""), out _, out _));
+            TestText.Utf8("""{"d":{"a":"main","c":"RequestTerrainSVG","config":{"world":"altis"}}}"""), out _, out _));
 
         Assert.False(TerrainRequest.TryParse(
-            Utf8("""{"k":7,"d":{"a":"main","c":"RequestTerrainSVG","config":{"world":"altis"}}}"""), out _, out _));
+            TestText.Utf8("""{"k":7,"d":{"a":"main","c":"RequestTerrainSVG","config":{"world":"altis"}}}"""), out _, out _));
 
         Assert.False(TerrainRequest.TryParse(
-            Utf8("""{"k":"","d":{"a":"main","c":"RequestTerrainSVG","config":{"world":"altis"}}}"""), out _, out _));
+            TestText.Utf8("""{"k":"","d":{"a":"main","c":"RequestTerrainSVG","config":{"world":"altis"}}}"""), out _, out _));
     }
 
     [Fact]
     public void TryParse_RejectsMissingOrNonObjectConfig()
     {
         Assert.False(TerrainRequest.TryParse(
-            Utf8("""{"k":"nr7","d":{"a":"main","c":"RequestTerrainSVG"}}"""), out _, out _));
+            TestText.Utf8("""{"k":"nr7","d":{"a":"main","c":"RequestTerrainSVG"}}"""), out _, out _));
 
         Assert.False(TerrainRequest.TryParse(
-            Utf8("""{"k":"nr7","d":{"a":"main","c":"RequestTerrainSVG","config":[1,2]}}"""), out _, out _));
+            TestText.Utf8("""{"k":"nr7","d":{"a":"main","c":"RequestTerrainSVG","config":[1,2]}}"""), out _, out _));
     }
 
     [Fact]
     public void TryParse_RejectsNonObjectD()
     {
         Assert.False(TerrainRequest.TryParse(
-            Utf8("""{"k":"nr7","d":"RequestTerrainSVG"}"""), out _, out _));
+            TestText.Utf8("""{"k":"nr7","d":"RequestTerrainSVG"}"""), out _, out _));
     }
 
     [Fact]
     public void TryParse_RejectsMalformedFrames()
     {
         Assert.False(TerrainRequest.TryParse(ReadOnlySpan<byte>.Empty, out _, out _));
-        Assert.False(TerrainRequest.TryParse(Utf8("not json"), out _, out _));
-        Assert.False(TerrainRequest.TryParse(Utf8("[]"), out _, out _));
-        Assert.False(TerrainRequest.TryParse(Utf8(TerrainRequestJson + "{}"), out _, out _));
+        Assert.False(TerrainRequest.TryParse(TestText.Utf8("not json"), out _, out _));
+        Assert.False(TerrainRequest.TryParse(TestText.Utf8("[]"), out _, out _));
+        Assert.False(TerrainRequest.TryParse(TestText.Utf8(TerrainRequestJson + "{}"), out _, out _));
     }
 
     [Fact]
@@ -105,41 +104,32 @@ public sealed class TerrainRequestTests
         Assert.Equal(2, document.RootElement.EnumerateObject().Count());
     }
 
-    [Fact]
-    public void TryReadReply_ExtractsTheStringPayload()
-    {
-        Assert.True(TerrainRequest.TryReadReply(Utf8("""{"k":"nr7","d":"H4sIAAAA"}"""), out var requestKey, out var data));
+    // The terrain reader passes an empty string through; the file and texture
+    // readers report no data, which the shared scenario table pins.
+    public static IEnumerable<object[]> TryReadReplyScenarios =>
+        SharedReplyScenarios.For("nr7", emptyStringData: string.Empty);
 
-        Assert.Equal("nr7", requestKey);
-        Assert.Equal("H4sIAAAA", data);
+    [Theory]
+    [MemberData(nameof(TryReadReplyScenarios))]
+    public void TryReadReply_HandlesTheSharedScenarios(string json, bool ok, string? expectedKey, string? expectedData)
+    {
+        Assert.Equal(ok, TerrainRequest.TryReadReply(TestText.Utf8(json), out var requestKey, out var data));
+        Assert.Equal(expectedKey, requestKey);
+        Assert.Equal(expectedData, data);
     }
 
     [Fact]
-    public void TryReadReply_ReturnsNullForANonStringPayload()
+    public void TryReadReply_TreatsAChunkObjectAsADatalessReply()
     {
-        // The frame is still a valid reply and must consume the pending entry;
-        // only a string `d` is ever cached.
-        Assert.True(TerrainRequest.TryReadReply(Utf8("""{"k":"nr7","d":42}"""), out var numericKey, out var numeric));
-        Assert.Equal("nr7", numericKey);
-        Assert.Null(numeric);
-
+        // A chunk is an object too; the reply reader consumes it without data so
+        // the terrain pending map can hand it to TryReadChunk.
         Assert.True(TerrainRequest.TryReadReply(
-            Utf8("""{"k":"nr7","d":{"ok":false,"error":"boom"}}"""), out var objectKey, out var error));
-        Assert.Equal("nr7", objectKey);
-        Assert.Null(error);
+            TestText.Utf8("""{"k":"nr7","d":{"a":"main","c":"ReplyRequestTerrainSVG","index":0,"count":1,"part":0,"parts":1,"width":1,"height":1,"data":"x"}}"""),
+            out var key,
+            out var data));
 
-        // An empty string is still a string; it parses but is never cached.
-        Assert.True(TerrainRequest.TryReadReply(Utf8("""{"k":"nr7","d":""}"""), out var emptyKey, out var empty));
-        Assert.Equal("nr7", emptyKey);
-        Assert.Equal(string.Empty, empty);
-    }
-
-    [Fact]
-    public void TryReadReply_RejectsMissingKey()
-    {
-        Assert.False(TerrainRequest.TryReadReply(Utf8("""{"d":"H4sIAAAA"}"""), out _, out _));
-        Assert.False(TerrainRequest.TryReadReply(Utf8("""{"k":null,"d":"H4sIAAAA"}"""), out _, out _));
-        Assert.False(TerrainRequest.TryReadReply(ReadOnlySpan<byte>.Empty, out _, out _));
+        Assert.Equal("nr7", key);
+        Assert.Null(data);
     }
 
     // ----------------------------------------------------------- chunk frames
@@ -152,7 +142,7 @@ public sealed class TerrainRequestTests
              "part":1,"parts":3,"name":"Layer 3","width":2048,"height":2048,"data":"H4sIAAAA","last":false}}
             """;
 
-        Assert.True(TerrainRequest.TryReadChunk(Utf8(frame), out var key, out var chunk));
+        Assert.True(TerrainRequest.TryReadChunk(TestText.Utf8(frame), out var key, out var chunk));
 
         Assert.Equal("nr7", key);
         Assert.Equal(2, chunk.Index);
@@ -174,7 +164,7 @@ public sealed class TerrainRequestTests
              "width":512,"height":256,"data":"H4sIAAAA"}}
             """;
 
-        Assert.True(TerrainRequest.TryReadChunk(Utf8(frame), out _, out var chunk));
+        Assert.True(TerrainRequest.TryReadChunk(TestText.Utf8(frame), out _, out var chunk));
 
         Assert.Equal(0, chunk.Part);
         Assert.Equal(1, chunk.Parts);
@@ -188,7 +178,7 @@ public sealed class TerrainRequestTests
             {"k":"nr7","d":{"a":"main","c":"ReplyRequestTerrainSVG","uid":12,"error":"no terrain"}}
             """;
 
-        Assert.True(TerrainRequest.TryReadChunk(Utf8(frame), out var key, out var chunk));
+        Assert.True(TerrainRequest.TryReadChunk(TestText.Utf8(frame), out var key, out var chunk));
 
         Assert.Equal("nr7", key);
         Assert.Equal("no terrain", chunk.Error);
@@ -289,8 +279,6 @@ public sealed class TerrainRequestTests
     private static bool TryChunk(string d, bool withKey = true)
     {
         var frame = withKey ? $$"""{"k":"nr7","d":{{d}}}""" : $$"""{"d":{{d}}}""";
-        return TerrainRequest.TryReadChunk(Utf8(frame), out _, out _);
+        return TerrainRequest.TryReadChunk(TestText.Utf8(frame), out _, out _);
     }
-
-    private static byte[] Utf8(string json) => Encoding.UTF8.GetBytes(json);
 }

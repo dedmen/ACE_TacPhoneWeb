@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using TacPhone.RemoteServer.Realtime;
 
@@ -13,22 +12,26 @@ public sealed class FileRequestTests
     [Fact]
     public void TryParse_AcceptsAValidRequest()
     {
-        Assert.True(FileRequest.TryParse(Utf8(RequestJson), out var requestKey, out var path));
+        Assert.True(FileRequest.TryParse(TestText.Utf8(RequestJson), out var requestKey, out var path));
 
         Assert.Equal("nr8", requestKey);
         Assert.Equal(@"a\b.js", path);
     }
 
     [Fact]
-    public void NormalizePath_MatchesTheCacheConvention()
+    public void TryParse_AcceptsAStringtablePath()
     {
-        Assert.Equal(@"a\b.js", FileRequest.NormalizePath(@"\a\b.js"));
-        Assert.Equal(@"a\b.js", FileRequest.NormalizePath("a/b.js"));
-        Assert.Equal(@"a\b.js", FileRequest.NormalizePath(@"A\B.JS"));
+        Assert.True(FileRequest.TryParse(
+            TestText.Utf8("""{"k":"nr8","d":{"a":"main","c":"GetFile","path":"a/stringtable.xml"}}"""),
+            out var requestKey,
+            out var path));
+
+        Assert.Equal("nr8", requestKey);
+        Assert.Equal(@"a\stringtable.xml", path);
     }
 
     [Fact]
-    public void TryParse_RejectsNonJavaScriptPaths()
+    public void TryParse_RejectsPathsOtherThanJavaScriptAndXml()
     {
         Assert.False(TryParse("""{"a":"main","c":"GetFile","path":"a/b.paa"}"""));
         Assert.False(TryParse("""{"a":"main","c":"GetFile","path":"a/b.json"}"""));
@@ -55,52 +58,30 @@ public sealed class FileRequestTests
     public void TryParse_RejectsMalformedFrames()
     {
         Assert.False(FileRequest.TryParse(ReadOnlySpan<byte>.Empty, out _, out _));
-        Assert.False(FileRequest.TryParse(Utf8("not json"), out _, out _));
-        Assert.False(FileRequest.TryParse(Utf8("[]"), out _, out _));
-        Assert.False(FileRequest.TryParse(Utf8("""{"k":"nr8","d":"GetFile"}"""), out _, out _));
-        Assert.False(FileRequest.TryParse(Utf8("""{"d":{"a":"main","c":"GetFile","path":"a.js"}}"""), out _, out _));
-        Assert.False(FileRequest.TryParse(Utf8(RequestJson + "{}"), out _, out _));
+        Assert.False(FileRequest.TryParse(TestText.Utf8("not json"), out _, out _));
+        Assert.False(FileRequest.TryParse(TestText.Utf8("[]"), out _, out _));
+        Assert.False(FileRequest.TryParse(TestText.Utf8("""{"k":"nr8","d":"GetFile"}"""), out _, out _));
+        Assert.False(FileRequest.TryParse(TestText.Utf8("""{"d":{"a":"main","c":"GetFile","path":"a.js"}}"""), out _, out _));
+        Assert.False(FileRequest.TryParse(TestText.Utf8(RequestJson + "{}"), out _, out _));
     }
 
-    [Fact]
-    public void TryReadReply_ExtractsANonEmptyString()
+    public static IEnumerable<object[]> TryReadReplyScenarios =>
+        SharedReplyScenarios.For("nr8", emptyStringData: null);
+
+    [Theory]
+    [MemberData(nameof(TryReadReplyScenarios))]
+    public void TryReadReply_HandlesTheSharedScenarios(string json, bool ok, string? expectedKey, string? expectedData)
     {
-        Assert.True(FileRequest.TryReadReply(Utf8("""{"k":"nr8","d":"console.log(1);"}"""), out var requestKey, out var data));
-
-        Assert.Equal("nr8", requestKey);
-        Assert.Equal("console.log(1);", data);
-    }
-
-    [Fact]
-    public void TryReadReply_ClearsTheKeyWithoutDataForAnErrorReply()
-    {
-        Assert.True(FileRequest.TryReadReply(
-            Utf8("""{"k":"nr8","d":{"ok":false,"error":"missing"}}"""), out var objectKey, out var objectData));
-        Assert.Equal("nr8", objectKey);
-        Assert.Null(objectData);
-
-        Assert.True(FileRequest.TryReadReply(Utf8("""{"k":"nr8","d":""}"""), out var emptyKey, out var empty));
-        Assert.Equal("nr8", emptyKey);
-        Assert.Null(empty);
-
-        Assert.True(FileRequest.TryReadReply(Utf8("""{"k":"nr8","d":42}"""), out _, out var numeric));
-        Assert.Null(numeric);
-    }
-
-    [Fact]
-    public void TryReadReply_RejectsMissingKeyOrD()
-    {
-        Assert.False(FileRequest.TryReadReply(Utf8("""{"d":"payload"}"""), out _, out _));
-        Assert.False(FileRequest.TryReadReply(Utf8("""{"k":7,"d":"payload"}"""), out _, out _));
-        Assert.False(FileRequest.TryReadReply(Utf8("""{"k":"nr8"}"""), out _, out _));
-        Assert.False(FileRequest.TryReadReply(ReadOnlySpan<byte>.Empty, out _, out _));
+        Assert.Equal(ok, FileRequest.TryReadReply(TestText.Utf8(json), out var requestKey, out var data));
+        Assert.Equal(expectedKey, requestKey);
+        Assert.Equal(expectedData, data);
     }
 
     [Fact]
     public void TryReadReply_RejectsATerrainChunkObject()
     {
         Assert.False(FileRequest.TryReadReply(
-            Utf8("""{"k":"nr8","d":{"a":"main","c":"ReplyRequestTerrainSVG","index":0,"count":1,"part":0,"parts":1,"width":1,"height":1,"data":"x"}}"""),
+            TestText.Utf8("""{"k":"nr8","d":{"a":"main","c":"ReplyRequestTerrainSVG","index":0,"count":1,"part":0,"parts":1,"width":1,"height":1,"data":"x"}}"""),
             out _,
             out _));
     }
@@ -117,7 +98,5 @@ public sealed class FileRequestTests
     }
 
     private static bool TryParse(string d) =>
-        FileRequest.TryParse(Utf8($$"""{"k":"nr8","d":{{d}}}"""), out _, out _);
-
-    private static byte[] Utf8(string json) => Encoding.UTF8.GetBytes(json);
+        FileRequest.TryParse(TestText.Utf8($$"""{"k":"nr8","d":{{d}}}"""), out _, out _);
 }

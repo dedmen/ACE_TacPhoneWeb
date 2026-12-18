@@ -97,6 +97,62 @@ public sealed partial class RemoteRepository
 
     // ---------------------------------------------------------- maintenance
 
+    /// <summary>
+    /// Deletes hosts that have not authenticated for <paramref name="idleFor"/>
+    /// and are not online according to <paramref name="isOnline"/>; the FK
+    /// cascade removes their devices, shares and pair codes. Runs under the
+    /// single-writer gate, so a reconnect cannot authenticate between the
+    /// selection and the delete.
+    /// </summary>
+    public Task<int> DeleteIdleHostsAsync(
+        Func<string, bool> isOnline,
+        TimeSpan idleFor,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(isOnline);
+
+        return ExecuteAsync(async (connection, token) =>
+        {
+            var cutoff = Now() - (long)idleFor.TotalSeconds;
+
+            var candidates = new List<string>();
+            await using (var select = connection.CreateCommand())
+            {
+                select.CommandText =
+                    "SELECT host_id FROM hosts WHERE COALESCE(last_seen_utc, created_utc) < $cutoff;";
+                AddInt64(select, "$cutoff", cutoff);
+
+                await using var reader = await select.ExecuteReaderAsync(token).ConfigureAwait(false);
+                while (await reader.ReadAsync(token).ConfigureAwait(false))
+                {
+                    candidates.Add(reader.GetString(0));
+                }
+            }
+
+            var doomed = candidates.Where(id => !isOnline(id)).ToList();
+            if (doomed.Count == 0)
+            {
+                return 0;
+            }
+
+            await using var transaction =
+                (SqliteTransaction)await connection.BeginTransactionAsync(token).ConfigureAwait(false);
+
+            var deleted = 0;
+            foreach (var hostId in doomed)
+            {
+                await using var delete = connection.CreateCommand();
+                delete.Transaction = transaction;
+                delete.CommandText = "DELETE FROM hosts WHERE host_id = $host;";
+                AddText(delete, "$host", hostId);
+                deleted += await delete.ExecuteNonQueryAsync(token).ConfigureAwait(false);
+            }
+
+            await transaction.CommitAsync(token).ConfigureAwait(false);
+            return deleted;
+        }, ct);
+    }
+
     public Task<int> DeleteExpiredAsync(CancellationToken ct = default)
     {
         return ExecuteAsync(async (connection, token) =>

@@ -49,7 +49,7 @@ public sealed class RelayMaintenanceService : BackgroundService
     {
         try
         {
-            await _endpoint.ShutdownAsync(cancellationToken).ConfigureAwait(false);
+            await _endpoint.ShutdownAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {

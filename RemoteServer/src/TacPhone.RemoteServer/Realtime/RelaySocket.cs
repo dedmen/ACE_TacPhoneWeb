@@ -10,7 +10,7 @@ namespace TacPhone.RemoteServer.Realtime;
 /// block a relay route or a registry lock. A peer that fills the queue is
 /// treated as a slow consumer and aborted.
 /// </summary>
-public sealed class RelaySocket
+public sealed class RelaySocket : IDisposable
 {
     /// <summary>Prefix of every text frame the relay sends to the game socket.</summary>
     public const string GameTextPrefix = "RELAY:";
@@ -184,6 +184,15 @@ public sealed class RelaySocket
         _writerFinished.TrySetResult();
     }
 
+    /// <summary>
+    /// Releases the writer's cancellation source. Call once the session is
+    /// over: <see cref="CloseAsync"/> has waited for (or aborted) the writer.
+    /// </summary>
+    public void Dispose()
+    {
+        _writerCts.Dispose();
+    }
+
     private bool TryEnqueue(OutboundMessage message)
     {
         if (IsClosing)
@@ -194,6 +203,12 @@ public sealed class RelaySocket
         if (_outbound.Writer.TryWrite(message))
         {
             return true;
+        }
+
+        // A failed write once the close completed the channel is not a slow consumer.
+        if (IsClosing)
+        {
+            return false;
         }
 
         _logger.LogWarning("Dropping a relay peer: outbound queue is full (slow consumer)");

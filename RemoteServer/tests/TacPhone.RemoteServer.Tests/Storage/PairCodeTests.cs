@@ -90,4 +90,50 @@ public sealed class PairCodeTests
 
         Assert.Null(await db.Repository.ConsumePairCodeAsync(code));
     }
+
+    [Fact]
+    public async Task Refund_MakesASpentCodeUsableAgain()
+    {
+        await using var db = await TempDatabase.CreateAsync();
+        var (hostId, _) = await db.CreateHostAsync();
+        var code = NewCode();
+
+        await db.Repository.CreatePairCodeAsync(hostId, code, db.Clock.UnixSeconds + 300);
+
+        Assert.Equal(hostId, await db.Repository.ConsumePairCodeAsync(code));
+        Assert.True(await db.Repository.RefundPairCodeAsync(code));
+
+        Assert.Equal(hostId, await db.Repository.FindPairCodeHostAsync(code));
+        Assert.Equal(hostId, await db.Repository.ConsumePairCodeAsync(code));
+    }
+
+    [Fact]
+    public async Task Refund_ReturnsFalseForAnUnspentOrUnknownCode()
+    {
+        await using var db = await TempDatabase.CreateAsync();
+        var (hostId, _) = await db.CreateHostAsync();
+        var code = NewCode();
+
+        await db.Repository.CreatePairCodeAsync(hostId, code, db.Clock.UnixSeconds + 300);
+
+        Assert.False(await db.Repository.RefundPairCodeAsync(code));
+        Assert.False(await db.Repository.RefundPairCodeAsync(NewCode()));
+    }
+
+    [Fact]
+    public async Task Refund_DoesNotReviveAnExpiredCode()
+    {
+        await using var db = await TempDatabase.CreateAsync();
+        var (hostId, _) = await db.CreateHostAsync();
+        var code = NewCode();
+
+        await db.Repository.CreatePairCodeAsync(hostId, code, db.Clock.UnixSeconds + 60);
+        Assert.Equal(hostId, await db.Repository.ConsumePairCodeAsync(code));
+
+        db.Clock.Advance(TimeSpan.FromSeconds(61));
+
+        Assert.True(await db.Repository.RefundPairCodeAsync(code));
+        Assert.Null(await db.Repository.FindPairCodeHostAsync(code));
+        Assert.Null(await db.Repository.ConsumePairCodeAsync(code));
+    }
 }

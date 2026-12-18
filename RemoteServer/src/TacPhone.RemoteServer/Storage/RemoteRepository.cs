@@ -58,6 +58,17 @@ public sealed partial class RemoteRepository
             return await CreateHostAsync(connection, label, now, token).ConfigureAwait(false);
         }, ct);
 
+    /// <summary>
+    /// Reads one host row (id, label, created/last-seen); <c>null</c> when the
+    /// id is unknown.
+    /// </summary>
+    public Task<HostRecord?> GetHostAsync(string hostId, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostId);
+
+        return ExecuteAsync((connection, token) => ReadHostAsync(connection, hostId, token), ct);
+    }
+
     public Task TouchHostAsync(string hostId, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(hostId);

@@ -6,9 +6,10 @@ panel, the in-game relay hub, pairing codes / share links, or the public server.
 The production relay client is Arma's native `webRequest` WebSocket, driven from
 SQF. The relay is **WebSocket only**: one outbound `wss://` from the game, no
 WebRTC, no TURN, no port forwarding. Direct LAN access
-(`https://<lan-ip>:8001/`) is a **debug-only** extension path. Plans for a
-peer-to-peer transport live at the workspace root:
-`tacphone-remote-p2p-future.md`; the native-WebSocket decision is recorded in
+(`https://<lan-ip>:8001/`) is a **debug-only** extension path. The relay
+design is archived in `plans/completed/tacphone-remote-relay.md`; plans for a
+peer-to-peer transport live in `plans/tacphone-remote-p2p-future.md`; the
+native-WebSocket decision is recorded in
 `plans/completed/tacphone-native-websocket-future.md`.
 
 ## Topology
@@ -33,9 +34,21 @@ Web UI (`ACE_TacPhone_Main/src/Backend/RelayManager.ts`, owned by
 
 The game opens the outbound socket only when the in-game **Remote Access** panel
 is opened. It stays connected until `Stop` or mission end. WebSocket handles are
-not serializable, so the handle is null after a save/load; the next `Forward`
-reports `lost`, and the hub clears the old peers and reconnects (or returns to
-`idle` after `Stop`).
+not serializable, so the handle is null after a save/load; the hub notices on its
+own reconnect timeout and reconnects (or returns to `idle` after `Stop`).
+
+**Never test a relay handle with `isNull`/`scriptDone`.** A `webRequest` handle is
+a promise that resolves when the websocket is *established*, so both read `true`
+for a perfectly healthy connection and carry no liveness information. Measured on
+2026-12-17: a live `wss` handle reports `typeName "SCRIPT"`, `isNull true` once
+established, and `isEqualType scriptNull` **false** (a `spawn`ed script reports
+`true`, so that is not a handle test either). The only reliable discriminator is
+the `"gone"` sentinel that `onWebsocketLost` parks in `localNamespace`:
+`_handle isEqualType ""` means "no handle", anything else means "a handle". Guarding
+`Forward` with `isNull` made every healthy socket look dead, so the hub looped
+`Start` → `Forward(auth)` → `lost` about once a second forever (300 generations in
+two minutes) and `_closeRelay` leaked a socket per cycle because its `!isNull` was
+never true. Use `onWebsocketLost` as the loss signal and the sentinel as the state.
 
 ## Files
 
@@ -110,8 +123,10 @@ before comparing. The native relay path does not use the extension at all.
 - First arm: the relay issues `hostId` + secret, stored as opaque JSON in
   `profileNamespace` under `ace_tacphone_remoteIdentity`.
 - One-time code: 10 chars `XXXX-XXXX-XX`, 120 s, single use. URL
-  `https://<host>/#p=<code>`. When the relay consumes it for an attach it sends
-  `code-used`; the hub updates the panel.
+  `https://<host>/#p=<code>`. The relay sends `code-used` to the hub only once
+  the attach actually succeeded; an attach that fails after the consume (host
+  offline, host full, storage error) refunds the code, so the same code can be
+  retried until its TTL. The hub updates the panel on `code-used`.
 - Share link: 16-char key, TTL 15 min / 1 h / 4 h / 8 h / 24 h. Exactly one
   active share per host; creating a new one deletes the old one and disconnects
   its devices. URL `https://<host>/#s=<key>`. The hub keeps the key across a
@@ -137,6 +152,15 @@ before comparing. The native relay path does not use the extension at all.
   it is not part of the app-facing contract.
 - The share key/code is a bearer capability for the whole phone. Only render it
   in the panel; no HUD/startup toasts.
+- A paired peer is fully trusted: once a device has consumed a pairing code or
+  holds a share key, it *is* the phone, and app commands (`GetFile`,
+  `GetPlayerPos`, `GetGameInfo`, `GetLayout`/`SaveLayout`, `Notify.Show`) are
+  reachable exactly as from the in-game page. The local/remote split
+  (`ACE_TACPHONE_LOCAL_ONLY`, the hub blocklist) governs hub control
+  (`RemoteAccess.*`), debug commands and unpaired LAN clients — it is not an
+  app-command boundary. Maintainer ruling 2026-12-17; the fresh-eyes audit's
+  "unguarded main commands for relay peers" finding (a3 P1) was closed by
+  design on this basis.
 - Relay traffic is plaintext at the server (TLS ends in nginx).
 - There is deliberately **no `GetFile` allowlist**: only packed game/mod files
   are readable, and those are public.
@@ -177,8 +201,9 @@ relay, not from the static host; the relay answers repeat requests from its
   open it in a second browser; revoke and confirm both drop.
 - Native relay: connect/auth succeed from a release build without the DLL,
   reconnect after a forced drop returns to online with backoff, and a save/load
-  leaves the handle null; the next `Forward` reports lost and the hub
-  clears/reconnects (or returns to idle after `Stop`).
+  leaves the handle null; the hub recovers on its reconnect timeout and clears
+  the old peers (or returns to idle after `Stop`). Do not assert an immediate
+  `lost` here — see the `isNull` rule above, which rules that signal out.
 - Automated: `npm run test:host -- --scenario remote-access` starts the relay,
   mints a share link, connects real relay clients, verifies they reach the game
   and checks dead-peer cleanup. Relay clients go through the in-game hub; LAN
@@ -203,6 +228,10 @@ relay, not from the static host; the relay answers repeat requests from its
 
 - The server enforces `proto: 1` on the first frame, serves `index.html` for
   unknown paths (hash-routed UI), and clamps shares to `[60, 86400]` seconds.
+  Flood guards: `/ws` beyond `Limits:MaxConcurrentConnections` (default 8192)
+  is refused with a plain 503 before the accept, and the unauthenticated first
+  frame is capped at `Limits:MaxFirstFrameBytes` (default 4 KiB) until it
+  parsed, after which the full `MaxFrameBytes` applies.
 - Share keys are stored as hashes only. The hub keeps its key across a relay
   reconnect so the in-game panel can still show the URL; a fresh game process
   cannot recover an old share and must mint a new one.
@@ -214,7 +243,9 @@ relay, not from the static host; the relay answers repeat requests from its
   game host session plus a global payload pool keyed by the SHA-256 of the
   combined payload content. A current host streams one frame per compressed layer
   part (`ReplyRequestTerrainSVG`, indexed by `index`/`part`); the relay buffers
-  them per `(peer, request key)`, combines them into one canonical
+  them per `(peer, request key)` — a transfer is admitted only while the cache
+  has headroom and then always completes, because dropping it mid-way would
+  strand the buffered parts — combines them into one canonical
   `{width,height,layers:[{name,data}]}` entry, pins the host and re-emits the
   layer frames. Legacy whole-SVG string replies are still cached and forwarded as
   one frame. The request config is not a cache key; the pin stores its hash only to

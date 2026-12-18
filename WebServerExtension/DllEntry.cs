@@ -81,6 +81,11 @@ namespace ArmaServerSide
                         if (!int.TryParse(Marshal.PtrToStringUTF8(args[0]), out var port) || port <= 0 || port > 65535)
                             return WriteOutput(output, outputSize, "ERROR: invalid port");
 
+                        // Without the game callback every GetFile/Request/Disconnect would fail;
+                        // refuse cleanly instead of starting a dead server (and keep the old one).
+                        if (callback is null)
+                            return WriteOutput(output, outputSize, "ERROR: extension callback not registered");
+
                         if (_webServer != null)
                         {
                             _remoteAccess?.Stop();
@@ -112,6 +117,21 @@ namespace ArmaServerSide
 
                             return WriteOutput(output, outputSize, $"ERROR: {ex.Message}");
                         }
+
+                        return WriteOutput(output, outputSize, "OK");
+                    }
+                    case "StopServer":
+                    {
+                        // Graceful teardown for the mission-ended handler. Idempotent:
+                        // a host that never started (or already stopped) is a no-op,
+                        // so SQF can always call it without tracking the state.
+                        if (_webServer == null)
+                            return WriteOutput(output, outputSize, "OK");
+
+                        _remoteAccess?.Stop();
+                        _remoteAccess = null;
+                        _webServer.Stop();
+                        _webServer = null;
 
                         return WriteOutput(output, outputSize, "OK");
                     }

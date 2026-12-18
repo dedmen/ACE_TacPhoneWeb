@@ -34,11 +34,10 @@ public sealed class TerrainCache
     private readonly Dictionary<string, PayloadEntry> _payloads = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HostPin> _pins = new(StringComparer.Ordinal);
 
-    private readonly object _pendingGate = new();
-    private readonly Dictionary<string, PendingTransfer> _pending = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<string>> _pendingPeers = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, List<string>> _pendingHosts = new(StringComparer.Ordinal);
-    private DateTimeOffset _oldestPendingCreatedAt;
+    // The chunk buffer (TryAddChunk) holds the gate around several
+    // correlation calls; onRemove keeps the buffered-byte total in step,
+    // including when a reused key replaces a transfer.
+    private readonly PendingCorrelations<PendingTransfer> _pending;
     private long _pendingBytes;
 
     private readonly ILogger<TerrainCache> _logger;
@@ -47,11 +46,16 @@ public sealed class TerrainCache
     private long _bytes;
     private long _hits;
     private long _misses;
+    private int _disabledNoticeLogged;
 
     public TerrainCache(TacPhoneOptions options, ILogger<TerrainCache> logger)
     {
         ArgumentNullException.ThrowIfNull(options);
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+
+        _pending = new PendingCorrelations<PendingTransfer>(
+            meta => meta.HostId,
+            onRemove: transfer => _pendingBytes -= transfer.Bytes);
 
         var terrain = options.TerrainCache ?? new TerrainCacheOptions();
         Enabled = terrain.Enabled;
@@ -62,16 +66,7 @@ public sealed class TerrainCache
     public bool Enabled { get; }
 
     /// <summary>True while at least one forwarded terrain request awaits its reply.</summary>
-    public bool HasPending
-    {
-        get
-        {
-            lock (_pendingGate)
-            {
-                return _pending.Count > 0;
-            }
-        }
-    }
+    public bool HasPending => _pending.Count > 0;
 
     // ---------------------------------------------------------------- hashes
 
@@ -176,21 +171,24 @@ public sealed class TerrainCache
 
         if (!Enabled)
         {
-            _logger.LogInformation(
-                "Terrain cache miss for host {HostId}: TacPhone:TerrainCache:Enabled is false",
-                hostId);
+            // A frequent request would spam the log; notice it once per process.
+            if (Interlocked.Exchange(ref _disabledNoticeLogged, 1) == 0)
+            {
+                _logger.LogInformation(
+                    "Terrain cache is disabled (TacPhone:TerrainCache:Enabled is false)");
+            }
             return false;
         }
 
         if (string.IsNullOrEmpty(hostId))
         {
-            _logger.LogInformation("Terrain cache miss: the request has no host id");
+            _logger.LogDebug("Terrain cache miss: the request has no host id");
             return false;
         }
 
         if (string.IsNullOrEmpty(configHash))
         {
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "Terrain cache miss for host {HostId}: the request has no config hash",
                 hostId);
             return false;
@@ -228,14 +226,14 @@ public sealed class TerrainCache
 
         if (hit)
         {
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "Terrain cache hit for host {HostId}: {Bytes} payload bytes",
                 hostId,
                 hitBytes);
         }
         else
         {
-            _logger.LogInformation(
+            _logger.LogDebug(
                 "Terrain cache miss for host {HostId}: {Reason}",
                 hostId,
                 missReason);
@@ -318,18 +316,7 @@ public sealed class TerrainCache
             }
         }
 
-        lock (_pendingGate)
-        {
-            if (_pendingHosts.TryGetValue(hostId, out var keys))
-            {
-                _pendingHosts.Remove(hostId);
-
-                foreach (var key in keys)
-                {
-                    RemovePendingLocked(key);
-                }
-            }
-        }
+        _pending.DropSecondary(hostId);
     }
 
     private void ReleaseLocked(string contentHash)
@@ -350,8 +337,15 @@ public sealed class TerrainCache
 
     // --------------------------------------------------------------- pending
 
-    /// <summary>Records a forwarded request so its reply can be pinned.</summary>
-    public void AddPending(string peerId, string requestKey, string hostId, string configHash)
+    /// <summary>
+    /// Records a forwarded request so its reply can be pinned. Returns false —
+    /// and records nothing — when the cache has no headroom left: the reply is
+    /// then forwarded untouched instead. The budget is applied once here, at
+    /// admission, because a transfer that did start is always allowed to
+    /// complete; dropping it mid-way would strand the parts already buffered
+    /// and the browser would never get a whole reply.
+    /// </summary>
+    public bool AddPending(string peerId, string requestKey, string hostId, string configHash)
     {
         if (!Enabled ||
             string.IsNullOrEmpty(peerId) ||
@@ -359,29 +353,30 @@ public sealed class TerrainCache
             string.IsNullOrEmpty(hostId) ||
             string.IsNullOrEmpty(configHash))
         {
-            return;
+            return false;
         }
 
-        lock (_pendingGate)
+        // A read-only heuristic: concurrent admissions may briefly overshoot by
+        // one transfer, and Pin still refuses to pool an over-budget payload.
+        if (Volatile.Read(ref _bytes) + _pendingBytes >= _maxBytes)
         {
-            SetPendingLocked(
-                PendingKey(peerId, requestKey),
-                new PendingTransfer(peerId, hostId, configHash, DateTimeOffset.UtcNow));
+            return false;
         }
+
+        var now = DateTimeOffset.UtcNow;
+        _pending.Add(peerId, requestKey, new PendingTransfer(peerId, hostId, configHash, now), now);
+        return true;
     }
 
     /// <summary>True when the peer already has a forwarded request under this key.</summary>
     public bool IsPending(string peerId, string requestKey)
     {
-        if (!Enabled || string.IsNullOrEmpty(peerId) || string.IsNullOrEmpty(requestKey))
+        if (!Enabled)
         {
             return false;
         }
 
-        lock (_pendingGate)
-        {
-            return _pending.ContainsKey(PendingKey(peerId, requestKey));
-        }
+        return _pending.IsPending(peerId, requestKey);
     }
 
     /// <summary>Removes and returns the host/config a forwarded request belongs to.</summary>
@@ -390,22 +385,19 @@ public sealed class TerrainCache
         hostId = string.Empty;
         configHash = string.Empty;
 
-        if (!Enabled || string.IsNullOrEmpty(peerId) || string.IsNullOrEmpty(requestKey))
+        if (!Enabled)
         {
             return false;
         }
 
-        lock (_pendingGate)
+        if (!_pending.TryTake(peerId, requestKey, out var pending))
         {
-            if (!RemovePendingLocked(PendingKey(peerId, requestKey), out var pending))
-            {
-                return false;
-            }
-
-            hostId = pending.HostId;
-            configHash = pending.ConfigHash;
-            return true;
+            return false;
         }
+
+        hostId = pending.HostId;
+        configHash = pending.ConfigHash;
+        return true;
     }
 
     /// <summary>
@@ -436,18 +428,16 @@ public sealed class TerrainCache
             return ChunkResult.NotPending;
         }
 
-        var key = PendingKey(peerId, requestKey);
-
-        lock (_pendingGate)
+        lock (_pending.Gate)
         {
-            if (!_pending.TryGetValue(key, out var transfer))
+            if (!_pending.TryLookup(peerId, requestKey, out var transfer))
             {
                 return ChunkResult.NotPending;
             }
 
             if (chunk.Error is not null)
             {
-                RemovePendingLocked(key);
+                _pending.TryTake(peerId, requestKey, out _);
                 return ChunkResult.Failed;
             }
 
@@ -456,23 +446,12 @@ public sealed class TerrainCache
 
             if (!transfer.Matches(chunk))
             {
-                RemovePendingLocked(key);
+                _pending.TryTake(peerId, requestKey, out _);
                 return ChunkResult.Failed;
             }
 
             var added = transfer.AddPart(chunk);
             _pendingBytes += added;
-
-            if (Volatile.Read(ref _bytes) + _pendingBytes > _maxBytes)
-            {
-                // The transfer cannot be assembled within the cache budget. Drop it
-                // and let the relay forward the chunks unbuffered.
-                _logger.LogWarning(
-                    "A chunked terrain transfer ({Bytes} buffered bytes) would exceed TerrainCache:MaxTotalBytes and was not buffered",
-                    transfer.Bytes);
-                RemovePendingLocked(key);
-                return ChunkResult.Failed;
-            }
 
             if (!transfer.IsComplete())
             {
@@ -481,7 +460,7 @@ public sealed class TerrainCache
 
             var layers = transfer.BuildLayers();
             var payload = TerrainRequest.BuildCombinedPayload(transfer.Width, transfer.Height, layers);
-            RemovePendingLocked(key);
+            _pending.TryTake(peerId, requestKey, out _);
             completed = new TerrainPayload(transfer.Width, transfer.Height, layers, payload);
             return ChunkResult.Completed;
         }
@@ -495,141 +474,14 @@ public sealed class TerrainCache
             return;
         }
 
-        lock (_pendingGate)
-        {
-            if (_pendingPeers.TryGetValue(peerId, out var keys))
-            {
-                _pendingPeers.Remove(peerId);
-
-                foreach (var key in keys)
-                {
-                    RemovePendingLocked(key);
-                }
-            }
-        }
+        _pending.DropPeer(peerId);
     }
 
     /// <summary>
     /// Forgets forwarded requests that never got a reply (the game dropped them or
     /// the mission ended). Called lazily and from the maintenance sweep.
     /// </summary>
-    public void SweepPending(TimeSpan age)
-    {
-        lock (_pendingGate)
-        {
-            if (_pending.Count == 0)
-            {
-                return;
-            }
-
-            var now = DateTimeOffset.UtcNow;
-
-            // Fast path: the oldest transfer is still fresh, so nothing can
-            // be expired; the sweep stays O(1) while nothing times out.
-            if (now - _oldestPendingCreatedAt < age)
-            {
-                return;
-            }
-
-            List<string>? doomed = null;
-            var oldest = now;
-            foreach (var (key, transfer) in _pending)
-            {
-                if (now - transfer.CreatedAt >= age)
-                {
-                    (doomed ??= []).Add(key);
-                }
-                else if (transfer.CreatedAt < oldest)
-                {
-                    oldest = transfer.CreatedAt;
-                }
-            }
-
-            if (doomed is null)
-            {
-                // The age hint had gone stale; nothing expired after all.
-                _oldestPendingCreatedAt = oldest;
-                return;
-            }
-
-            foreach (var key in doomed)
-            {
-                RemovePendingLocked(key);
-            }
-
-            _oldestPendingCreatedAt = _pending.Count == 0 ? now : oldest;
-        }
-    }
-
-    private void SetPendingLocked(string key, PendingTransfer transfer)
-    {
-        if (_pending.TryGetValue(key, out var previous))
-        {
-            // A reused key replaces the transfer; move the key to the new
-            // peer/host buckets.
-            UntrackPendingLocked(previous.PeerId, previous.HostId, key);
-        }
-
-        _pending[key] = transfer;
-
-        TrackPendingLocked(_pendingPeers, transfer.PeerId, key);
-        TrackPendingLocked(_pendingHosts, transfer.HostId, key);
-
-        if (_pending.Count == 1 || transfer.CreatedAt < _oldestPendingCreatedAt)
-        {
-            _oldestPendingCreatedAt = transfer.CreatedAt;
-        }
-    }
-
-    private bool RemovePendingLocked(string key, out PendingTransfer transfer)
-    {
-        if (!_pending.Remove(key, out transfer!))
-        {
-            return false;
-        }
-
-        _pendingBytes -= transfer.Bytes;
-        UntrackPendingLocked(transfer.PeerId, transfer.HostId, key);
-        return true;
-    }
-
-    private void RemovePendingLocked(string key)
-    {
-        RemovePendingLocked(key, out _);
-    }
-
-    private static void TrackPendingLocked(Dictionary<string, List<string>> buckets, string id, string key)
-    {
-        if (buckets.TryGetValue(id, out var keys))
-        {
-            keys.Add(key);
-        }
-        else
-        {
-            buckets[id] = [key];
-        }
-    }
-
-    private static void UntrackPendingLocked(
-        Dictionary<string, List<string>> buckets,
-        string id,
-        string key)
-    {
-        if (buckets.TryGetValue(id, out var keys))
-        {
-            keys.Remove(key);
-            if (keys.Count == 0)
-            {
-                buckets.Remove(id);
-            }
-        }
-    }
-
-    private void UntrackPendingLocked(string peerId, string hostId, string key)
-    {
-        UntrackPendingLocked(_pendingPeers, peerId, key);
-        UntrackPendingLocked(_pendingHosts, hostId, key);
-    }
+    public void SweepPending(TimeSpan age) => _pending.Sweep(age);
 
     // ----------------------------------------------------------------- stats
 
@@ -638,7 +490,7 @@ public sealed class TerrainCache
     {
         lock (_gate)
         {
-            lock (_pendingGate)
+            lock (_pending.Gate)
             {
                 return new TerrainCacheStats(
                     _payloads.Count,
@@ -651,8 +503,6 @@ public sealed class TerrainCache
             }
         }
     }
-
-    private static string PendingKey(string peerId, string requestKey) => peerId + "\u0000" + requestKey;
 
     private sealed class PayloadEntry(string payload, int refCount)
     {

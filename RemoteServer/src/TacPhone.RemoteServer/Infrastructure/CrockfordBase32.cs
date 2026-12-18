@@ -135,11 +135,15 @@ public static class CrockfordBase32
     /// <summary>True when <paramref name="value"/> is a syntactically valid host id.</summary>
     public static bool IsHostId(string? value) => IsCanonical(value, HostIdLength);
 
-    /// <summary>True when <paramref name="value"/> is a syntactically valid peer id.</summary>
+    /// <summary>
+    /// True when <paramref name="value"/> is a syntactically valid peer id: the
+    /// regular 12-character suffix, or the 24-character last-resort fallback
+    /// <c>HostSession.NewPeerId</c> can produce (which must stay kickable).
+    /// </summary>
     public static bool IsPeerId(string? value) =>
         value is not null
         && value.StartsWith("p_", StringComparison.Ordinal)
-        && IsCanonical(value[2..], PeerIdLength);
+        && (IsCanonical(value[2..], PeerIdLength) || IsCanonical(value[2..], PeerIdLength * 2));
 
     private static bool IsCanonical(string? value, int length)
     {

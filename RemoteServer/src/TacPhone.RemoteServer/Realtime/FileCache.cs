@@ -33,7 +33,7 @@ public sealed class FileCache
     private readonly Dictionary<string, ContentEntry> _content = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _pins = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _expected = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, PendingFile> _pending = new(StringComparer.Ordinal);
+    private readonly PendingCorrelations<PendingFile> _pending = new();
     private readonly Dictionary<string, long> _observations = new(StringComparer.Ordinal);
 
     // Normalized paths per host, so UnpinHost drops a host's entries without a
@@ -66,29 +66,17 @@ public sealed class FileCache
     public bool Enabled { get; }
 
     /// <summary>True while at least one forwarded file request awaits its reply.</summary>
-    public bool HasPending
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _pending.Count > 0;
-            }
-        }
-    }
+    public bool HasPending => _pending.Count > 0;
 
     /// <summary>True when this peer already has a forwarded request under the key.</summary>
     public bool IsPending(string peerId, string requestKey)
     {
-        if (!Enabled || string.IsNullOrEmpty(peerId) || string.IsNullOrEmpty(requestKey))
+        if (!Enabled)
         {
             return false;
         }
 
-        lock (_gate)
-        {
-            return _pending.ContainsKey(PendingKey(peerId, requestKey));
-        }
+        return _pending.IsPending(peerId, requestKey);
     }
 
     /// <summary>
@@ -105,19 +93,40 @@ public sealed class FileCache
         }
 
         var normalized = NormalizePath(path);
+        var pinKey = PinKey(hostId, normalized);
 
         lock (_gate)
         {
-            if (!_pins.TryGetValue(PinKey(hostId, normalized), out var hash) ||
+            if (!_pins.TryGetValue(pinKey, out var hash) ||
                 !_content.TryGetValue(hash, out var entry))
             {
                 _misses++;
                 return false;
             }
 
-            entry.LastAccess = DateTimeOffset.UtcNow;
+            try
+            {
+                entry.LastAccess = DateTimeOffset.UtcNow;
+                payload = Decode(entry);
+            }
+            catch (Exception ex)
+            {
+                // A corrupted pool entry must not throw through the client
+                // loop: drop the pin and the entry, count a miss, and let the
+                // request forward to the game for a fresh copy.
+                _logger.LogWarning(
+                    ex,
+                    "Dropped a corrupted file cache entry for host {HostId} ({Bytes} bytes)",
+                    hostId,
+                    entry.Bytes.Length);
+                _pins.Remove(pinKey);
+                _content.Remove(hash);
+                _bytes -= entry.Bytes.Length;
+                _misses++;
+                return false;
+            }
+
             _hits++;
-            payload = Decode(entry);
             return true;
         }
     }
@@ -203,14 +212,8 @@ public sealed class FileCache
             return;
         }
 
-        lock (_gate)
-        {
-            _pending[PendingKey(peerId, requestKey)] = new PendingFile(
-                hostId,
-                NormalizePath(path),
-                DateTimeOffset.UtcNow,
-                peerId);
-        }
+        var now = DateTimeOffset.UtcNow;
+        _pending.Add(peerId, requestKey, new PendingFile(hostId, NormalizePath(path), now, peerId), now);
     }
 
     /// <summary>Removes and returns the host path a reply belongs to.</summary>
@@ -219,22 +222,19 @@ public sealed class FileCache
         hostId = string.Empty;
         path = string.Empty;
 
-        if (!Enabled || string.IsNullOrEmpty(peerId) || string.IsNullOrEmpty(requestKey))
+        if (!Enabled)
         {
             return false;
         }
 
-        lock (_gate)
+        if (!_pending.TryTake(peerId, requestKey, out var pending))
         {
-            if (!_pending.Remove(PendingKey(peerId, requestKey), out var pending))
-            {
-                return false;
-            }
-
-            hostId = pending.HostId;
-            path = pending.Path;
-            return true;
+            return false;
         }
+
+        hostId = pending.HostId;
+        path = pending.Path;
+        return true;
     }
 
     /// <summary>
@@ -332,27 +332,7 @@ public sealed class FileCache
             return;
         }
 
-        lock (_gate)
-        {
-            List<string>? doomed = null;
-            foreach (var (key, pending) in _pending)
-            {
-                if (string.Equals(pending.PeerId, peerId, StringComparison.Ordinal))
-                {
-                    (doomed ??= []).Add(key);
-                }
-            }
-
-            if (doomed is null)
-            {
-                return;
-            }
-
-            foreach (var key in doomed)
-            {
-                _pending.Remove(key);
-            }
-        }
+        _pending.DropPeer(peerId);
     }
 
     /// <summary>
@@ -380,10 +360,18 @@ public sealed class FileCache
             {
                 var key = PinKey(hostId, path);
 
-                if (_pins.Remove(key, out var hash) &&
-                    _content.TryGetValue(hash, out var entry))
+                if (_pins.Remove(key, out var hash))
                 {
-                    entry.PinnedCount = Math.Max(0, entry.PinnedCount - 1);
+                    if (_content.TryGetValue(hash, out var entry))
+                    {
+                        entry.PinnedCount = Math.Max(0, entry.PinnedCount - 1);
+                    }
+
+                    // Content that is gone has no use for its observation count any more.
+                    if (!_content.ContainsKey(hash))
+                    {
+                        _observations.Remove(hash);
+                    }
                 }
 
                 _expected.Remove(key);
@@ -392,32 +380,7 @@ public sealed class FileCache
     }
 
     /// <summary>Forgets forwarded requests that never got a reply.</summary>
-    public void SweepPending(TimeSpan age)
-    {
-        var now = DateTimeOffset.UtcNow;
-
-        lock (_gate)
-        {
-            List<string>? doomed = null;
-            foreach (var (key, pending) in _pending)
-            {
-                if (now - pending.CreatedAt >= age)
-                {
-                    (doomed ??= []).Add(key);
-                }
-            }
-
-            if (doomed is null)
-            {
-                return;
-            }
-
-            foreach (var key in doomed)
-            {
-                _pending.Remove(key);
-            }
-        }
-    }
+    public void SweepPending(TimeSpan age) => _pending.Sweep(age);
 
     /// <summary>Counters for <c>/health</c>; taken atomically.</summary>
     public FileCacheStats Snapshot()
@@ -534,6 +497,13 @@ public sealed class FileCache
             _content.Remove(victim);
             _bytes -= victimEntry.Bytes.Length;
             _evictions++;
+
+            // The observation count only serves eviction order; once the
+            // content is gone and no pin references it, forget it.
+            if (victimEntry.PinnedCount == 0)
+            {
+                _observations.Remove(victim);
+            }
         }
     }
 
@@ -597,8 +567,6 @@ public sealed class FileCache
     }
 
     private static string PinKey(string hostId, string normalizedPath) => hostId + "\u0000" + normalizedPath;
-
-    private static string PendingKey(string peerId, string requestKey) => peerId + "\u0000" + requestKey;
 
     private void RememberPathLocked(string hostId, string normalizedPath)
     {

@@ -18,14 +18,16 @@ public readonly record struct ReceivedFrame(
 /// Reads whole WebSocket messages with a hard size cap. A message over the cap
 /// is reported as <see cref="ReceivedFrame.TooLarge"/> instead of being buffered:
 /// the caller closes that peer, which is the documented behaviour for oversized
-/// frames and keeps one huge frame from taking the server down.
+/// frames and keeps one huge frame from taking the server down. The cap starts
+/// small for the pre-auth handshake frame and is lifted with
+/// <see cref="RaiseMaxBytes"/> once that frame parsed.
 /// </summary>
 public sealed class RelayFrameReader
 {
     private const int ChunkSize = 16 * 1024;
 
     private readonly WebSocket _socket;
-    private readonly int _maxBytes;
+    private int _maxBytes;
     private readonly byte[] _chunk = new byte[ChunkSize];
 
     public RelayFrameReader(WebSocket socket, int maxBytes)
@@ -37,6 +39,16 @@ public sealed class RelayFrameReader
     }
 
     public int MaxBytes => _maxBytes;
+
+    /// <summary>
+    /// Lifts the cap after the pre-auth handshake frame validated; never lowers
+    /// it. Only the single connection task calls this, between receives.
+    /// </summary>
+    public void RaiseMaxBytes(int maxBytes)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        _maxBytes = Math.Max(_maxBytes, maxBytes);
+    }
 
     public async ValueTask<ReceivedFrame> ReceiveAsync(CancellationToken cancellationToken)
     {

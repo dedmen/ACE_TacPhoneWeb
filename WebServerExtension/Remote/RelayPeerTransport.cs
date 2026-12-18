@@ -25,5 +25,9 @@ namespace ArmaServerSide.Remote
         public Task CloseAsync() => Task.CompletedTask;
 
         public void Abort() { }
+
+        // No per-peer resources to release; the shared relay connection (and its
+        // send semaphore) is disposed by RemoteAccessService.
+        public void Dispose() { }
     }
 }

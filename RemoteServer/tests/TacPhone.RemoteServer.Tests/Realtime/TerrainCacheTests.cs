@@ -7,7 +7,8 @@ namespace TacPhone.RemoteServer.Tests.Realtime;
 
 public sealed class TerrainCacheTests
 {
-    private const long DefaultMaxBytes = 64L * 1024 * 1024;
+    // A test-local cap, not the product default (TerrainCacheOptions.MaxTotalBytes).
+    private const long TestMaxBytes = 64L * 1024 * 1024;
     private const string ConfigHashA = "config-a";
     private const string ConfigHashB = "config-b";
 
@@ -495,18 +496,47 @@ public sealed class TerrainCacheTests
     }
 
     [Fact]
-    public void TryAddChunk_ExceedingMaxTotalBytesDropsTheTransfer()
+    public void TryAddChunk_CompletesATransferThatOvershootsTheBudget()
     {
         var cache = Create(maxBytes: 4);
-        cache.AddPending("p_1", "nr1", "host-a", ConfigHashA);
+        Assert.True(cache.AddPending("p_1", "nr1", "host-a", ConfigHashA));
 
         var result = cache.TryAddChunk(
             "p_1", "nr1", Chunk(0, 1, data: "too-large"), out var completed, out _, out _);
 
-        Assert.Equal(ChunkResult.Failed, result);
-        Assert.Null(completed);
+        // A started transfer is never dropped mid-way — the browser would lose
+        // the buffered parts. It completes; Pin still refuses to pool it.
+        Assert.Equal(ChunkResult.Completed, result);
+        Assert.NotNull(completed);
+        Assert.Equal("too-large", Assert.Single(completed!.Layers).Data);
+        Assert.Contains("too-large", completed.Data);
         Assert.False(cache.HasPending);
         Assert.Equal(0, cache.Snapshot().PendingBytes);
+    }
+
+    [Fact]
+    public void AddPending_IsDeclinedWhenThePoolHasNoHeadroom()
+    {
+        var cache = Create(maxBytes: 8);
+        cache.Pin("host-a", ConfigHashA, TerrainCache.ComputeContentHash("12345678"), "12345678");
+        Assert.Equal(8, cache.Snapshot().Bytes);
+
+        Assert.False(cache.AddPending("p_1", "nr1", "host-b", ConfigHashB));
+        Assert.False(cache.HasPending);
+    }
+
+    [Fact]
+    public void AddPending_DeclinesNewTransfers_ButKeepsInFlightOnes()
+    {
+        var cache = Create(maxBytes: 8);
+        Assert.True(cache.AddPending("p_1", "nr1", "host-a", ConfigHashA));
+
+        cache.Pin("host-b", ConfigHashB, TerrainCache.ComputeContentHash("12345678"), "12345678");
+
+        Assert.False(cache.AddPending("p_2", "nr2", "host-c", ConfigHashA));
+        Assert.Equal(
+            ChunkResult.Completed,
+            cache.TryAddChunk("p_1", "nr1", Chunk(0, 1, data: "AB"), out _, out _, out _));
     }
 
     [Fact]
@@ -586,7 +616,7 @@ public sealed class TerrainCacheTests
 
     private static TerrainCache Create(
         bool enabled = true,
-        long maxBytes = DefaultMaxBytes,
+        long maxBytes = TestMaxBytes,
         int pendingTimeoutSeconds = 60) =>
         new(
             new TacPhoneOptions

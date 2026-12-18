@@ -31,6 +31,22 @@ public sealed partial class RelayEndpoint
 
         var hostLabel = string.IsNullOrWhiteSpace(auth.Label) ? null : LabelHelper.FromUserAgent(auth.Label);
 
+        // A host that is not online reserves a registry slot before any
+        // database work: a rejected connection must not create an orphaned
+        // hosts row, and concurrent first connections cannot exceed MaxHosts.
+        var reserved = false;
+        if (string.IsNullOrEmpty(auth.HostId) || !_registry.Contains(auth.HostId))
+        {
+            if (!_registry.TryReserveSlot(_options.Limits.MaxHosts))
+            {
+                _logger.LogWarning("Rejecting a game connection: MaxHosts reached");
+                await SendErrorAndCloseAsync(socket, ErrorCodes.MaxHosts, "too many online hosts").ConfigureAwait(false);
+                return;
+            }
+
+            reserved = true;
+        }
+
         HostAuthResult authResult;
         try
         {
@@ -39,21 +55,37 @@ public sealed partial class RelayEndpoint
         }
         catch (OperationCanceledException)
         {
+            if (reserved)
+            {
+                _registry.ReleaseReservation();
+            }
             return;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "Host authentication failed");
+            if (reserved)
+            {
+                _registry.ReleaseReservation();
+            }
             await SendErrorAndCloseAsync(socket, ErrorCodes.Internal, "storage unavailable").ConfigureAwait(false);
             return;
         }
 
         var hostId = authResult.HostId;
-        if (!_registry.Contains(hostId) && _registry.HostCount >= _options.Limits.MaxHosts)
+
+        // A bad secret on an online host issues a replacement identity: a new
+        // registry entry the pre-auth reservation did not cover.
+        if (!reserved && !string.Equals(auth.HostId, hostId, StringComparison.Ordinal))
         {
-            _logger.LogWarning("Rejecting a game connection: MaxHosts reached");
-            await SendErrorAndCloseAsync(socket, ErrorCodes.MaxHosts, "too many online hosts").ConfigureAwait(false);
-            return;
+            if (!_registry.TryReserveSlot(_options.Limits.MaxHosts))
+            {
+                _logger.LogWarning("Rejecting a game connection: MaxHosts reached");
+                await SendErrorAndCloseAsync(socket, ErrorCodes.MaxHosts, "too many online hosts").ConfigureAwait(false);
+                return;
+            }
+
+            reserved = true;
         }
 
         if (authResult.IssuedSecret is not null)
@@ -89,10 +121,14 @@ public sealed partial class RelayEndpoint
 
         if (!socket.TryEnqueueText(ServerFrames.AuthOk(hostId, authResult.IssuedSecret)))
         {
+            if (reserved)
+            {
+                _registry.ReleaseReservation();
+            }
             return;
         }
 
-        var displaced = _registry.AddOrReplace(session);
+        var displaced = _registry.AddOrReplace(session, reserved);
         if (displaced is not null)
         {
             // The replacement session must start without the previous session's

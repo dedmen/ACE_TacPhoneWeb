@@ -55,7 +55,16 @@ namespace ArmaServerSide.Remote
 
         async Task SendAsync(byte[] bytes, WebSocketMessageType type)
         {
-            await _sendLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await _sendLock.WaitAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Dispose() raced a queued send; the connection is already gone.
+                return;
+            }
+
             try
             {
                 if (_socket.State != WebSocketState.Open)
@@ -83,7 +92,14 @@ namespace ArmaServerSide.Remote
             }
             finally
             {
-                _sendLock.Release();
+                try
+                {
+                    _sendLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Disposed mid-send; nothing to release.
+                }
             }
         }
 

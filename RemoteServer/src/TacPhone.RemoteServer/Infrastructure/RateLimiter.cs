@@ -64,16 +64,16 @@ public sealed class RateLimiter
         var now = _time.GetUtcNow().ToUnixTimeSeconds();
         foreach (var (key, counter) in _counters)
         {
+            // One lock over check and remove: a TryAcquire reset in between must not lose its count.
             lock (counter)
             {
                 if (now - counter.WindowStart < _windowSeconds && now >= counter.WindowStart)
                 {
                     continue;
                 }
-            }
 
-            // Only remove if nobody replaced the entry in the meantime.
-            _counters.TryRemove(new KeyValuePair<string, Counter>(key, counter));
+                _counters.TryRemove(new KeyValuePair<string, Counter>(key, counter));
+            }
         }
     }
 

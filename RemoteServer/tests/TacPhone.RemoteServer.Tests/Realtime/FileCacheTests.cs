@@ -6,7 +6,8 @@ namespace TacPhone.RemoteServer.Tests.Realtime;
 
 public sealed class FileCacheTests
 {
-    private const long DefaultMaxTotalBytes = 1024 * 1024;
+    // Test-local caps, not the product defaults (FileCacheOptions).
+    private const long TestMaxTotalBytes = 1024 * 1024;
     private const int DefaultMaxEntries = 128;
     private const long DefaultMaxEntryBytes = 1024 * 1024;
 
@@ -263,7 +264,7 @@ public sealed class FileCacheTests
 
     private static FileCache Create(
         bool enabled = true,
-        long maxTotalBytes = DefaultMaxTotalBytes,
+        long maxTotalBytes = TestMaxTotalBytes,
         int maxEntries = DefaultMaxEntries,
         long maxEntryBytes = DefaultMaxEntryBytes) =>
         new(

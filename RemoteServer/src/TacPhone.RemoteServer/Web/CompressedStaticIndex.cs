@@ -223,12 +223,45 @@ public sealed class CompressedStaticIndex
                 return false;
             }
 
+            // The marker only covers the source file, not the variant bytes:
+            // a corrupt variant (interrupted write, bit rot) must be
+            // regenerated, never served.
+            if (!DecompressesTo(brotliBytes, hash, static stream => new BrotliStream(stream, CompressionMode.Decompress))
+                || !DecompressesTo(gzipBytes, hash, static stream => new GZipStream(stream, CompressionMode.Decompress)))
+            {
+                return false;
+            }
+
             brotli = brotliBytes;
             gzip = gzipBytes;
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// True when <paramref name="data"/> decompresses cleanly and the result
+    /// hashes to <paramref name="expectedSourceHash"/>.
+    /// </summary>
+    private static bool DecompressesTo(byte[] data, string expectedSourceHash, Func<Stream, Stream> createDecompressor)
+    {
+        try
+        {
+            using var input = new MemoryStream(data);
+            using var decompressor = createDecompressor(input);
+            using var output = new MemoryStream();
+            decompressor.CopyTo(output);
+            return string.Equals(
+                Convert.ToHexString(SHA256.HashData(output.ToArray())).ToLowerInvariant(),
+                expectedSourceHash,
+                StringComparison.Ordinal);
+        }
+        catch (Exception)
+        {
+            // Truncated or not a valid compressed stream.
             return false;
         }
     }

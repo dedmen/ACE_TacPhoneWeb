@@ -47,7 +47,8 @@ Output: `bin\x64\Release\net10.0\win-x64\publish\arma_webhost_x64.dll`.
 
 | Method | Arguments | Result |
 | --- | --- | --- |
-| `StartServer` | `port` | Starts (or replaces) the server. `OK`, or `ERROR: ...` with the failure reason. |
+| `StartServer` | `port` | Starts (or replaces) the server. Fails with `ERROR: ...` when the port is invalid, the game callback is not registered, or the host cannot bind. |
+| `StopServer` | — | Gracefully stops the Kestrel host and releases it (also stops the relay service); stop and dispose are each bounded (3 s), so a stuck host cannot hang the Arma main thread at mission end. Idempotent: `OK` when nothing is running. Called from the SQF mission-ended handler. |
 | `SendTo` | one JSON payload `{ "targets": [...], "data": "..." }` | Sends the exact browser string to those WebSocket clients; `"*"` broadcasts. Returns `OK <delivered> <requested>` or an error. |
 | `FileContent` | `fileName`, `content` | Completes a pending HTTP file request with the game's answer; `OK`. |
 | `RemoteAccess` | `subcommand`, then its arguments | Legacy relay-client export from `Remote/`; unused by the native relay path. |
@@ -68,12 +69,23 @@ Output: `bin\x64\Release\net10.0\win-x64\publish\arma_webhost_x64.dll`.
   `window.TacPhone.networking.OnTransportMessage`, which strips the prefix and
   base64-decodes it. The game replies with `SendTo` and one JSON payload
   `{targets, data}` containing `{k, d}`; game pushes use `{k: "command", d: {...}}`.
+- The LAN host accepts at most 8 concurrent WebSocket clients
+  (`MaxConcurrentConnections` in `WebServer.cs`); excess upgrade requests get
+  `503` without a log line, so rejection stays as cheap as the accept it
+  replaces. A malformed JSON frame is dropped and reported at most once per
+  connection: logging reaches the game through the `Log` callback on the main
+  thread, so per-frame logging would turn one flooding client into unbounded
+  main-thread work.
 - On disconnect the extension calls the `Disconnect` callback with the plain
   `LOCAL_…` id; SQF clears that client's interests, fires the local
   `clientDisconnected` event and forwards `WEBHOST_DISCONNECT:<id>` to the hub.
   A peer that disappears without a close frame (killed browser/tab, dropped
   link) is a normal disconnect; the handler treats
   `WebSocketException`/`IOException` as such instead of logging an error.
+  The socket is created with a 30 s `KeepAliveInterval`, so a peer whose link
+  dies without FIN/RST is detected when the next keep-alive write fails and
+  falls through the same disconnect path (the .NET WebSocket API offers no
+  application-level ping/pong, so the keep-alive is the only liveness signal).
 - The outbound relay client (`Remote/`) is no longer used at runtime. The
   production relay is the native SQF `webRequest` WebSocket plus the in-game
   `RelayManager` hub; keep `Remote/` as unused source only.

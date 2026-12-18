@@ -27,7 +27,8 @@ public sealed class CompressedStaticIndexTests : IDisposable
         }
         catch (IOException)
         {
-            // A test may deliberately hold a file where a directory is expected.
+            // Best effort: on Windows a file inside the tree may still be
+            // locked, so a leftover directory is not a test failure.
         }
     }
 
@@ -125,6 +126,10 @@ public sealed class CompressedStaticIndexTests : IDisposable
     [InlineData("BR", "br")]
     [InlineData("br;q=0.5", "br")]
     [InlineData("gzip;q=0.5", "gzip")]
+    // The server intentionally ignores q ordering: brotli wins whenever it is
+    // acceptable, and only an explicit q=0 rejects an encoding.
+    [InlineData("br;q=0.1, gzip;q=0.9", "br")]
+    [InlineData("br;q=0, gzip;q=0.1", "gzip")]
     public async Task TrySelect_PicksThePreferredAcceptableEncoding(string header, string expected)
     {
         var index = await Prepare(WriteSource("select me"));

@@ -41,9 +41,20 @@ public sealed class DotEnvTests : IDisposable
     [Fact]
     public void MissingFileIsIgnored()
     {
-        var configuration = new ConfigurationManager();
-        Assert.Null(DotEnv.Load(configuration, _directory));
-        Assert.Null(configuration["TacPhone:Port"]);
+        // DotEnv.Load falls back to the current directory, so point it at the
+        // empty test directory: a .env next to the checkout must not leak in.
+        var original = Directory.GetCurrentDirectory();
+        Directory.SetCurrentDirectory(_directory);
+        try
+        {
+            var configuration = new ConfigurationManager();
+            Assert.Null(DotEnv.Load(configuration, _directory));
+            Assert.Null(configuration["TacPhone:Port"]);
+        }
+        finally
+        {
+            Directory.SetCurrentDirectory(original);
+        }
     }
 
     [Fact]

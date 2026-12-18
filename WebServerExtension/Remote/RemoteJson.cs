@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using ArmaServerSide.Transports;
 
@@ -77,8 +78,14 @@ namespace ArmaServerSide.Remote
                 if (node is not JsonObject entry)
                     continue;
 
-                var path = entry["path"]?.GetValue<string>();
-                var hash = entry["hash"]?.GetValue<string>();
+                // GetValue<string>() throws on a number/object value, so the
+                // field must be a string JSON value before it is read.
+                if (entry["path"] is not JsonValue pathValue || pathValue.GetValueKind() != JsonValueKind.String ||
+                    entry["hash"] is not JsonValue hashValue || hashValue.GetValueKind() != JsonValueKind.String)
+                    continue;
+
+                var path = pathValue.GetValue<string>();
+                var hash = hashValue.GetValue<string>();
                 if (string.IsNullOrWhiteSpace(path) || string.IsNullOrWhiteSpace(hash) || path.Length > MaxPathLength)
                     continue;
 

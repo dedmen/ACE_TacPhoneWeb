@@ -19,7 +19,17 @@ namespace ArmaServerSide.Transports
 
         public async Task SendTextAsync(string message)
         {
-            await _sendLock.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                await _sendLock.WaitAsync().ConfigureAwait(false);
+            }
+            catch (ObjectDisposedException)
+            {
+                // RemoveConnectionAsync disposed the transport while this
+                // queued send was waiting; the peer is already gone.
+                return;
+            }
+
             try
             {
                 if (_socket.State != WebSocketState.Open) return;
@@ -46,7 +56,14 @@ namespace ArmaServerSide.Transports
             }
             finally
             {
-                _sendLock.Release();
+                try
+                {
+                    _sendLock.Release();
+                }
+                catch (ObjectDisposedException)
+                {
+                    // Disposed while this send was in flight; nothing to undo.
+                }
             }
         }
 
@@ -68,6 +85,11 @@ namespace ArmaServerSide.Transports
         public void Abort()
         {
             try { _socket.Abort(); } catch (Exception) { /* already gone */ }
+        }
+
+        public void Dispose()
+        {
+            _sendLock.Dispose();
         }
     }
 }

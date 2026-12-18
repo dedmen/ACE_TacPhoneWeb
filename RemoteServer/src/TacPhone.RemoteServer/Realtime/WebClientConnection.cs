@@ -134,7 +134,10 @@ public sealed partial class RelayEndpoint
                 return AttachResult.Rejected(RejectionReasons.BadCode);
             }
 
-            var hostId = await _repository.ConsumePairCodeAsync(code, cancellationToken).ConfigureAwait(false);
+            // An offline host must not burn a one-time code: the browser can
+            // retry the same code once the game is back, so look the host up
+            // before consuming.
+            var hostId = await _repository.FindPairCodeHostAsync(code, cancellationToken).ConfigureAwait(false);
             if (hostId is null)
             {
                 return AttachResult.Rejected(RejectionReasons.BadCode);
@@ -146,14 +149,29 @@ public sealed partial class RelayEndpoint
                 return AttachResult.HostOffline();
             }
 
-            var issued = await _repository.IssueDeviceAsync(hostId, null, deviceLabel, null, cancellationToken)
-                .ConfigureAwait(false);
+            if (await _repository.ConsumePairCodeAsync(code, cancellationToken).ConfigureAwait(false) is null)
+            {
+                // The code expired or was spent between the lookup and the consume.
+                return AttachResult.Rejected(RejectionReasons.BadCode);
+            }
 
-            // The one-time code is now spent; clear it from the in-game panel instead
-            // of letting it count down a dead code.
-            host.Game.TryEnqueueText(ServerFrames.CodeUsed());
+            IssuedDevice issued;
+            try
+            {
+                issued = await _repository.IssueDeviceAsync(hostId, null, deviceLabel, null, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+                // A spent code with no attach behind it locks the user out until the
+                // next mint; hand it back so the same code works on retry.
+                await RefundPairCodeAsync(code, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
 
-            return AttachResult.Attached(host, issued.Record, issued.Token, "owner");
+            // code-used reaches the game only once the attach is through
+            // (CompleteAttachAsync); every failure path refunds the code.
+            return AttachResult.Attached(host, issued.Record, issued.Token, "owner", code);
         }
 
         if (!string.IsNullOrWhiteSpace(attach.Share))
@@ -219,7 +237,6 @@ public sealed partial class RelayEndpoint
             socket,
             result.Via,
             device.ShareId,
-            device.TokenHash,
             device.Label,
             connectedAt,
             firstSeenAt);
@@ -249,6 +266,7 @@ public sealed partial class RelayEndpoint
 
         if (rejection == "host-offline")
         {
+            await RefundPairCodeAsync(result.PairCode, cancellationToken).ConfigureAwait(false);
             socket.TryEnqueueText(ServerFrames.HostOffline());
             await socket.CloseAsync("host offline").ConfigureAwait(false);
             return;
@@ -256,6 +274,7 @@ public sealed partial class RelayEndpoint
 
         if (rejection is not null)
         {
+            await RefundPairCodeAsync(result.PairCode, cancellationToken).ConfigureAwait(false);
             await RejectAsync(socket, rejection).ConfigureAwait(false);
             return;
         }
@@ -265,6 +284,7 @@ public sealed partial class RelayEndpoint
         if (!socket.TryEnqueueText(ServerFrames.AttachOk(host.HostId, peerId, result.NewToken)))
         {
             host.Clients.TryRemove(peerId, out _);
+            await RefundPairCodeAsync(result.PairCode, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -272,7 +292,15 @@ public sealed partial class RelayEndpoint
         {
             host.Clients.TryRemove(peerId, out _);
             socket.Abort();
+            await RefundPairCodeAsync(result.PairCode, cancellationToken).ConfigureAwait(false);
             return;
+        }
+
+        // The code is spent only now: every failure above refunded it, so the
+        // in-game panel keeps a code the user can still retry with.
+        if (result.PairCode is not null)
+        {
+            host.Game.TryEnqueueText(ServerFrames.CodeUsed());
         }
 
         _logger.LogInformation("Attached a peer via {Via}", client.Via);
@@ -317,6 +345,7 @@ public sealed partial class RelayEndpoint
                 {
                     _logger.LogWarning("Closing a client socket after an oversized frame");
                     client.Socket.TryEnqueueText(ServerFrames.Error(ErrorCodes.TooLarge, "frame exceeds MaxFrameBytes"));
+                    reason = RejectionReasons.Proto;
                     break;
                 }
 
@@ -364,9 +393,13 @@ public sealed partial class RelayEndpoint
                         {
                             if (!_terrainCache.Enabled)
                             {
-                                _logger.LogInformation(
-                                    "Terrain cache miss for host {HostId}: TacPhone:TerrainCache:Enabled is false",
-                                    host.HostId);
+                                // A frequent request would spam the log; notice it
+                                // once per process.
+                                if (Interlocked.Exchange(ref _terrainDisabledNoticeLogged, 1) == 0)
+                                {
+                                    _logger.LogInformation(
+                                        "Terrain cache is disabled (TacPhone:TerrainCache:Enabled is false)");
+                                }
                             }
                             else
                             {
@@ -445,6 +478,7 @@ public sealed partial class RelayEndpoint
                 if (!host.Game.TryEnqueueText(forwarded))
                 {
                     _logger.LogDebug("The game socket refused a frame; detaching the peer");
+                    reason = RejectionReasons.HostStop;
                     break;
                 }
             }
@@ -461,6 +495,23 @@ public sealed partial class RelayEndpoint
             {
                 host.Game.TryEnqueueText(ServerFrames.PeerLeft(client.PeerId, reason));
             }
+        }
+    }
+
+    private async Task RefundPairCodeAsync(string? code, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(code))
+        {
+            return;
+        }
+
+        try
+        {
+            await _repository.RefundPairCodeAsync(code, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not refund a pair code after a failed attach");
         }
     }
 

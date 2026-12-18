@@ -28,6 +28,9 @@ namespace ArmaServerSide
         /// </summary>
         internal const string WebhostTransportPrefix = "WEBHOST:";
 
+        /// <summary>Concurrent LAN WebSocket clients; excess upgrades get 503 so one unauthenticated peer cannot pin unbounded sockets/tasks.</summary>
+        internal const int MaxConcurrentConnections = 8;
+
         WebApplication app = null!;
 
         readonly WebSocketConnectionManager _connections = new();
@@ -80,7 +83,15 @@ namespace ArmaServerSide
             }
 
             app.UseCors("AllowWebApp");
-            app.UseWebSockets();
+
+            // Keep-alive frames give the server a periodic write to every
+            // connection, so a peer whose link dies without FIN/RST (laptop
+            // sleep, NAT churn) is eventually detected: the next keep-alive
+            // write fails, Kestrel tears the socket down, and the receive
+            // loop in HandleWebSocketAsync takes its normal disconnect path.
+            // The .NET WebSocket API exposes no application-level pings or
+            // idle timeout, so this is the only liveness signal available.
+            app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 
             // WebSocket endpoint
             app.Map("/ws", async context =>
@@ -98,6 +109,13 @@ namespace ArmaServerSide
 
                 if (context.WebSockets.IsWebSocketRequest)
                 {
+                    if (_connections.Count >= MaxConcurrentConnections)
+                    {
+                        // Deliberately unlogged: rejection must stay as cheap as the accept it replaces.
+                        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                        return;
+                    }
+
                     var connectionManager = _connections;
 
                     var webSocket = await context.WebSockets.AcceptWebSocketAsync();
@@ -128,7 +146,19 @@ namespace ArmaServerSide
                 var promise = GetOrCreatePendingFile(fileName, out var created);
                 if (created)
                 {
-                    DllEntry.callback("ArmaWebHost", "GetFile", System.Text.Encoding.UTF8.GetBytes(fileName));
+                    try
+                    {
+                        DllEntry.callback("ArmaWebHost", "GetFile", System.Text.Encoding.UTF8.GetBytes(fileName));
+                    }
+                    catch (Exception ex)
+                    {
+                        RemovePendingFile(fileName, promise);
+                        ExtensionLog.Error("GetFile callback failed", ex);
+                        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+                        context.Response.ContentType = "text/plain";
+                        await context.Response.WriteAsync("File request failed.");
+                        return;
+                    }
                 }
 
                 // Wait for Arma to reply
@@ -297,7 +327,12 @@ namespace ArmaServerSide
                 return;
             }
 
-            try { app.DisposeAsync().AsTask().GetAwaiter().GetResult(); }
+            // Bounded like StopAsync: a stuck disposal must not hang the Arma main thread.
+            try
+            {
+                if (!app.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(3)))
+                    ExtensionLog.Warn("WebServer dispose timed out");
+            }
             catch (Exception ex) { ExtensionLog.Error("WebServer dispose failed", ex); }
         }
 
@@ -497,13 +532,15 @@ namespace ArmaServerSide
                             : "reply";
                         var now = DateTimeOffset.UtcNow;
 
+                        // Drop stale entries before inserting: a Clear() after the
+                        // insert would wipe the new key and defeat the 10 s throttle.
+                        if (_lastSendWarnings.Count > 100)
+                            _lastSendWarnings.Clear();
+
                         if (!_lastSendWarnings.TryGetValue(warningKey, out var last) ||
                             now - last >= TimeSpan.FromSeconds(10))
                         {
                             _lastSendWarnings[warningKey] = now;
-
-                            if (_lastSendWarnings.Count > 100)
-                                _lastSendWarnings.Clear();
 
                             ExtensionLog.Warn(
                                 $"SendTo: {normalizedTargets.Count - delivered} of {normalizedTargets.Count} target(s) were not connected " +

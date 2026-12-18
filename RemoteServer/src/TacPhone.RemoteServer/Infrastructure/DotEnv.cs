@@ -66,11 +66,18 @@ public static class DotEnv
 
         // A real environment variable always wins, even though this source is
         // added after the appsettings sources. `TacPhone:Port` is set as
-        // `TacPhone__Port` in the environment.
+        // `TacPhone__Port` in the environment. Environment-variable lookup is
+        // case-sensitive on Linux (the production platform), where a systemd
+        // EnvironmentFile conventionally uses all-caps names, so compare the
+        // candidate names against the real ones case-insensitively.
+        var environment = new HashSet<string>(
+            Environment.GetEnvironmentVariables().Keys.Cast<object>().Select(key => key.ToString()!),
+            StringComparer.OrdinalIgnoreCase);
+
         foreach (var key in values.Keys.ToList())
         {
-            if (Environment.GetEnvironmentVariable(key) is not null
-                || Environment.GetEnvironmentVariable(key.Replace(":", "__", StringComparison.Ordinal)) is not null)
+            if (environment.Contains(key)
+                || environment.Contains(key.Replace(":", "__", StringComparison.Ordinal)))
             {
                 values.Remove(key);
             }

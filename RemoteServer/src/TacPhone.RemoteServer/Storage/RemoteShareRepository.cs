@@ -52,6 +52,34 @@ public sealed partial class RemoteRepository
         }, ct);
     }
 
+    /// <summary>
+    /// The host a still-valid, unused pair code belongs to, without consuming
+    /// it; <c>null</c> when the code is unknown, spent or expired. Lets the
+    /// attach flow answer "host offline" without burning a one-time code.
+    /// </summary>
+    public Task<string?> FindPairCodeHostAsync(string code, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+
+        var codeHash = Hashing.Sha256(code);
+
+        return ExecuteAsync(async (connection, token) =>
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                SELECT host_id FROM pair_codes
+                WHERE code_hash = $hash AND used_utc IS NULL AND expires_utc > $now
+                LIMIT 1;
+                """;
+            AddBlob(command, "$hash", codeHash);
+            AddInt64(command, "$now", Now());
+
+            await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
+            return await reader.ReadAsync(token).ConfigureAwait(false) ? reader.GetString(0) : null;
+        }, ct);
+    }
+
     public Task<string?> ConsumePairCodeAsync(string code, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(code);
@@ -96,6 +124,33 @@ public sealed partial class RemoteRepository
 
             await transaction.CommitAsync(token).ConfigureAwait(false);
             return hostId;
+        }, ct);
+    }
+
+    /// <summary>
+    /// Un-spends a code consumed by <see cref="ConsumePairCodeAsync"/> after a
+    /// failed attach, so the user can retry the same code instead of waiting for
+    /// the next mint. Returns false when the code is unknown or was never spent;
+    /// an expired code stays unusable either way (the lookup and the consume
+    /// both check <c>expires_utc</c>).
+    /// </summary>
+    public Task<bool> RefundPairCodeAsync(string code, CancellationToken ct = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(code);
+
+        var codeHash = Hashing.Sha256(code);
+
+        return ExecuteAsync(async (connection, token) =>
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText =
+                """
+                UPDATE pair_codes
+                SET used_utc = NULL
+                WHERE code_hash = $hash AND used_utc IS NOT NULL;
+                """;
+            AddBlob(command, "$hash", codeHash);
+            return await command.ExecuteNonQueryAsync(token).ConfigureAwait(false) > 0;
         }, ct);
     }
 

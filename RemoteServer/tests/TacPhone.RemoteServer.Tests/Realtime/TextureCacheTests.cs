@@ -6,7 +6,8 @@ namespace TacPhone.RemoteServer.Tests.Realtime;
 
 public sealed class TextureCacheTests
 {
-    private const long DefaultMaxTotalBytes = 1024;
+    // A test-local cap, not the product default (TextureCacheOptions.MaxTotalBytes).
+    private const long TestMaxBytes = 1024;
 
     [Fact]
     public void Store_ThenTryGet_Hits()
@@ -268,7 +269,7 @@ public sealed class TextureCacheTests
 
     private static TextureCache Create(
         bool enabled = true,
-        long maxTotalBytes = DefaultMaxTotalBytes,
+        long maxTotalBytes = TestMaxBytes,
         int maxEntries = 128,
         long maxEntryBytes = 512) =>
         new(
